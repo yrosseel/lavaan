@@ -160,6 +160,10 @@ lav_test_yb <- function(lavobject = NULL,
     trace_ugamma <-
       lav_test_yb_mplus_trace(
         lavsamplestats = lavsamplestats,
+        group_w = lav_model_info_group_w(
+          lavsamplestats = lavsamplestats, lavdata = lavdata,
+          lavmodel = lavmodel
+        ),
         a1_group = a1_group,
         b1_group = b1_group,
         b0_group = b0_group,
@@ -183,6 +187,10 @@ lav_test_yb <- function(lavobject = NULL,
     # compute trace 'U %*% Gamma' (or 'U %*% Omega')
     trace_ugamma <- lav_test_yb_trace(
       lavsamplestats   = lavsamplestats,
+      group_w          = lav_model_info_group_w(
+        lavsamplestats = lavsamplestats, lavdata = lavdata,
+        lavmodel = lavmodel
+      ),
       meanstructure    = lavmodel@meanstructure,
       a1_group         = a1_group,
       b1_group         = b1_group,
@@ -257,6 +265,7 @@ lav_test_yb <- function(lavobject = NULL,
 # V := A1); trace_h0 = tr(B1 Delta E.inv Delta') is accumulated per group
 # as tr(E.inv Delta' B1 Delta)
 lav_test_yb_trace <- function(lavsamplestats = lavsamplestats,
+                                        group_w = NULL,
                                         meanstructure = TRUE,
                                         a1_group = NULL,
                                         b1_group = NULL,
@@ -266,7 +275,12 @@ lav_test_yb_trace <- function(lavsamplestats = lavsamplestats,
                                         ug2_old_approach = FALSE,
                                         satterthwaite = FALSE) {
   ngroups <- lavsamplestats@ngroups
-  fg <- unlist(lavsamplestats@nobs) / lavsamplestats@ntotal
+  # group weights (two-level ML: J_g / J, see lav_model_info_group_w())
+  if (is.null(group_w)) {
+    fg <- unlist(lavsamplestats@nobs) / lavsamplestats@ntotal
+  } else {
+    fg <- group_w
+  }
 
   trace_h1 <- attr(omega, "trace.h1")
   h1_ndat <- attr(omega, "h1.ndat")
@@ -298,6 +312,7 @@ lav_test_yb_trace <- function(lavsamplestats = lavsamplestats,
 }
 
 lav_test_yb_mplus_trace <- function(lavsamplestats = NULL,
+                                              group_w = NULL,
                                               a1_group = NULL,
                                               b1_group = NULL,
                                               b0_group = NULL,
@@ -320,8 +335,12 @@ lav_test_yb_mplus_trace <- function(lavsamplestats = NULL,
   h1_ndat <- numeric(lavsamplestats@ngroups)
 
   for (g in 1:lavsamplestats@ngroups) {
-    # group weight
-    fg <- lavsamplestats@nobs[[g]] / lavsamplestats@ntotal
+    # group weight (two-level ML: J_g / J, see lav_model_info_group_w())
+    if (is.null(group_w)) {
+      fg <- lavsamplestats@nobs[[g]] / lavsamplestats@ntotal
+    } else {
+      fg <- group_w[g]
+    }
 
     a1_1 <- a1_group[[g]]
     b1 <- b1_group[[g]]

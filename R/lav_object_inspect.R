@@ -2599,8 +2599,11 @@ lav_inspect_grad <- function(object,
     logl <- FALSE
   }
 
+  # (two-level models: no group weights, as in lav_model_est(); the
+  #  objective function is the plain sum of the group contributions)
   if (lavsamplestats@missing.flag ||
-    object@Options$estimator == "PML") {
+    object@Options$estimator == "PML" ||
+    lavdata@nlevels > 1L) {
     group_weight <- FALSE
   } else {
     group_weight <- TRUE
@@ -2623,24 +2626,23 @@ lav_inspect_grad <- function(object,
         # currently, this is just a sign switch
         dx <- -1 * dx
       } else {
-        lavpartable <- object@ParTable
-        # gradient.log = gradient.obj * (2 * tmp.n) / nclusters
-
-        if (lavdata@ngroups == 1L) {
-          tmp_n <- lavdata@Lp[[1]]$nclusters[[1]]
-          nclusters <- lavdata@Lp[[1]]$nclusters[[2]]
-          dx <- dx * (2 * tmp_n) / nclusters
-        } else {
-          group_values <- lav_pt_group_values(lavpartable)
-          for (g in seq_len(lavdata@ngroups)) {
-            tmp_n <- lavdata@Lp[[g]]$nclusters[[1]]
-            nclusters <- lavdata@Lp[[g]]$nclusters[[2]]
-            g_idx <-
-              which((lavpartable$group ==
-                group_values[g])[lavpartable$free > 0L])
-            dx[g_idx] <- dx[g_idx] * (2 * tmp_n) / nclusters
-          }
+        # gradient.logl = gradient.obj * (2 * ntotal) / nclusters
+        #
+        # the objective function is -logl / ntotal (summed over the
+        # groups), and the unit of the information matrix is the cluster
+        # (total information / total number of clusters); the scaling
+        # factor must therefore use the TOTAL number of observations and
+        # the TOTAL number of clusters, for all parameters (before 0.7-4,
+        # the group-specific counts were used for the parameters of each
+        # group, which is only correct if all groups have the same
+        # average cluster size)
+        tmp_n <- 0
+        nclusters <- 0
+        for (g in seq_len(lavdata@ngroups)) {
+          tmp_n <- tmp_n + lavdata@Lp[[g]]$nclusters[[1]]
+          nclusters <- nclusters + lavdata@Lp[[g]]$nclusters[[2]]
         }
+        dx <- dx * (2 * tmp_n) / nclusters
       }
     } else {
       # FIXME:

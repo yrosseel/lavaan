@@ -1381,7 +1381,12 @@ lav_residuals_acov <- function(object, type = "raw", z_type = "standardized",
     # cross-group terms and understates the residual SEs whenever equality
     # constraints couple the groups; without such constraints the two
     # coincide.)
-    gw_all <- unlist(object@SampleStats@nobs) / object@SampleStats@ntotal
+    # (the same group weights as used for the information matrix a0_inv;
+    #  two-level ML: J_g / J, see lav_model_info_group_w())
+    gw_all <- lav_model_info_group_w(
+      lavsamplestats = object@SampleStats, lavdata = lavdata,
+      lavmodel = lavmodel
+    )
                  # if this changes, tag @TDJorgensen in commit message
     delta_all <- do.call(rbind, mm_delta)
     w_all <- lav_mat_bdiag(lapply(
