@@ -802,7 +802,13 @@ lav_residuals_resolve_h1 <- function(object, h1 = NULL) {
   }
 
   # check that the saturated moments are compatible with the fitted object
-  cov_nm <- if (object@Model@conditional.x) "res.cov" else "cov"
+  # (two-level: the saturated moments are always unconditional)
+  cov_nm <- if (object@Model@conditional.x &&
+                !lav_residuals_uncond_2l(object)) {
+    "res.cov"
+  } else {
+    "cov"
+  }
   usr_cov <- lavh1$implied[[cov_nm]]
   if (is.null(usr_cov) || !is.list(usr_cov)) {
     lav_msg_stop(gettextf(
@@ -943,8 +949,10 @@ lav_residuals <- function(object, type = "raw", h1 = TRUE,
   # would otherwise be nonzero for a model that fits the means perfectly,
   # eg if a shared variable is regressed on a within-level covariate with
   # a nonzero mean)
+  # (also if conditional.x = TRUE: the two-level statistics are then
+  # available in the unconditional format only, see below)
   if (lavdata@nlevels > 1L && lavmodel@meanstructure &&
-      !lavmodel@conditional.x && !lavmodel@categorical) {
+      !lavmodel@categorical) {
     for (g in seq_len(lavdata@ngroups)) {
       b_w <- (g - 1L) * lavdata@nlevels + 1L
       ov_w <- object@pta$vnames$ov[[b_w]]
@@ -969,15 +977,21 @@ lav_residuals <- function(object, type = "raw", h1 = TRUE,
     }
   }
 
+  # two-level (continuous) + conditional.x: the observed and the
+  # model-implied statistics are in the unconditional format (mean, cov;
+  # including the exogenous covariates), just like the residuals of the
+  # equivalent conditional.x = FALSE (fixed.x = TRUE) model
+  condx_flag <- lavmodel@conditional.x && !lav_residuals_uncond_2l(object)
+
   # pre-scale?
   if (type %in% c("cor.bentler", "cor.bollen")) {
     for (b in seq_len(nblocks)) {
-      var_obs <- if (lavmodel@conditional.x) {
+      var_obs <- if (condx_flag) {
         diag(obs_list[[b]][["res.cov"]])
       } else {
         diag(obs_list[[b]][["cov"]])
       }
-      var_est <- if (lavmodel@conditional.x) {
+      var_est <- if (condx_flag) {
         diag(est_list[[b]][["res.cov"]])
       } else {
         diag(est_list[[b]][["cov"]])
@@ -1002,7 +1016,7 @@ lav_residuals <- function(object, type = "raw", h1 = TRUE,
       # and est (like the intercepts), so the slope residual is in the
       # standardized metric. For categorical endogenous variables s.y = 1
       # (unit-variance latent response), so the factor reduces to s.x.
-      if (lavmodel@conditional.x) {
+      if (condx_flag) {
         s_x <- sqrt(diag(obs_list[[b]][["cov.x"]]))
         scale_sl <- outer(1 / sqrt(var_obs), s_x) # [j, k] = s.x[k] / s.y[j]
         obs_list[[b]][["res.slopes"]] <-
@@ -1225,12 +1239,45 @@ lav_residuals_acov_obs <- function(object, h1_acov = "unstructured") {
     })
   } else {
     acov_obs <- lav_model_h1_acov(
-      lavobject = object,
+      lavobject = lav_residuals_uncond_2l_object(object),
       h1_information = h1_acov
     )
   }
 
   acov_obs
+}
+
+# two-level (continuous) + conditional.x: the residuals (and their standard
+# errors) are computed in the unconditional statistic space (per level:
+# mean, vech(cov), including the exogenous covariates), the format of the
+# two-level observed (h1) and model-implied statistics
+lav_residuals_uncond_2l <- function(object) {
+  object@Model@conditional.x && object@Data@nlevels > 1L &&
+    !object@Model@categorical
+}
+
+# the 'unconditional' version of a two-level conditional.x object, to
+# compute the h1 information matrices in the unconditional statistic space
+# (only the model-implied statistics and the conditional.x flag are
+# changed; do not use this object to compute Delta)
+lav_residuals_uncond_2l_object <- function(object) {
+  if (lav_residuals_uncond_2l(object)) {
+    object@implied <- lav_model_implied_cond2uncond(object@implied)
+    object@Model@conditional.x <- FALSE
+  }
+  object
+}
+
+# Delta, in the statistic space of the residuals
+lav_residuals_delta <- function(object) {
+  mm_delta <- lavTech(object, "delta")
+  if (lav_residuals_uncond_2l(object)) {
+    mm_delta <- lav_model_delta_cond2uncond(
+      delta = mm_delta, lavimplied = object@implied,
+      lavmodel = object@Model
+    )
+  }
+  mm_delta
 }
 
 # return ACOV as list per group
@@ -1276,7 +1323,7 @@ lav_residuals_acov <- function(object, type = "raw", z_type = "standardized",
     return(acov_res)
   } else {
     if (z_type == "standardized") {
-      a1 <- lav_model_h1_info(object)
+      a1 <- lav_model_h1_info(lav_residuals_uncond_2l_object(object))
       if (lavmodel@estimator == "DWLS" || lavmodel@estimator == "ULS") {
         # A1 is diagonal matrix
         a1 <- lapply(a1, diag)
@@ -1290,7 +1337,7 @@ lav_residuals_acov <- function(object, type = "raw", z_type = "standardized",
     } else if (z_type == "standardized.mplus") {
       vcov_1 <- lavTech(object, "vcov")
     }
-    mm_delta <- lavTech(object, "delta")
+    mm_delta <- lav_residuals_delta(object)
     if (!is.null(expand)) {
       mm_delta <- lav_residuals_corstruct_apply(mm_delta, expand, "rows")
     }
