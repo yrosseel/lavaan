@@ -158,28 +158,68 @@ lav_cl_wt_counts <- function(lp = NULL) {
   )
 }
 
-# 0b) cluster (level-2) sampling weights for the missing-data (FIML)
-#     kernels; these kernels do not use the (cluster-size based) sufficient
-#     statistics, but loop over the missing patterns and the clusters:
+# 0b) sampling weights for the missing-data (FIML) kernels; these kernels
+#     do not use the (cluster-size based) sufficient statistics, but loop
+#     over the missing patterns and the clusters
+#
+#     a) cluster (level-2) weights w_j: every sum over the clusters becomes
+#        a weighted sum
+#     b) level-1 weights u_ij (scaled per cluster): given the random
+#        effects of its cluster, the loglikelihood contribution of the
+#        observed values of unit i is multiplied by u_ij; for the (marginal)
+#        loglikelihood of a cluster, this boils down to using weighted
+#        versions of the cluster-wise precision A.j = sum_i u_ij W_i^{-1}
+#        and information vector p.j = sum_i u_ij W_i^{-1} (y_i - mu_y) (W_i
+#        is the observed block of Sigma.W for the pattern of unit i), and
+#        of the terms that are summed over the units (log determinants and
+#        quadratic forms); for complete data, this is identical to using
+#        the effective cluster size (see 0) above)
+#
 #      - wt        : the weight of each cluster (all 1 without weights)
-#      - wt_i      : the weight of the cluster of each level-1 unit
-#      - nobs      : sum_j w_j n_j (n_j includes the 'empty' units)
+#      - unit_wt   : the (scaled) level-1 weight of each unit (or all 1)
+#      - wt_i      : the total weight of each level-1 unit: w_j * u_ij
+#      - nobs      : sum_j sum_i w_j u_ij (this includes the 'empty' units)
 #      - nclusters : sum_j w_j
-#     (level-1 weights are not supported in combination with missing data)
-lav_cl_mi_wt <- function(lp = NULL) {
+#      - j_wsum    : (only if mp is given) per missing pattern, for each
+#                    cluster that contains this pattern (in the order of
+#                    mp$j1.idx): the sum of the level-1 weights of the
+#                    units with this pattern (without level-1 weights: the
+#                    number of units, mp$j.freq)
+lav_cl_mi_wt <- function(lp = NULL, mp = NULL) {
   wt <- lp$cluster_weights
+  unit_wt <- lp$unit_weights
   cluster_idx <- lp$cluster.idx[[2]]
-  if (is.null(wt)) {
+  if (is.null(wt) && is.null(unit_wt)) {
     return(list(
-      weighted = FALSE,
-      wt = rep(1, lp$nclusters[[2]]), wt_i = rep(1, length(cluster_idx)),
-      nobs = lp$nclusters[[1]], nclusters = lp$nclusters[[2]]
+      weighted = FALSE, unit_weighted = FALSE,
+      wt = rep(1, lp$nclusters[[2]]),
+      unit_wt = rep(1, length(cluster_idx)),
+      wt_i = rep(1, length(cluster_idx)),
+      nobs = lp$nclusters[[1]], nclusters = lp$nclusters[[2]],
+      j_wsum = mp$j.freq
     ))
   }
-  wt_i <- wt[cluster_idx]
+  unit_weighted <- !is.null(unit_wt)
+  if (is.null(wt)) {
+    wt <- rep(1, lp$nclusters[[2]])
+  }
+  if (is.null(unit_wt)) {
+    unit_wt <- rep(1, length(cluster_idx))
+  }
+  wt_i <- wt[cluster_idx] * unit_wt
+  j_wsum <- mp$j.freq
+  if (unit_weighted && !is.null(mp)) {
+    j_wsum <- lapply(seq_len(mp$npatterns), function(p) {
+      as.numeric(tapply(
+        unit_wt[mp$case.idx[[p]]],
+        factor(mp$j.idx[[p]], levels = mp$j1.idx[[p]]), sum
+      ))
+    })
+  }
   list(
-    weighted = TRUE, wt = wt, wt_i = wt_i,
-    nobs = sum(wt_i), nclusters = sum(wt)
+    weighted = TRUE, unit_weighted = unit_weighted,
+    wt = wt, unit_wt = unit_wt, wt_i = wt_i,
+    nobs = sum(wt_i), nclusters = sum(wt), j_wsum = j_wsum
   )
 }
 
@@ -881,6 +921,10 @@ lav_mvn_cl_mi_grad_engine <- function(y1 = NULL,
     gj <- gz %*% sigma_zy
   }
 
+  # sampling weights (see lav_cl_mi_wt())
+  cw <- lav_cl_mi_wt(lp, mp = mp)
+  unit_wt <- cw$unit_wt
+
   # Y per missing pattern
   wip <- rep(list(matrix(0, ny, ny)), mp$npatterns)
   mpi <- integer(nrow(y1))
@@ -889,7 +933,7 @@ lav_mvn_cl_mi_grad_engine <- function(y1 = NULL,
     j_idx <- mp$j.idx[[p]]
     j1_idx <- mp$j1.idx[[p]]
     tab <- integer(nclusters)
-    tab[j1_idx] <- mp$j.freq[[p]]
+    tab[j1_idx] <- cw$j_wsum[[p]]
 
     if (length(na_idx) > 0L) {
       mpi[mp$case.idx[[p]]] <- p
@@ -922,10 +966,17 @@ lav_mvn_cl_mi_grad_engine <- function(y1 = NULL,
   # counted as complete cases when computing dx.sigma.w below
   mpi[mp$empty.idx] <- -1L
 
-  pj <- rowsum.default(pij_1[, , drop = FALSE],
-    cluster_idx,
-    reorder = FALSE, na.rm = TRUE
-  )
+  if (cw$unit_weighted) {
+    pj <- rowsum.default(pij_1 * unit_wt,
+      cluster_idx,
+      reorder = FALSE, na.rm = TRUE
+    )
+  } else {
+    pj <- rowsum.default(pij_1[, , drop = FALSE],
+      cluster_idx,
+      reorder = FALSE, na.rm = TRUE
+    )
+  }
 
   # level-1 unit indices per cluster
   cl_index <- split.default(seq_along(cluster_idx),
@@ -1065,18 +1116,33 @@ lav_mvn_cl_mi_grad_engine <- function(y1 = NULL,
     pij <- pij_1[ij_index, , drop = FALSE]
     pat_j <- mpi[ij_index]
     t1 <- matrix(0, ny, ny)
-    t2 <- -crossprod(pij)
+    if (cw$unit_weighted) {
+      # level-1 weights: weighted sums over the units
+      u_j <- unit_wt[ij_index]
+      t2 <- -crossprod(pij * u_j, pij)
+    } else {
+      t2 <- -crossprod(pij)
+    }
     for (k in unique.default(pat_j)) {
       if (k < 0L) {
         next # empty units
       }
       k_idx <- which(pat_j == k)
       w_k <- if (k == 0L) sigma_w_inv else wip[[k]]
-      t1 <- t1 + length(k_idx) * (w_k %*% part1 %*% w_k)
-      t2 <- t2 + tcrossprod(
-        w_k %*% part2,
-        .colSums(pij[k_idx, , drop = FALSE], length(k_idx), ny)
-      )
+      if (cw$unit_weighted) {
+        t1 <- t1 + sum(u_j[k_idx]) * (w_k %*% part1 %*% w_k)
+        t2 <- t2 + tcrossprod(
+          w_k %*% part2,
+          .colSums(pij[k_idx, , drop = FALSE] * u_j[k_idx],
+                   length(k_idx), ny)
+        )
+      } else {
+        t1 <- t1 + length(k_idx) * (w_k %*% part1 %*% w_k)
+        t2 <- t2 + tcrossprod(
+          w_k %*% part2,
+          .colSums(pij[k_idx, , drop = FALSE], length(k_idx), ny)
+        )
+      }
     }
 
     aa_wj <- t1 + t2

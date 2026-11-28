@@ -130,9 +130,9 @@ in a multiple group analysis.}
     and the least-squares estimators (\code{"WLS"}, \code{"DWLS"},
     \code{"ULS"} and their robust variants, but not \code{"GLS"}),
     continuous data, and without \code{conditional_x = TRUE} or
-    random slopes. Missing data (\code{missing = "ml"}) can only be combined
-    with cluster weights (not with level-1 weights), and only for estimator
-    \code{"ML"} (or \code{"MLR"}).}
+    random slopes. Missing data (\code{missing = "ml"}) can be combined
+    with sampling weights (at either level) for estimator \code{"ML"} (or
+    \code{"MLR"}) only.}
 \item{...}{Many more options can be specified, using 'name = value'.
     See \code{\link{lavOptions}} for a complete list.}
 }

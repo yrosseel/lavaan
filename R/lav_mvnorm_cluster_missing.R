@@ -44,8 +44,8 @@ lav_mvn_cl_mi_loglik_samp_2l <- function(y1 = NULL,
   both_idx <- lp$both.idx[[2]]
   cluster_idx <- lp$cluster.idx[[2]]
 
-  # cluster sampling weights (all 1 without weights)
-  cw <- lav_cl_mi_wt(lp)
+  # sampling weights (all 1 without weights), see lav_cl_mi_wt()
+  cw <- lav_cl_mi_wt(lp, mp = mp)
 
   # sanity checks; if the implied covariance matrices are not admissible,
   # we return a 'worst possible' value: -Inf for a loglikelihood, +Inf for
@@ -189,7 +189,7 @@ lav_mvn_cl_mi_loglik_samp_2l <- function(y1 = NULL,
     j_idx <- mp$j.idx[[p]]
     j1_idx <- mp$j1.idx[[p]]
     tab <- integer(nclusters)
-    tab[j1_idx] <- mp$j.freq[[p]]
+    tab[j1_idx] <- cw$j_wsum[[p]]
 
     # compute sigma.w.inv for this pattern
     if (length(na_idx) > 0L) {
@@ -225,10 +225,17 @@ lav_mvn_cl_mi_loglik_samp_2l <- function(y1 = NULL,
   } else {
     q_yy_a <- sum(pij * y1w_c, na.rm = TRUE)
   }
-  pj <- rowsum.default(pij[, both_idx], cluster_idx,
-    reorder = FALSE,
-    na.rm = TRUE
-  ) # only both part is needed
+  if (cw$unit_weighted) {
+    pj <- rowsum.default(pij[, both_idx] * cw$unit_wt, cluster_idx,
+      reorder = FALSE,
+      na.rm = TRUE
+    )
+  } else {
+    pj <- rowsum.default(pij[, both_idx], cluster_idx,
+      reorder = FALSE,
+      na.rm = TRUE
+    ) # only both part is needed
+  }
 
   # per cluster
   both_diag_idx <- lav_mat_diag_idx(length(both_idx))
@@ -372,10 +379,18 @@ lav_mvn_cl_mi_em_engine <- function(y1 = NULL,
   nclusters <- lp$nclusters[[2]]
   cluster_idx <- lp$cluster.idx[[2]]
 
-  # cluster sampling weights (all 1 without weights): every sum over the
-  # clusters (or over the level-1 units) becomes a weighted sum; wt_nobs
-  # and wt_nclusters are the weighted counts sum_j w_j n_j and sum_j w_j
-  cw <- lav_cl_mi_wt(lp)
+  # sampling weights (all 1 without weights; see lav_cl_mi_wt()): every
+  # sum over the clusters (or over the level-1 units) becomes a weighted
+  # sum; wt_nobs and wt_nclusters are the weighted counts
+  # sum_j sum_i w_j u_ij and sum_j w_j
+  #
+  # note (level-1 weights u_ij): the 'posterior' of the cluster-level
+  # unknowns is proportional to the prior times the weighted conditional
+  # densities of the observed values of the units (hence the weighted A.j
+  # and p.j); given the cluster-level unknowns, the missing values of a
+  # unit follow the usual (unweighted) conditional distribution; the
+  # expected complete-data loglikelihood of a unit is multiplied by u_ij
+  cw <- lav_cl_mi_wt(lp, mp = mp)
   wt_j <- cw$wt
   wt_i <- cw$wt_i
   wt_nobs <- cw$nobs
@@ -560,14 +575,20 @@ lav_mvn_cl_mi_em_engine <- function(y1 = NULL,
       a_full[o_idx, o_idx] <- wp_inv
       a_bb <- a_full[both_idx, both_idx, drop = FALSE]
       j1_idx <- mp$j1.idx[[p]]
-      j_freq <- mp$j.freq[[p]]
+      j_freq <- cw$j_wsum[[p]]
       for (k in seq_along(j1_idx)) {
         alist_1[[j1_idx[k]]] <- alist_1[[j1_idx[k]]] + (a_bb * j_freq[k])
       }
     } # patterns
-    pj <- rowsum.default(pij[, both_idx, drop = FALSE], cluster_idx,
-      reorder = FALSE, na.rm = TRUE
-    )
+    if (cw$unit_weighted) {
+      pj <- rowsum.default(pij[, both_idx, drop = FALSE] * cw$unit_wt,
+        cluster_idx, reorder = FALSE, na.rm = TRUE
+      )
+    } else {
+      pj <- rowsum.default(pij[, both_idx, drop = FALSE], cluster_idx,
+        reorder = FALSE, na.rm = TRUE
+      )
+    }
     if (logl) {
       if (cw$weighted) {
         q_yy_a <- sum(pij * y1w_c * wt_i, na.rm = TRUE)
@@ -749,7 +770,7 @@ lav_mvn_cl_mi_em_engine <- function(y1 = NULL,
       ob <- which(o_idx %in% both_idx) # both-var positions within o_idx
       b_pos <- match(o_idx[ob], both_idx)
       j1_idx <- mp$j1.idx[[p]]
-      j_freq <- mp$j.freq[[p]]
+      j_freq <- cw$j_wsum[[p]]
       b_p <- breg_p[[p]]
       for (k in seq_along(j1_idx)) {
         v_oo <- matrix(0, length(o_idx), length(o_idx))
@@ -1047,7 +1068,9 @@ lav_mvn_cl_mi_posterior <- function(y1 = NULL,
   ny <- ncol(y1w)
   y1w_c <- t(t(y1w) - mu_y)
 
-  # per-pattern quantities + A.j and p.j per cluster
+  # per-pattern quantities + A.j and p.j per cluster (weighted, if level-1
+  # sampling weights; see lav_cl_mi_wt())
+  cw <- lav_cl_mi_wt(lp, mp = mp)
   sigma_w_inv <- solve.default(sw)
   winv_p <- breg_p <- ccond_p <- vector("list", mp$npatterns)
   alist_1 <- rep(list(matrix(0, nb, nb)), nclusters)
@@ -1072,14 +1095,20 @@ lav_mvn_cl_mi_posterior <- function(y1 = NULL,
     a_full[o_idx, o_idx] <- wp_inv
     a_bb <- a_full[both_idx, both_idx, drop = FALSE]
     j1_idx <- mp$j1.idx[[p]]
-    j_freq <- mp$j.freq[[p]]
+    j_freq <- cw$j_wsum[[p]]
     for (k in seq_along(j1_idx)) {
       alist_1[[j1_idx[k]]] <- alist_1[[j1_idx[k]]] + (a_bb * j_freq[k])
     }
   }
-  pj <- rowsum.default(pij[, both_idx, drop = FALSE], cluster_idx,
-    reorder = FALSE, na.rm = TRUE
-  )
+  if (cw$unit_weighted) {
+    pj <- rowsum.default(pij[, both_idx, drop = FALSE] * cw$unit_wt,
+      cluster_idx, reorder = FALSE, na.rm = TRUE
+    )
+  } else {
+    pj <- rowsum.default(pij[, both_idx, drop = FALSE], cluster_idx,
+      reorder = FALSE, na.rm = TRUE
+    )
+  }
 
   # z-patterns: prior of (beta, z.mis) given z.obs
   zmis_q <- zpat2j <- NULL
@@ -1378,7 +1407,8 @@ lav_mvn_cl_mi_info_observed <- function(
                                         x_idx = integer(0L),
                                         sinv_method = "eigen",
                                         method = "louis") {
-  if (method == "louis") {
+  # (the Louis version is not available with level-1 sampling weights)
+  if (method == "louis" && is.null(lp$unit_weights)) {
     information <- try(lav_mvn_cl_mi_info_obs_louis(
       y1 = y1, y2 = y2, lp = lp, mp = mp,
       mu_w = mu_w, sigma_w = sigma_w,

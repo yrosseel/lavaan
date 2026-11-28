@@ -2661,6 +2661,10 @@ lav_samp_cl_patterns <- function(y = NULL, lp = NULL,
     weighted_x <- weighted
     if (weighted && anyNA(y1)) {
       weighted <- FALSE
+      # (the plain cluster sizes, not the effective ones)
+      ncluster_sizes <- lp$ncluster.sizes[[l]]
+      cluster_size <- lp$cluster.size[[l]]
+      cluster_sizes <- lp$cluster.sizes[[l]]
     }
 
     # s <- (N^2 - sum(cluster.size^2)) / (N*(nclusters - 1L))

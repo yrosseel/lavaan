@@ -61,7 +61,9 @@ lav_model_hessian <- function(lavmodel = NULL,
       lavmodel@estimator == "ML" &&
       !lavmodel@conditional.x &&
       !lav_model_rs_flag(lavmodel) &&
-      is.null(lavdata@weights[[1]])) {
+      is.null(lavdata@weights[[1]]) &&
+      # not (yet) with level-1 sampling weights
+      is.null(lavdata@Lp[[1]]$unit_weights)) {
     hessian <- try(
       lav_mvn_cl_mi_h_louis(
         lavmodel = lavmodel,
