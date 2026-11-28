@@ -59,7 +59,11 @@ lav_model_wls_est <- function(lavmodel = NULL, glist = NULL,
         diag_1 <- FALSE
       }
 
-      if (lavmodel@conditional.x && lavmodel@nexo[g] > 0L) {
+      # note: if conditional.x = TRUE, the model-implied statistics are
+      # in the conditional format for all blocks, including the blocks
+      # without exogenous covariates (e.g., a level without covariates
+      # in a two-level model)
+      if (lavmodel@conditional.x) {
         if (correlation && length(num_idx[[g]]) > 0L) {
           # partial correlation structure: the non-standardized y
           # variables keep a residual-variance row (before the

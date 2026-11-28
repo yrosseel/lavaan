@@ -90,11 +90,10 @@ lav_options_est_ml <- function(opt) {
         #   standard test) are inflated; use the ADF-based version
         #   instead (as does estimator = "GLS"), which needs complete
         #   data and joint (non-conditional.x) moments
-        # - two-level data (since 0.7-4): the NT model-based version,
-        #   except with conditional.x (not available yet)
+        # - two-level data (since 0.7-4): the NT model-based version
+        #   (also with conditional.x = TRUE)
         if (isTRUE(opt$.multilevel)) {
-          if (!isTRUE(opt$conditional.x) &&
-              !isTRUE(opt$.sampling.weights)) {
+          if (!isTRUE(opt$.sampling.weights)) {
             opt$test <- c("standard", "browne.residual.nt.model")
           }
         } else if (opt$missing != "pairwise") {

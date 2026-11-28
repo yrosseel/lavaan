@@ -732,7 +732,7 @@ Estimation options:
       statistic) is computed, as its type I error rates are much closer
       to the nominal level. With sampling weights, the ADF version
       (\code{"browne.residual.adf"}) is used instead; for two-level
-      data, the NT model-based version is available since 0.7-4 (not yet
+      data, the NT model-based version is available since 0.7-4 (also
       with \code{conditional_x = TRUE}); in a few other settings where no
       suitable Gamma matrix is available, only the standard statistic is
       computed. See also the

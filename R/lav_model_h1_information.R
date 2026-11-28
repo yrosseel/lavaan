@@ -375,8 +375,12 @@ lav_model_h1_info_ed <- function(what = "expected",
     a1 <- vector("list", length = lavsamplestats@ngroups)
 
     # structured? lavimplied vs lavh1
+    # note: the two-level kernels work with the unconditional moments
+    # (lavh1 is always unconditional); if conditional.x = TRUE, the
+    # information matrix is transformed to the conditional statistic
+    # space (the space of Delta) below
     if (structured) {
-      implied <- lavimplied
+      implied <- lav_model_implied_cond2uncond(lavimplied)
     } else {
       implied <- lavh1$implied
     }
@@ -420,6 +424,13 @@ lav_model_h1_info_ed <- function(what = "expected",
         )
       }
     } # g
+
+    # conditional.x: unconditional -> conditional statistic space
+    if (lavmodel@conditional.x) {
+      a1 <- lav_model_h1_info_uncond2cond(
+        info = a1, lavimplied = lavimplied, lavmodel = lavmodel
+      )
+    }
   } else {
     # no branch matched (e.g. PML): the wrappers raise the error
     return(NULL)
@@ -673,10 +684,7 @@ lav_model_h1_info_firstorder <- function(lavobject = NULL,
         b1[[g]] <- b1[[g]][perm, perm, drop = FALSE]
       } else {
         # note: if conditional.x, the (unconditional) unstructured b1
-        # may only be combined with matching unconditional-space factors
-        # (as in the yuan.bentler.mplus trace), never with the
-        # conditional.x Delta; user-requested h1.information =
-        # "unstructured" is blocked in lav_options_set()
+        # is transformed to the conditional statistic space below
         mu_w <- implied$mean[[(g - 1) * lavdata@nlevels + 1L]]
         mu_b <- implied$mean[[(g - 1) * lavdata@nlevels + 2L]]
         sigma_w <- implied$cov[[(g - 1) * lavdata@nlevels + 1L]]
@@ -708,6 +716,15 @@ lav_model_h1_info_firstorder <- function(lavobject = NULL,
             divide_by_two = TRUE
           )
     }
+        if (lavmodel@conditional.x) {
+          if (length(lavimplied) == 0L) {
+            lavimplied <- lav_model_implied(lavmodel)
+          }
+          b1[g] <- lav_model_h1_info_uncond2cond(
+            info = b1[g], lavimplied = lavimplied, lavmodel = lavmodel,
+            g = g, ngroups = lavdata@ngroups
+          )
+        }
       }
     } else if (estimator == "ML" && lavdata@nlevels == 1L) {
       if (length(lavdata@cluster) > 0L) {
@@ -928,4 +945,30 @@ lav_model_h1_acov <- function(lavobject = NULL,
   }
 
   acov
+}
+
+# two-level + conditional.x: transform (h1) information matrices from the
+# unconditional statistic space (per level: mean, vech(cov)) to the
+# conditional statistic space (per level: vecr(cbind(res.int, res.slopes)),
+# vech(res.cov)), the space of the conditional.x Delta: t(J) %*% A %*% J,
+# where J is the Jacobian of the unconditional moments with respect to the
+# conditional statistics, evaluated at the model-implied statistics (so
+# that Delta' A Delta is identical in both spaces)
+#
+# - info: a list of information matrices (one per group; or a single
+#   group g only)
+# - lavimplied: the (conditional) model-implied statistics
+lav_model_h1_info_uncond2cond <- function(info = NULL, lavimplied = NULL,
+                                          lavmodel = NULL,
+                                          g = NULL, ngroups = length(info)) {
+  jac <- lav_model_implied_cond2uncond_jac(
+    lavimplied = lavimplied, ngroups = ngroups, lavmodel = lavmodel
+  )
+  if (!is.null(g)) {
+    jac <- jac[g]
+  }
+  for (i in seq_along(info)) {
+    info[[i]] <- crossprod(jac[[i]], info[[i]] %*% jac[[i]])
+  }
+  info
 }

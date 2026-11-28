@@ -1242,11 +1242,19 @@ lav_model_delta <- function(lavmodel = NULL, glist = NULL,
 # (w_idx) and the between-level means (b_idx) of the variables that are
 # shared by both levels (see lav_model_delta); empty if the mean folding
 # does not apply
+#
+# if conditional.x = TRUE, the Jacobian is in the conditional statistic
+# space, and no folding is needed; but cond2uncond = TRUE returns the
+# indices that are needed to fold its unconditional counterpart (see
+# lav_model_delta_cond2uncond): the variables are then ordered as [y, x]
+# per level, so that the positions of the (shared) y variables are the
+# same as in the conditional representation
 lav_model_delta_fold_idx <- function(lavmodel = NULL, g = 1L,
-                                     nrow_w = 0L, nrow_b = 0L) {
+                                     nrow_w = 0L, nrow_b = 0L,
+                                     cond2uncond = FALSE) {
   empty <- list(w_idx = integer(0L), b_idx = integer(0L))
   if (!lavmodel@multilevel || !lavmodel@meanstructure ||
-      lavmodel@conditional.x || lavmodel@categorical ||
+      (lavmodel@conditional.x && !cond2uncond) || lavmodel@categorical ||
       lavmodel@group.w.free || lavmodel@correlation ||
       !lavmodel@estimator %in% c("ML", "REML")) {
     return(empty)
@@ -1267,9 +1275,12 @@ lav_model_delta_fold_idx <- function(lavmodel = NULL, g = 1L,
   p_w <- length(ov_names[[1L]])
   p_b <- length(ov_names[[2L]])
   # sanity check: means first, followed by vech(Sigma)
-  if (is.null(ov_names[[1L]]) || is.null(ov_names[[2L]]) ||
-      nrow_w != p_w + p_w * (p_w + 1L) / 2L ||
-      nrow_b != p_b + p_b * (p_b + 1L) / 2L) {
+  if (is.null(ov_names[[1L]]) || is.null(ov_names[[2L]])) {
+    return(empty)
+  }
+  if (!cond2uncond &&
+      (nrow_w != p_w + p_w * (p_w + 1L) / 2L ||
+       nrow_b != p_b + p_b * (p_b + 1L) / 2L)) {
     return(empty)
   }
 

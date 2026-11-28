@@ -190,8 +190,19 @@ lav_model_info_expected <- function(lavmodel = NULL,
       lavcache = lavcache
     )
   } else {
-    # force conditional.x = FALSE
-    lavimplied <- lav_model_implied_cond2uncond(lavimplied)
+    # two-level ML: the parameter-space kernel below works with the
+    # unconditional moments; if conditional.x = TRUE, convert both the
+    # model-implied statistics and Delta (chain rule) to the
+    # unconditional statistic space
+    if (lavmodel@conditional.x) {
+      if (length(lavimplied) == 0L) {
+        lavimplied <- lav_model_implied(lavmodel = lavmodel)
+      }
+      delta <- lav_model_delta_cond2uncond(
+        delta = delta, lavimplied = lavimplied, lavmodel = lavmodel
+      )
+      lavimplied <- lav_model_implied_cond2uncond(lavimplied)
+    }
   }
 
   # 3. compute Information per group + assemble over groups

@@ -418,11 +418,6 @@ lav_test_browne_2l <- function(lavobject = NULL,
       "Browne's residual test is not available (yet) for two-level data
        with estimator = %s.", dQuote(lavmodel@estimator, q = FALSE)))
   }
-  if (lavmodel@conditional.x) {
-    lav_msg_stop(gettext(
-      "Browne's residual test is not available (yet) for two-level data
-       with conditional_x = TRUE."))
-  }
   if (length(lavh1) == 0L || length(lavh1$implied) == 0L) {
     lavh1 <- lav_h1_implied_logl(
       lavdata = lavdata, lavsamplestats = lavsamplestats,
@@ -437,24 +432,76 @@ lav_test_browne_2l <- function(lavobject = NULL,
   nlevels <- lavdata@nlevels
 
   # ingredients: Delta, model-implied and saturated moments
+  # conditional.x = TRUE: everything lives in the conditional statistic
+  # space; per level: vecr(cbind(res.int, res.slopes)), vech(res.cov)
+  condx_flag <- lavmodel@conditional.x
   delta <- lav_model_delta(lavmodel)
   wls_est <- lav_model_wls_est(lavmodel)
+  if (condx_flag) {
+    # the saturated (h1) estimates are always unconditional
+    h1_cond <- lav_model_implied_uncond2cond(
+      lavimplied = lavh1$implied, nexo = lavmodel@nexo
+    )
+  }
   res <- vector("list", ngroups)
+  fold_idx <- vector("list", ngroups)
   for (g in seq_len(ngroups)) {
     w_idx <- (g - 1L) * nlevels + 1L
     b_idx <- (g - 1L) * nlevels + 2L
-    s_h1 <- c(
-      lavh1$implied$mean[[w_idx]],
-      lav_mat_vech(lavh1$implied$cov[[w_idx]]),
-      lavh1$implied$mean[[b_idx]],
-      lav_mat_vech(lavh1$implied$cov[[b_idx]])
-    )
+    if (condx_flag) {
+      s_h1_w <- c(
+        lav_mat_vecr(cbind(h1_cond$res.int[[w_idx]],
+                           h1_cond$res.slopes[[w_idx]])),
+        lav_mat_vech(h1_cond$res.cov[[w_idx]])
+      )
+      s_h1_b <- c(
+        lav_mat_vecr(cbind(h1_cond$res.int[[b_idx]],
+                           h1_cond$res.slopes[[b_idx]])),
+        lav_mat_vech(h1_cond$res.cov[[b_idx]])
+      )
+    } else {
+      s_h1_w <- c(
+        lavh1$implied$mean[[w_idx]],
+        lav_mat_vech(lavh1$implied$cov[[w_idx]])
+      )
+      s_h1_b <- c(
+        lavh1$implied$mean[[b_idx]],
+        lav_mat_vech(lavh1$implied$cov[[b_idx]])
+      )
+    }
+    s_h1 <- c(s_h1_w, s_h1_b)
     if (length(s_h1) != length(wls_est[[g]])) {
       lav_msg_stop(gettext(
         "the two-level saturated and model-implied moment vectors do not
          have the same length."))
     }
     res[[g]] <- s_h1 - wls_est[[g]]
+
+    # mean folding: for the variables that are shared by both levels, only
+    # the sum of the within-level and the between-level mean (intercept)
+    # is identified; this sum is represented by the between-level element
+    # (the rows/columns of the within-level element are zero in the
+    # information matrices, see lav_model_delta): add the within-level
+    # residual to the between-level residual
+    fold <- lav_model_delta_fold_idx(
+      lavmodel = lavmodel, g = g, cond2uncond = TRUE
+    )
+    if (length(fold$w_idx) > 0L) {
+      if (condx_flag) {
+        fold$w_idx <- (fold$w_idx - 1L) * (1L + lavmodel@nexo[w_idx]) + 1L
+        fold$b_idx <- (fold$b_idx - 1L) * (1L + lavmodel@nexo[b_idx]) + 1L
+      }
+      fold$b_idx <- length(s_h1_w) + fold$b_idx
+      res[[g]][fold$b_idx] <- res[[g]][fold$b_idx] + res[[g]][fold$w_idx]
+      res[[g]][fold$w_idx] <- 0
+      if (condx_flag) {
+        # the unconditional Delta is already folded (lav_model_delta)
+        delta[[g]][fold$b_idx, ] <- delta[[g]][fold$b_idx, , drop = FALSE] +
+          delta[[g]][fold$w_idx, , drop = FALSE]
+        delta[[g]][fold$w_idx, ] <- 0
+      }
+    }
+    fold_idx[[g]] <- fold
   }
 
   # the information matrix A (per group), and the sample-size factor
@@ -469,6 +516,12 @@ lav_test_browne_2l <- function(lavobject = NULL,
     for (g in seq_len(ngroups)) {
       a_mat[[g]] <- lav_mat_sym_inverse_ginv(gamma_1[[g]])
       nfac[g] <- lavsamplestats@nobs[[g]]
+    }
+    if (condx_flag) {
+      # Gamma is in the unconditional statistic space
+      a_mat <- lav_model_h1_info_uncond2cond(
+        info = a_mat, lavimplied = lavimplied, lavmodel = lavmodel
+      )
     }
   } else {
     opt_1 <- lavoptions
@@ -489,6 +542,12 @@ lav_test_browne_2l <- function(lavobject = NULL,
     }
     for (g in seq_len(ngroups)) {
       if (adf) {
+        if (condx_flag && length(fold_idx[[g]]$w_idx) > 0L) {
+          # the conditional.x kernel does not zero the rows/columns of
+          # the within-level intercepts of the shared variables
+          b1[[g]][fold_idx[[g]]$w_idx, ] <- 0
+          b1[[g]][, fold_idx[[g]]$w_idx] <- 0
+        }
         a_mat[[g]] <- a1[[g]] %*% lav_mat_sym_inverse_ginv(b1[[g]]) %*%
           a1[[g]]
       } else {
