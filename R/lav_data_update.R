@@ -103,6 +103,18 @@ lav_data_update <- function(lavdata = NULL,
         ov_names_l = lavdata@ov.names.l[[g]]
       )
 
+      # clustered data + missing values: the missing patterns also contain
+      # the cluster structure (j.idx, j1.idx, j.freq, and the patterns of
+      # the between-level variables Zp), as in lav_data_full(); without
+      # this, every bootstrap run of a two-level model with missing = "ml"
+      # failed
+      if (lavoptions$missing != "listwise") {
+        newdata@Mp[[g]] <- lav_data_mi_patterns(new_x[[g]],
+          sort_freq = FALSE, coverage = TRUE,
+          lp = newdata@Lp[[g]]
+        )
+      }
+
       # cluster (level-2) sampling weights: they follow the clusters
       old_lp <- lavdata@Lp[[g]]
       if (!is.null(old_lp$cluster_weights)) {
