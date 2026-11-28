@@ -158,6 +158,31 @@ lav_cl_wt_counts <- function(lp = NULL) {
   )
 }
 
+# 0b) cluster (level-2) sampling weights for the missing-data (FIML)
+#     kernels; these kernels do not use the (cluster-size based) sufficient
+#     statistics, but loop over the missing patterns and the clusters:
+#      - wt        : the weight of each cluster (all 1 without weights)
+#      - wt_i      : the weight of the cluster of each level-1 unit
+#      - nobs      : sum_j w_j n_j (n_j includes the 'empty' units)
+#      - nclusters : sum_j w_j
+#     (level-1 weights are not supported in combination with missing data)
+lav_cl_mi_wt <- function(lp = NULL) {
+  wt <- lp$cluster_weights
+  cluster_idx <- lp$cluster.idx[[2]]
+  if (is.null(wt)) {
+    return(list(
+      weighted = FALSE,
+      wt = rep(1, lp$nclusters[[2]]), wt_i = rep(1, length(cluster_idx)),
+      nobs = lp$nclusters[[1]], nclusters = lp$nclusters[[2]]
+    ))
+  }
+  wt_i <- wt[cluster_idx]
+  list(
+    weighted = TRUE, wt = wt, wt_i = wt_i,
+    nobs = sum(wt_i), nclusters = sum(wt)
+  )
+}
+
 # 1) per-cluster-size cache of Sigma.j = nj*Sigma.b.z + Sigma.w quantities
 #
 #    Sigma.j only depends on the cluster SIZE nj, so the scores engine
@@ -1072,6 +1097,18 @@ lav_mvn_cl_mi_grad_engine <- function(y1 = NULL,
     gbzpp <- a_j_full %*% tmp - p_j
     g_muy[j, ] <- drop(2 * gbzpp)
   } # j
+
+  # cluster sampling weights: the contribution of each cluster is
+  # multiplied by its weight
+  if (!is.null(lp$cluster_weights)) {
+    wt <- lp$cluster_weights
+    g_muy <- g_muy * wt
+    g_sigma_w <- g_sigma_w * wt
+    g_sigma_b <- g_sigma_b * wt
+    g_muz <- g_muz * wt
+    g_sigma_zz <- g_sigma_zz * wt
+    g_sigma_yz <- g_sigma_yz * wt
+  }
 
   # scores: rearrange columns to Mu.W, Mu.B, Sigma.W, Sigma.B
   if (score_mode) {

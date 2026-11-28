@@ -67,6 +67,12 @@ lav_mvn_cl_mi_scov_louis <- function(y1 = NULL,
   # dimensions and indices
   nobs <- lp$nclusters[[1]]
   nclusters <- lp$nclusters[[2]]
+  # cluster sampling weights (all 1 without weights): the clusters are
+  # independent, so the (pseudo) score covariance is the weighted sum of
+  # the cluster-wise contributions
+  cw <- lav_cl_mi_wt(lp)
+  wt_j <- cw$wt
+  wt_i <- cw$wt_i
   between_idx <- lp$between.idx[[2]]
   both_idx <- lp$both.idx[[2]]
   nz <- length(between_idx)
@@ -177,6 +183,10 @@ lav_mvn_cl_mi_scov_louis <- function(y1 = NULL,
     ycs <- ycsum_list[[p]]
     o_idx <- which(mp$pat[p, ])
     freq <- mp$freq[p]
+    wjm <- wt_j[jm] # the weights of the clusters with this pattern
+    if (cw$weighted) {
+      freq <- sum(wjm * nvec)
+    }
 
     # pattern totals
     m1b <- do.call(rbind, lapply(m1_list[jm], function(m) m[seq_len(nb)]))
@@ -184,15 +194,23 @@ lav_mvn_cl_mi_scov_louis <- function(y1 = NULL,
       m1b <- matrix(0, length(jm), 0L)
     }
     # chat_tot = G_p sum_j ycsum_pj + F_p sum_j n_pj m1b_j
-    chat_tot <- drop(g_p %*% colSums(ycs)) +
-      drop(f_p %*% colSums(nvec * m1b))
-    # cc_tot = G (sum yc yc') G' + cross terms + n-weighted quadratic
-    yy <- crossprod(y1w_c[mp$case.idx[[p]], o_idx, drop = FALSE])
-    m1s <- crossprod(ycs, m1b) # sum_j ycsum_pj m1b_j'
+    if (cw$weighted) {
+      yc_p <- y1w_c[mp$case.idx[[p]], o_idx, drop = FALSE]
+      chat_tot <- drop(g_p %*% colSums(ycs * wjm)) +
+        drop(f_p %*% colSums(wjm * nvec * m1b))
+      yy <- crossprod(yc_p * wt_i[mp$case.idx[[p]]], yc_p)
+      m1s <- crossprod(ycs * wjm, m1b)
+    } else {
+      chat_tot <- drop(g_p %*% colSums(ycs)) +
+        drop(f_p %*% colSums(nvec * m1b))
+      # cc_tot = G (sum yc yc') G' + cross terms + n-weighted quadratic
+      yy <- crossprod(y1w_c[mp$case.idx[[p]], o_idx, drop = FALSE])
+      m1s <- crossprod(ycs, m1b) # sum_j ycsum_pj m1b_j'
+    }
     w2 <- matrix(0, nb, nb) # sum_j n_pj (m1b m1b' + C1[bb])
     for (k in seq_along(jm)) {
       c1bb <- c1_list[[jm[k]]][seq_len(nb), seq_len(nb), drop = FALSE]
-      w2 <- w2 + nvec[k] * (tcrossprod(m1b[k, ]) + c1bb)
+      w2 <- w2 + wjm[k] * nvec[k] * (tcrossprod(m1b[k, ]) + c1bb)
     }
     cross <- g_p %*% m1s %*% t(f_p)
     cc_tot <- g_p %*% yy %*% t(g_p) + cross + t(cross) +
@@ -215,6 +233,9 @@ lav_mvn_cl_mi_scov_louis <- function(y1 = NULL,
   }
   # empty units: e ~ N(0, Sigma.W)
   n_empty <- length(mp$empty.idx)
+  if (n_empty > 0L && cw$weighted) {
+    n_empty <- sum(wt_i[mp$empty.idx])
+  }
   if (n_empty > 0L) {
     scov[i_muw, i_muw] <- scov[i_muw, i_muw] + 4 * n_empty * ow
     m_q <- sw %x% sw
@@ -294,22 +315,25 @@ lav_mvn_cl_mi_scov_louis <- function(y1 = NULL,
     rstk <- (rstk + rstk[, com_idx, drop = FALSE]) / 2
 
     # Cov contribution: B C1 B' + 2 R (C1 x C1) R'
-    scov <- scov + bmat %*% c1 %*% t(bmat) +
-      2 * (rstk %*% (c1 %x% c1) %*% t(rstk))
+    # (note: we keep the order of the additions of the unweighted case,
+    # where wt_j[j] == 1, so that it is not affected at all)
+    scov <- scov + wt_j[j] * (bmat %*% c1 %*% t(bmat)) +
+      wt_j[j] * (2 * (rstk %*% (c1 %x% c1) %*% t(rstk)))
 
     # bookkeeping for the expected score
-    et_tot <- et_tot + tcrossprod(that) + k_q %*% c1 %*% t(k_q)
-    that_all <- that_all + that
+    et_tot <- et_tot + wt_j[j] * tcrossprod(that) +
+      wt_j[j] * (k_q %*% c1 %*% t(k_q))
+    that_all <- that_all + wt_j[j] * that
   }
   # part 1 has no (mu_w x sigma_w) transpose yet
   scov[i_sw, i_muw] <- t(scov[i_muw, i_sw])
 
   # ---- expected score (Fisher identity: == observed-data score) ----
   escore[i_muw] <- -2 * drop(ow %*% chat_all)
-  escore[i_sw] <- drop(nobs * lav_mat_vech_dd(ow) -
+  escore[i_sw] <- drop(cw$nobs * lav_mat_vech_dd(ow) -
     gow %*% as.vector(se_tot))
   escore[i_mub] <- -2 * drop(ob %*% that_all)
-  escore[i_sb] <- drop(nclusters * lav_mat_vech_dd(ob) -
+  escore[i_sb] <- drop(cw$nclusters * lav_mat_vech_dd(ob) -
     gob %*% as.vector(et_tot))
 
   res <- list(scov = scov, escore = escore)
@@ -341,11 +365,13 @@ lav_mvn_cl_mi_h_louis <- function(lavmodel = NULL,
   y1 <- lavdata@X[[1]]
   y2 <- lavsamplestats@YLp[[1]][[2]]$Y2
   ntotal <- lavsamplestats@ntotal
-  nclusters <- lp$nclusters[[2]]
   # note: the complete-data model has one 'within' term per level-1 unit,
   # *including* units with all level-1 variables missing; nunits may
-  # therefore exceed ntotal (which excludes the empty units)
-  nunits <- lp$nclusters[[1]]
+  # therefore exceed ntotal (which excludes the empty units); with
+  # cluster sampling weights, these are the weighted counts
+  cw <- lav_cl_mi_wt(lp)
+  nclusters <- cw$nclusters
+  nunits <- cw$nobs
 
   # current parameter values and implied moments
   implied <- lav_model_implied(lavmodel)
@@ -480,8 +506,11 @@ lav_mvn_cl_mi_info_obs_louis <- function(y1 = NULL,
                                          sigma_w = NULL,
                                          mu_b = NULL,
                                          sigma_b = NULL) {
-  nunits <- lp$nclusters[[1]] # including the empty units
-  nclusters <- lp$nclusters[[2]]
+  # including the empty units; with cluster sampling weights, these are
+  # the weighted counts
+  cw <- lav_cl_mi_wt(lp)
+  nunits <- cw$nobs
+  nclusters <- cw$nclusters
   mu_w <- drop(mu_w)
   mu_b <- drop(mu_b)
 

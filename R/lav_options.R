@@ -569,9 +569,10 @@ lav_options_set <- function(opt = NULL) {
 
     # sampling weights in the two-level case: level-1 weights
     # (sampling_weights=, scaled per cluster: sampling.weights.scaling) and/or
-    # cluster (level-2) weights (sampling_weights_cluster=); ML, continuous
-    # and complete data only (for now); before 0.7-1 the ML machinery
-    # silently ignored the sampling weights
+    # cluster (level-2) weights (sampling_weights_cluster=); continuous
+    # data only (for now); missing = "ml" only with cluster weights and
+    # estimator ML; before 0.7-1 the ML machinery silently ignored the
+    # sampling weights
     if (isTRUE(opt$.sampling.weights.cluster) ||
         isTRUE(opt$.sampling.weights)) {
       if (!lav_options_estimatorgroup(opt$estimator) %in%
@@ -595,11 +596,25 @@ lav_options_set <- function(opt = NULL) {
           "in a two-level model, sampling weights are not supported for
            categorical data (yet)."))
       }
+      # missing data (missing = "ml"): only in combination with cluster
+      # weights (for now), and only for estimator ML (or MLR)
       if (!opt$missing %in% c("default", "listwise")) {
-        lav_msg_stop(gettextf(
-          "missing = %s is not supported in combination with sampling
-           weights in a two-level model (yet); only complete data
-           (missing = \"listwise\") is supported.", dQuote(opt$missing)))
+        if (isTRUE(opt$.sampling.weights)) {
+          lav_msg_stop(gettextf(
+            "missing = %s is not supported in combination with (level-1)
+             sampling weights in a two-level model (yet); only cluster
+             weights (sampling_weights_cluster=) can be combined with
+             missing data.", dQuote(opt$missing)))
+        }
+        if (!opt$missing %in% c("ml", "ml.x") ||
+            !lav_options_estimatorgroup(opt$estimator) %in%
+              c("ML", "DEFAULT")) {
+          lav_msg_stop(gettextf(
+            "missing = %s is not supported in combination with sampling
+             weights in a two-level model; only missing = \"ml\" (in
+             combination with estimator ML or MLR) and missing =
+             \"listwise\" are supported.", dQuote(opt$missing)))
+        }
       }
       if (isTRUE(opt$conditional.x)) {
         lav_msg_stop(gettext(

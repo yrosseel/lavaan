@@ -44,6 +44,9 @@ lav_mvn_cl_mi_loglik_samp_2l <- function(y1 = NULL,
   both_idx <- lp$both.idx[[2]]
   cluster_idx <- lp$cluster.idx[[2]]
 
+  # cluster sampling weights (all 1 without weights)
+  cw <- lav_cl_mi_wt(lp)
+
   # sanity checks; if the implied covariance matrices are not admissible,
   # we return a 'worst possible' value: -Inf for a loglikelihood, +Inf for
   # the (-2 times) objective that is minimized
@@ -132,6 +135,9 @@ lav_mvn_cl_mi_loglik_samp_2l <- function(y1 = NULL,
       freq <- zp_1$freq[p]
       z_na_idx <- which(!zp_1$pat[p, ])
       j_idx <- zp_1$case.idx[[p]] # cluster indices with this pattern
+      if (cw$weighted) {
+        freq <- sum(cw$wt[j_idx])
+      }
       zpat2j[j_idx] <- p
 
       if (length(z_na_idx) > 0L) {
@@ -162,7 +168,11 @@ lav_mvn_cl_mi_loglik_samp_2l <- function(y1 = NULL,
       sigma_b_z_1[[p + 1L]] <- sigma_b_1
     }
 
-    q_zz_a <- sum(gz * z_c, na.rm = TRUE)
+    if (cw$weighted) {
+      q_zz_a <- sum(gz * z_c * cw$wt, na.rm = TRUE)
+    } else {
+      q_zz_a <- sum(gz * z_c, na.rm = TRUE)
+    }
     gz0 <- gz
     gz0[is.na(gz0)] <- 0
     gj <- gz0 %*% sigma_zy # only both part
@@ -172,6 +182,9 @@ lav_mvn_cl_mi_loglik_samp_2l <- function(y1 = NULL,
   w_logdet <- 0
   for (p in seq_len(mp$npatterns)) {
     freq <- mp$freq[p]
+    if (cw$weighted) {
+      freq <- sum(cw$wt_i[mp$case.idx[[p]]])
+    }
     na_idx <- which(!mp$pat[p, ])
     j_idx <- mp$j.idx[[p]]
     j1_idx <- mp$j1.idx[[p]]
@@ -207,7 +220,11 @@ lav_mvn_cl_mi_loglik_samp_2l <- function(y1 = NULL,
       }
     }
   } # p
-  q_yy_a <- sum(pij * y1w_c, na.rm = TRUE)
+  if (cw$weighted) {
+    q_yy_a <- sum(pij * y1w_c * cw$wt_i, na.rm = TRUE)
+  } else {
+    q_yy_a <- sum(pij * y1w_c, na.rm = TRUE)
+  }
   pj <- rowsum.default(pij[, both_idx], cluster_idx,
     reorder = FALSE,
     na.rm = TRUE
@@ -258,6 +275,13 @@ lav_mvn_cl_mi_loglik_samp_2l <- function(y1 = NULL,
   }
 
 
+  if (cw$weighted) {
+    # cluster sampling weights: weighted sums over the clusters
+    q_yy_b <- q_yy_b * cw$wt
+    q_zy <- q_zy * cw$wt
+    q_zz_b <- q_zz_b * cw$wt
+    ibza_j_logdet <- ibza_j_logdet * cw$wt
+  }
   if (nz > 0L) {
     p_1 <- mp$nel + zp_1$nel
     dist_1 <- (q_yy_a - sum(q_yy_b)) + 2 * sum(q_zy) + (q_zz_a + sum(q_zz_b))
@@ -266,6 +290,13 @@ lav_mvn_cl_mi_loglik_samp_2l <- function(y1 = NULL,
     p_1 <- mp$nel
     dist_1 <- (q_yy_a - sum(q_yy_b))
     logdet <- w_logdet + sum(ibza_j_logdet)
+  }
+  if (cw$weighted) {
+    # the (weighted) number of observed values
+    p_1 <- sum(cw$wt_i * rowSums(!is.na(y1w)))
+    if (nz > 0L) {
+      p_1 <- p_1 + sum(cw$wt * rowSums(!is.na(z)))
+    }
   }
 
   # loglik?
@@ -340,6 +371,19 @@ lav_mvn_cl_mi_em_engine <- function(y1 = NULL,
   nobs <- lp$nclusters[[1]]
   nclusters <- lp$nclusters[[2]]
   cluster_idx <- lp$cluster.idx[[2]]
+
+  # cluster sampling weights (all 1 without weights): every sum over the
+  # clusters (or over the level-1 units) becomes a weighted sum; wt_nobs
+  # and wt_nclusters are the weighted counts sum_j w_j n_j and sum_j w_j
+  cw <- lav_cl_mi_wt(lp)
+  wt_j <- cw$wt
+  wt_i <- cw$wt_i
+  wt_nobs <- cw$nobs
+  wt_nclusters <- cw$nclusters
+  mp_freq <- mp$freq
+  if (cw$weighted) {
+    mp_freq <- vapply(mp$case.idx, function(idx) sum(wt_i[idx]), numeric(1L))
+  }
   between_idx <- lp$between.idx[[2]]
   both_idx <- lp$both.idx[[2]] # between-only variables always come last,
                                # so these indices are also valid in y-space
@@ -401,6 +445,16 @@ lav_mvn_cl_mi_em_engine <- function(y1 = NULL,
   p_1 <- mp$nel
   if (nz > 0L) {
     p_1 <- p_1 + zp$nel
+  }
+  zp_freq <- if (nz > 0L) zp$freq else NULL
+  if (cw$weighted) {
+    # the (weighted) number of observed values
+    p_1 <- sum(wt_i * rowSums(!is.na(y1w)))
+    if (nz > 0L) {
+      p_1 <- p_1 + sum(wt_j * rowSums(!is.na(z)))
+      zp_freq <- vapply(zp$case.idx, function(idx) sum(wt_j[idx]),
+                        numeric(1L))
+    }
   }
   has_x <- length(unlist(lp$ov.x.idx)) > 0L
   log_2pi <- log(2 * pi)
@@ -485,7 +539,7 @@ lav_mvn_cl_mi_em_engine <- function(y1 = NULL,
           logdet = logl, s_logdet = sigma_w_logdet
         )
         if (logl) {
-          w_logdet <- w_logdet + (attr(wp_inv, "logdet") * mp$freq[p])
+          w_logdet <- w_logdet + (attr(wp_inv, "logdet") * mp_freq[p])
         }
         breg_p[[p]] <- sigma_w[na_idx, o_idx, drop = FALSE] %*% wp_inv
         ccond_p[[p]] <- sigma_w[na_idx, na_idx, drop = FALSE] -
@@ -493,7 +547,7 @@ lav_mvn_cl_mi_em_engine <- function(y1 = NULL,
       } else {
         wp_inv <- sigma_w_inv
         if (logl) {
-          w_logdet <- w_logdet + (sigma_w_logdet * mp$freq[p])
+          w_logdet <- w_logdet + (sigma_w_logdet * mp_freq[p])
         }
       }
       winv_p[[p]] <- wp_inv
@@ -515,7 +569,11 @@ lav_mvn_cl_mi_em_engine <- function(y1 = NULL,
       reorder = FALSE, na.rm = TRUE
     )
     if (logl) {
-      q_yy_a <- sum(pij * y1w_c, na.rm = TRUE)
+      if (cw$weighted) {
+        q_yy_a <- sum(pij * y1w_c * wt_i, na.rm = TRUE)
+      } else {
+        q_yy_a <- sum(pij * y1w_c, na.rm = TRUE)
+      }
     }
 
     # 2. prior of (beta, z.mis) given z.obs, per z-pattern
@@ -553,9 +611,14 @@ lav_mvn_cl_mi_em_engine <- function(y1 = NULL,
             # fused loglikelihood: marginal of the observed z-values
             zz_logdet <- zz_logdet +
               (c(determinant.matrix(szz_o, logarithm = TRUE)$modulus) *
-               zp$freq[q])
+               zp_freq[q])
             zc_o <- zc[zp$case.idx[[q]], zo_idx, drop = FALSE]
-            q_zz_a <- q_zz_a + sum((zc_o %*% soo_inv) * zc_o)
+            if (cw$weighted) {
+              q_zz_a <- q_zz_a +
+                sum((zc_o %*% soo_inv) * zc_o * wt_j[zp$case.idx[[q]]])
+            } else {
+              q_zz_a <- q_zz_a + sum((zc_o %*% soo_inv) * zc_o)
+            }
           }
         } else {
           m0coef_q[[q]] <- matrix(0, nb + length(zm_idx), 0L)
@@ -622,23 +685,25 @@ lav_mvn_cl_mi_em_engine <- function(y1 = NULL,
         # det(m_j) = det(I + C0[beta, beta] %*% A.j); the second term is
         # the correction from integrating out w = (beta, z.mis)
         ldm <- determinant.matrix(m_j, logarithm = TRUE)
-        ibza_logdet <- ibza_logdet + (c(ldm$modulus) * ldm$sign)
+        ibza_logdet <- ibza_logdet + wt_j[j] * (c(ldm$modulus) * ldm$sign)
         m0_b <- m0[seq_len(nb)]
-        q_corr <- q_corr + sum(p_j * (m0_b + ebeta)) -
-          sum(m0_b * (a_j %*% ebeta))
+        # (note: we keep the order of the additions of the unweighted
+        # case, where wt_j[j] == 1, so that it is not affected at all)
+        q_corr <- q_corr + wt_j[j] * sum(p_j * (m0_b + ebeta)) -
+          wt_j[j] * sum(m0_b * (a_j %*% ebeta))
       }
 
       # E(u_j | data), uncentered ('both' part)
       ev_b <- mu_b[both_idx] + ebeta
-      tb1 <- tb1 + ev_b
-      tb2 <- tb2 + vb + tcrossprod(ev_b)
+      tb1 <- tb1 + wt_j[j] * ev_b
+      tb2 <- tb2 + wt_j[j] * vb + wt_j[j] * tcrossprod(ev_b)
 
       if (nz > 0L) {
         ez <- z[j, ]
         if (nzm > 0L) {
           ez[zm_idx] <- mu_z[zm_idx] + m1[nb + seq_len(nzm)]
         }
-        tz1 <- tz1 + ez
+        tz1 <- tz1 + wt_j[j] * ez
         ezz <- tcrossprod(ez)
         ezv <- tcrossprod(ez, ev_b)
         if (nzm > 0L) {
@@ -647,8 +712,8 @@ lav_mvn_cl_mi_em_engine <- function(y1 = NULL,
           ezv[zm_idx, ] <- ezv[zm_idx, , drop = FALSE] +
             c1[nb + seq_len(nzm), seq_len(nb), drop = FALSE]
         }
-        tz2 <- tz2 + ezz
-        tzv <- tzv + ezv
+        tz2 <- tz2 + wt_j[j] * ezz
+        tzv <- tzv + wt_j[j] * ezv
       }
     } # clusters
 
@@ -672,8 +737,13 @@ lav_mvn_cl_mi_em_engine <- function(y1 = NULL,
       if (length(na_idx) > 0L) {
         e_full[, na_idx] <- t(t(f_o %*% t(breg_p[[p]])) + mu_w[na_idx])
       }
-      tw1 <- tw1 + colSums(e_full)
-      tw2 <- tw2 + crossprod(e_full)
+      if (cw$weighted) {
+        tw1 <- tw1 + colSums(e_full * wt_i[case_idx])
+        tw2 <- tw2 + crossprod(e_full * wt_i[case_idx], e_full)
+      } else {
+        tw1 <- tw1 + colSums(e_full)
+        tw2 <- tw2 + crossprod(e_full)
+      }
 
       # covariance contributions, per cluster in this pattern
       ob <- which(o_idx %in% both_idx) # both-var positions within o_idx
@@ -694,33 +764,36 @@ lav_mvn_cl_mi_em_engine <- function(y1 = NULL,
           m_cov[o_idx, na_idx] <- t(bv)
           m_cov[na_idx, na_idx] <- tcrossprod(bv, b_p) + ccond_p[[p]]
         }
-        tw2 <- tw2 + (j_freq[k] * m_cov)
+        tw2 <- tw2 + (wt_j[j1_idx[k]] * j_freq[k] * m_cov)
       }
     } # patterns
 
     # empty units (all level-1 variables missing): E(d) = mu_w,
     # Cov(d) = sigma_w -- no data contribution
     n_empty <- length(mp$empty.idx)
+    if (n_empty > 0L && cw$weighted) {
+      n_empty <- sum(wt_i[mp$empty.idx])
+    }
     if (n_empty > 0L) {
       tw1 <- tw1 + (n_empty * mu_w)
       tw2 <- tw2 + n_empty * (sigma_w + tcrossprod(mu_w))
     }
 
     # 5. M-step (saturated updates)
-    mu_w <- tw1 / nobs
-    sigma_w <- tw2 / nobs - tcrossprod(mu_w)
+    mu_w <- tw1 / wt_nobs
+    sigma_w <- tw2 / wt_nobs - tcrossprod(mu_w)
     sigma_w <- (sigma_w + t(sigma_w)) / 2
-    m_b <- tb1 / nclusters
+    m_b <- tb1 / wt_nclusters
     mu_b <- numeric(ny)
     mu_b[both_idx] <- m_b
     sigma_b <- matrix(0, ny, ny)
-    sigma_b[both_idx, both_idx] <- tb2 / nclusters - tcrossprod(m_b)
+    sigma_b[both_idx, both_idx] <- tb2 / wt_nclusters - tcrossprod(m_b)
     if (nz > 0L) {
-      mu_z <- tz1 / nclusters
-      sigma_zz <- tz2 / nclusters - tcrossprod(mu_z)
+      mu_z <- tz1 / wt_nclusters
+      sigma_zz <- tz2 / wt_nclusters - tcrossprod(mu_z)
       sigma_zz <- (sigma_zz + t(sigma_zz)) / 2
       sigma_yz <- matrix(0, ny, nz)
-      sigma_yz[both_idx, ] <- t(tzv / nclusters - tcrossprod(mu_z, m_b))
+      sigma_yz[both_idx, ] <- t(tzv / wt_nclusters - tcrossprod(mu_z, m_b))
     }
 
     # check for (near-zero) variances at the within level, and set

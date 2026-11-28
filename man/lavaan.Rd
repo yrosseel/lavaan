@@ -158,8 +158,10 @@ in a multiple group analysis.}
     currently only available for estimator \code{"ML"} (or \code{"MLR"})
     and the least-squares estimators (\code{"WLS"}, \code{"DWLS"},
     \code{"ULS"} and their robust variants, but not \code{"GLS"}),
-    continuous and complete data, and without \code{conditional_x = TRUE} or
-    random slopes.}
+    continuous data, and without \code{conditional_x = TRUE} or
+    random slopes. Missing data (\code{missing = "ml"}) can only be combined
+    with cluster weights (not with level-1 weights), and only for estimator
+    \code{"ML"} (or \code{"MLR"}).}
 \item{slot_options}{Options slot from a fitted lavaan object. If provided,
     no new Options slot will be created by this call.}
 \item{slot_par_table}{ParTable slot from a fitted lavaan object. If provided,

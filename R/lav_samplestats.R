@@ -2653,6 +2653,15 @@ lav_samp_cl_patterns <- function(y = NULL, lp = NULL,
       }
       wr_j <- wt_j / mean(wt_j)
     }
+    # cluster weights + missing values (missing = "ml"): the statistics
+    # below are only used for starting values (the saturated model is
+    # estimated by EM, see lav_mvn_cl_mi_em_sat()); we use the unweighted
+    # versions, as the weighted versions cannot handle missing values;
+    # only loglik.x (the x variables are complete) needs the weights
+    weighted_x <- weighted
+    if (weighted && anyNA(y1)) {
+      weighted <- FALSE
+    }
 
     # s <- (N^2 - sum(cluster.size^2)) / (N*(nclusters - 1L))
     # same as
@@ -2754,9 +2763,14 @@ lav_samp_cl_patterns <- function(y = NULL, lp = NULL,
     # extract 'fixed' level-1 loglik from here
     wx_idx <- lp$ov.x.idx[[1]]
     if (length(wx_idx) > 0L) {
+      s_1x <- s_1[wx_idx, wx_idx, drop = FALSE]
+      if (weighted_x && !weighted) {
+        s_1x <- stats::cov.wt(y1[, wx_idx, drop = FALSE], wt = wt_i,
+                              method = "ML")$cov
+      }
       loglik_x_w <- lav_mvn_h1_loglik_samp(
-        sample_nobs = if (weighted) sum(wt_i) else lp$nclusters[[1]],
-        sample_cov  = s_1[wx_idx, wx_idx, drop = FALSE]
+        sample_nobs = if (weighted_x) sum(wt_i) else lp$nclusters[[1]],
+        sample_cov  = s_1x
       )
     } else {
       loglik_x_w <- 0
@@ -2764,14 +2778,14 @@ lav_samp_cl_patterns <- function(y = NULL, lp = NULL,
     # extract 'fixed' level-2 loglik
     bx_idx <- lp$ov.x.idx[[2]]
     if (length(bx_idx) > 0L) {
-      if (weighted) {
+      if (weighted_x) {
         covb <- stats::cov.wt(y2[, bx_idx, drop = FALSE], wt = wt_j,
                               method = "ML")$cov
       } else {
         covb <- cov(y2[, bx_idx, drop = FALSE]) * (nclusters - 1) / nclusters
       }
       loglik_x_b <- lav_mvn_h1_loglik_samp(
-        sample_nobs = if (weighted) sum(wt_j) else lp$nclusters[[2]],
+        sample_nobs = if (weighted_x) sum(wt_j) else lp$nclusters[[2]],
         sample_cov  = covb
       )
     } else {
