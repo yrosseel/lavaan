@@ -938,6 +938,29 @@ lav_mvn_cl_em_sat <- function(ylp = NULL,
 }
 
 
+# the split of the means of the variables that appear at both levels, for
+# the E-step of the EM algorithm of the fitted (h0) model
+#
+# in the likelihood, only the sum mu_w + mu_b is identified for these
+# variables, and lav_mvn_cl_implied22l() folds the two parts (mu_w = 0,
+# mu_b = the sum); but in the complete-data model of the EM algorithm, the
+# split matters: the random effects v_j have mean Mu.B, and the M-step model
+# may imply a nonzero within mean for these variables (for example, with a
+# within-only covariate x that has a nonzero mean: y = lambda * f, f ~ x);
+# the E-step must therefore use the split that is implied by the model;
+# otherwise, the expected complete-data means are not consistent with the
+# M-step model, and the EM iterations do not converge to the ML solution
+# (before 0.7-4, the folded means were used)
+#
+# out: the 2l list returned by lav_mvn_cl_implied22l(); mu_w: the
+# model-implied within mean vector (same order as out$mu_w)
+lav_mvn_cl_em_unfold_means <- function(out = NULL, mu_w = NULL) {
+  mu_w <- as.numeric(mu_w)
+  out$mu_b <- out$mu_b - (mu_w - out$mu_w)
+  out$mu_w <- mu_w
+  out
+}
+
 # EM for the fitted (h0) model: E-step = lav_mvn_cl_em_estepb() (or the
 # missing-data engine), M-step = fit the two-group model to the expected
 # complete-data moments
@@ -1048,6 +1071,9 @@ lav_mvn_cl_em_h0 <- function(lavsamplestats = NULL,
       mu_w = lavimplied$mean[[1]], sigma_w = lavimplied$cov[[1]],
       mu_b = lavimplied$mean[[2]], sigma_b = lavimplied$cov[[2]]
     )
+    # the split of the means that is implied by the model (see
+    # lav_mvn_cl_em_unfold_means())
+    out <- lav_mvn_cl_em_unfold_means(out, mu_w = lavimplied$mean[[1]])
     # mu_y <- out$mu_y
     mu_z <- out$mu_z
     mu_w <- out$mu_w
@@ -1164,6 +1190,18 @@ lav_mvn_cl_em_h0 <- function(lavsamplestats = NULL,
       mu_w = implied_x$mean[[1]], sigma_w = implied_x$cov[[1]],
       mu_b = implied_x$mean[[2]], sigma_b = implied_x$cov[[2]]
     )
+    # the split of the means of the variables that appear at both levels:
+    # in the likelihood, only the sum mu_w + mu_b is identified, and
+    # lav_mvn_cl_implied22l() folds the two parts (mu_w = 0, mu_b = the
+    # sum); but in the complete-data model of the EM algorithm, the split
+    # matters: the random effects v_j have mean Mu.B, and the M-step model
+    # may imply a nonzero within mean for these variables (for example,
+    # with a within-only covariate that has a nonzero mean: y = lambda * f,
+    # f ~ x); the E-step must therefore use the split that is implied by
+    # the model; otherwise, the expected complete-data means are not
+    # consistent with the M-step model, and the EM iterations do not
+    # converge to the ML solution (fixed in 0.7-4)
+    out2 <- lav_mvn_cl_em_unfold_means(out2, mu_w = implied_x$mean[[1]])
     if (missing_flag) {
       # E-step + saturated update = the expected complete-data moments
       theta <- mi_engine$pack(
@@ -1448,6 +1486,9 @@ lav_mvn_cl_em_h0 <- function(lavsamplestats = NULL,
       }
 
       # state for the next E-step (converted above, right after the M-step)
+      # (with the split of the means that is implied by the model; see
+      # lav_mvn_cl_em_unfold_means())
+      out <- lav_mvn_cl_em_unfold_means(out, mu_w = implied2$mean[[1]])
       mu_z <- out$mu_z
       mu_w <- out$mu_w
       mu_b <- out$mu_b
