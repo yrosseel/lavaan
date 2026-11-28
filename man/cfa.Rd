@@ -8,7 +8,7 @@ cfa(model = NULL, data = NULL, ordered = NULL, aux = NULL, sampling_weights = NU
     sample_cov = NULL, sample_mean = NULL, sample_th = NULL,
     sample_nobs = NULL, group = NULL, cluster = NULL, panel = NULL,
     constraints = "", wls_v = NULL, nacov = NULL, ov_order = "model",
-    ...)
+    sampling_weights_cluster = NULL, ...)
 
 }
 \arguments{
@@ -36,9 +36,11 @@ cfa(model = NULL, data = NULL, ordered = NULL, aux = NULL, sampling_weights = NU
     \code{missing = "two.stage"}/\code{"robust.two.stage"} they enter the
     first-stage EM moments. See the \code{lavaan} function for more details.}
 \item{sampling_weights}{A variable name in the data frame containing
-    sampling weight information. Currently only available for non-clustered 
-    data. Depending on the \code{sampling_weights_normalization} option, these
-    weights may be rescaled (or not) so that their sum equals the number of 
+    sampling weight information. Not available (yet) for two-level models,
+    where only cluster (level-2) weights are supported (see the
+    \code{sampling_weights_cluster} argument). Depending on the
+    \code{sampling_weights_normalization} option, these
+    weights may be rescaled (or not) so that their sum equals the number of
     observations (total or per group).}
 \item{sample_cov}{Numeric matrix. A sample variance-covariance matrix.
     The rownames and/or colnames must contain the observed variable names.
@@ -105,6 +107,21 @@ in a multiple group analysis.}
     data.frame or the sample (co)variance matrix). If the \code{wls_v}
     and/or \code{nacov} matrices are provided, this argument is currently
     set to \code{"data"}.}
+\item{sampling_weights_cluster}{A variable name in the data frame containing
+    the sampling weights of the clusters (level-2 units). Only used for
+    two-level models (see the \code{cluster} argument). The variable must be
+    constant within each cluster, and all values must be strictly positive.
+    The cluster weights are used to weight the contribution of each cluster
+    to the (pseudo) loglikelihood; the standard errors (default
+    \code{se = "robust.huber.white"}) and the test statistic (default
+    \code{test = "yuan.bentler.mplus"}) are based on the cluster-wise
+    (weighted) scores. Depending on the \code{sampling_weights_normalization}
+    option, the cluster weights may be rescaled (or not) so that the implied
+    weights of the level-1 units (each unit inherits the weight of its
+    cluster) sum to the number of observations (total or per group).
+    Currently only available for estimator \code{"ML"} (or \code{"MLR"}),
+    continuous and complete data, and without \code{conditional_x = TRUE} or
+    random slopes.}
 \item{...}{Many more options can be specified, using 'name = value'.
     See \code{\link{lavOptions}} for a complete list.}
 }

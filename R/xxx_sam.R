@@ -39,6 +39,13 @@ sam <- function(model = NULL,
   dotdotdot <- list(...)
   lav_adapt_func(environment(), dotdotdot, TRUE)
 
+  # cluster (level-2) sampling weights: not supported (yet)
+  if (!is.null(dotdotdot$sampling_weights_cluster) ||
+      !is.null(dotdotdot$sampling.weights.cluster)) {
+    lav_msg_stop(gettext(
+      "sampling_weights_cluster is not supported by sam() (yet)."))
+  }
+
   # auxiliary variables: forward via dotdotdot, so they reach the
   # underlying measurement-block (and structural) lavaan() calls
   if (!is.null(aux)) {

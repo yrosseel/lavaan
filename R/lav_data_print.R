@@ -59,6 +59,12 @@ lav_data_summary_short <- function(object) {
     datasummary$sampling.weights <- lavdata@sampling.weights
   }
 
+  # cluster (level-2) sampling weights?
+  if (clustered && !is.null(lavdata@Lp[[1L]]$cluster_weights_name)) {
+    datasummary$sampling_weights_cluster <-
+      lavdata@Lp[[1L]]$cluster_weights_name
+  }
+
   # clustered/multilevel data?
   if (clustered) {
     if (multilevel) {
@@ -254,6 +260,13 @@ lav_data_print_short <- function(object, nd = 3L) {
   if (!is.null(datasummary$sampling.weights)) {
     c1 <- c(c1, "Sampling weights variable")
     c2 <- c(c2, datasummary$sampling.weights)
+    c3 <- c(c3, "")
+  }
+
+  # cluster (level-2) sampling weights?
+  if (!is.null(datasummary$sampling_weights_cluster)) {
+    c1 <- c(c1, "Cluster sampling weights variable")
+    c2 <- c(c2, datasummary$sampling_weights_cluster)
     c3 <- c(c3, "")
   }
 

@@ -267,7 +267,9 @@ lav_mvn_cl_loglik_samp_2l <- function(ylp = NULL,
   between_idx <- lp$between.idx[[2]]
   cluster_sizes <- lp$cluster.sizes[[2]]
   ncluster_sizes <- lp$ncluster.sizes[[2]]
-  cluster_size_ns <- lp$cluster.size.ns[[2]]
+  # (weighted) counts, see lav_cl_wt_counts()
+  cnt <- lav_cl_wt_counts(lp)
+  cluster_size_ns <- cnt$n_s
 
   # Y1 samplestats
   if (length(between_idx) > 0L) {
@@ -367,9 +369,10 @@ lav_mvn_cl_loglik_samp_2l <- function(ylp = NULL,
   # q.yya + q.yyb
   # the reason why we multiply the trace by 'N - nclusters' is
   # S.PW has been divided by 'N - nclusters'
-  q_w <- sum(cluster_size - 1) * sum(sigma_w_inv * s_pw)
+  # (with cluster weights: sum_j w_j (n_j - 1))
+  q_w <- (cnt$nobs - cnt$nclusters) * sum(sigma_w_inv * s_pw)
   # logdet within part
-  l_w <- sum(cluster_size - 1) * sigma_w_logdet
+  l_w <- (cnt$nobs - cnt$nclusters) * sigma_w_logdet
 
   # -2*times logl (without the constant)
   loglik <- sum(l * cluster_size_ns) + sum(m_b * cluster_size_ns) + q_w + l_w
@@ -385,7 +388,7 @@ lav_mvn_cl_loglik_samp_2l <- function(ylp = NULL,
     log_2pi <- log(2 * pi)
     n_within <- length(c(lp$both.idx[[2]], lp$within.idx[[2]]))
     n_between <- length(lp$between.idx[[2]])
-    p <- lp$nclusters[[1]] * n_within + lp$nclusters[[2]] * n_between
+    p <- cnt$nobs * n_within + cnt$nclusters * n_between
     constant <- -(p * log_2pi) / 2
     loglik <- loglik + constant
   }
@@ -525,8 +528,10 @@ lav_mvn_cl_info_expected <- function(lp = NULL,
   delta_w_tilde <- cbind(delta_w_tilde, matrix(0, npar, npar))
   delta_b_tilde <- cbind(matrix(0, npar, npar), delta_b_tilde)
 
-  nobs <- lp$nclusters[[1]]
-  nclusters <- lp$nclusters[[2]]
+  # (weighted) counts, see lav_cl_wt_counts()
+  cnt <- lav_cl_wt_counts(lp)
+  nobs <- cnt$nobs
+  nclusters <- cnt$nclusters
 
   # sum over the cluster sizes of n_s * t(Delta.j) I(Omega.j) Delta.j
   information_j <- lav_mvn_cl_info_omega_j_loop(
@@ -643,8 +648,10 @@ lav_mvn_cl_info_expected_delta <- function(lp = NULL,
   delta_w_tilde <- rbind(delta_w_tilde_mu, delta_w_tilde_sigma)
   delta_b_tilde <- rbind(delta_b_tilde_mu, delta_b_tilde_sigma)
 
-  nobs <- lp$nclusters[[1]]
-  nclusters <- lp$nclusters[[2]]
+  # (weighted) counts, see lav_cl_wt_counts()
+  cnt <- lav_cl_wt_counts(lp)
+  nobs <- cnt$nobs
+  nclusters <- cnt$nclusters
 
   # sum over the cluster sizes of n_s * t(Delta.j) I(Omega.j) Delta.j
   information_j <- lav_mvn_cl_info_omega_j_loop(
@@ -756,9 +763,16 @@ lav_mvn_cl_em_sat <- function(ylp = NULL,
   # mu_z and sigma_zz can be computed beforehand
   if (length(between_idx) > 0L) {
     z <- y2[, between_idx, drop = FALSE]
-    mu_z <- colMeans(z, na.rm = TRUE)
-    sigma_zz <- cov(z, use = "pairwise.complete.obs") *
+    if (!is.null(lp$cluster_weights)) {
+      # cluster sampling weights
+      tmp <- stats::cov.wt(z, wt = lp$cluster_weights, method = "ML")
+      mu_z <- tmp$center
+      sigma_zz <- tmp$cov
+    } else {
+      mu_z <- colMeans(z, na.rm = TRUE)
+      sigma_zz <- cov(z, use = "pairwise.complete.obs") *
                               (lp$nclusters[[2]] - 1L) / lp$nclusters[[2]]
+    }
     # sigma_zz <- 1/Lp$nclusters[[2]] * crossprod(Z) - tcrossprod(mu_z)
     # Y1Y1 <- Y1Y1[-between.idx, -between.idx, drop=FALSE]
   }
@@ -957,6 +971,12 @@ lav_mvn_cl_em_h0 <- function(lavsamplestats = NULL,
   fix_sat <- length(sat_x_idx) > 0L
   # single group only for now
   stopifnot(lavdata@ngroups == 1L)
+  # no cluster sampling weights (yet)
+  if (!is.null(lavdata@Lp[[1]]$cluster_weights)) {
+    lav_msg_stop(gettext(
+      "the EM optimizer is not available in combination with
+       sampling_weights_cluster (yet)."))
+  }
 
   # lavdata
   lp <- lavdata@Lp[[1]] # first group only (for now)
@@ -1695,15 +1715,18 @@ lav_mvn_cl_em_estepb <- function( # Y1           = NULL, # not used!
                                  mu_z = NULL,
                                  mu_w = NULL,
                                  mu_b = NULL) {
-  # sample stats
-  nobs <- lp$nclusters[[1]]
-  nclusters <- lp$nclusters[[2]]
+  # sample stats ((weighted) counts, see lav_cl_wt_counts(); with cluster
+  # sampling weights, every sum over the clusters is a weighted sum)
+  cnt <- lav_cl_wt_counts(lp)
+  nobs <- cnt$nobs
+  nclusters <- cnt$nclusters
+  wt_j <- cnt$wt
   cluster_size <- lp$cluster.size[[2]]
   # cluster_idx <- lp$cluster.idx[[2]]
   between_idx <- lp$between.idx[[2]]
   cluster_sizes <- lp$cluster.sizes[[2]]
   ncluster_sizes <- lp$ncluster.sizes[[2]]
-  n_s <- lp$cluster.size.ns[[2]]
+  n_s <- cnt$n_s
 
   y2 <- ylp[[2]]$Y2
   y1y1 <- ylp[[2]]$Y1Y1
@@ -1768,6 +1791,23 @@ lav_mvn_cl_em_estepb <- function( # Y1           = NULL, # not used!
 
     # force symmetry
     covv <- (covv + t(covv)) / 2
+
+    # cluster sampling weights: weighted sums over the clusters
+    if (!is.null(wt_j)) {
+      ev_w <- ev * wt_j[cluster_size == nj]
+      evv <- covv + crossprod(ev_w, ev)
+      mw_s[clz, ] <- nj * colSums((ybar_j - ev) * wt_j[cluster_size == nj])
+      mb_s[clz, ] <- colSums(ev_w)
+      cw2_s <- cw2_s + nj * (evv - crossprod(ybar_j, ev_w)
+        - crossprod(ev_w, ybar_j))
+      cb_s <- cb_s + evv
+      if (length(between_idx) > 0L) {
+        zy_s <- zy_s + crossprod(y2[cluster_size == nj, between_idx,
+          drop = FALSE
+        ], ev_w)
+      }
+      next
+    }
 
     # E(vv|y) = Cov(v|y) + E(v|y)E(v|y)^T
     evv <- covv + crossprod(ev)

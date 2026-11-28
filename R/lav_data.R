@@ -26,6 +26,7 @@ lav_lavdata <- function(data = NULL, # data.frame
                     ov_names_dv = character(0), # definition variables (:~)
                     ordered = NULL, # ordered variables
                     sampling_weights = NULL, # sampling weights
+                    sampling_weights_cluster = NULL, # cluster weights
                     sample_cov = NULL, # sample covariance(s)
                     sample_mean = NULL, # sample mean vector(s)
                     sample_th = NULL, # sample thresholds
@@ -175,6 +176,7 @@ lav_lavdata <- function(data = NULL, # data.frame
       ov_names = ov_names,
       ordered = ordered,
       sampling_weights = sampling_weights,
+      sampling_weights_cluster = sampling_weights_cluster,
       sampling_weights_normalization =
         lavoptions$sampling.weights.normalization,
       ov_names_x = ov_names_x,
@@ -650,6 +652,7 @@ lav_data_full <- function(data = NULL, # data.frame
                           # in model
                           ordered = NULL, # ordered variables
                           sampling_weights = NULL, # sampling weights
+                          sampling_weights_cluster = NULL, # cluster weights
                           sampling_weights_normalization = "none",
                           ov_names_x = character(0L), # exo variables
                           ov_names_l = list(), # var per level
@@ -798,6 +801,31 @@ lav_data_full <- function(data = NULL, # data.frame
     nlevels <- 1L
     level_label <- character(0L)
     cluster <- character(0L)
+  }
+
+  # cluster (level-2) sampling weights: two-level models only
+  if (!is.null(sampling_weights_cluster)) {
+    if (!is.character(sampling_weights_cluster)) {
+      lav_msg_stop(gettext(
+        "sampling_weights_cluster argument should be a variable name in the
+         data.frame"))
+    }
+    if (length(sampling_weights_cluster) > 1L) {
+      lav_msg_stop(gettext(
+        "lavaan supports only a single cluster sampling weights variable."))
+    }
+    if (nlevels < 2L) {
+      lav_msg_stop(gettext(
+        "sampling_weights_cluster is only available for two-level models
+         (with a cluster= argument, and level: blocks in the model syntax)."))
+    }
+    if (!(sampling_weights_cluster %in% names(data))) {
+      lav_msg_stop(
+        gettextf("cluster sampling weights variable %1$s not found;
+                 variable names found in data frame are: %2$s",
+        sQuote(sampling_weights_cluster),
+        paste(names(data), collapse = " ")))
+    }
   }
 
   # check ov.names vs ngroups
@@ -1401,6 +1429,15 @@ lav_data_full <- function(data = NULL, # data.frame
         }
       }
 
+      # cluster (level-2) sampling weights (but no normalization yet)
+      if (!is.null(sampling_weights_cluster)) {
+        lp[[g]]$cluster_weights <- lav_data_cl_weights(
+          wt = data[[sampling_weights_cluster]][case_idx[[g]]],
+          lp = lp[[g]], name = sampling_weights_cluster
+        )
+        lp[[g]]$cluster_weights_name <- sampling_weights_cluster
+      }
+
       # new in 0.6-4
       # check for 'level-1' variables with zero within variance
       l1_idx <- c(
@@ -1567,6 +1604,31 @@ lav_data_full <- function(data = NULL, # data.frame
     }
   }
 
+  # cluster sampling weights, again: normalization; the cluster weights
+  # are scaled so that the implied weights of the level-1 units (each unit
+  # inherits the weight of its cluster) sum to the number of observations
+  # (in total, or per group)
+  if (!is.null(sampling_weights_cluster)) {
+    if (sampling_weights_normalization == "total") {
+      sum_weights <- 0
+      for (g in 1:ngroups) {
+        sum_weights <- sum_weights +
+          sum(lp[[g]]$cluster_weights * lp[[g]]$cluster.size[[2]])
+      }
+      ntotal <- sum(unlist(nobs))
+      for (g in 1:ngroups) {
+        lp[[g]]$cluster_weights <-
+          lp[[g]]$cluster_weights / sum_weights * ntotal
+      }
+    } else if (sampling_weights_normalization == "group") {
+      for (g in 1:ngroups) {
+        sum_weights <- sum(lp[[g]]$cluster_weights * lp[[g]]$cluster.size[[2]])
+        lp[[g]]$cluster_weights <-
+          lp[[g]]$cluster_weights / sum_weights * nobs[[g]]
+      }
+    }
+  }
+
   # block.labels
   block_label <- character(0L)
   if (length(group_label) > 0L && length(level_label) == 0L) {
@@ -1632,4 +1694,50 @@ lav_data_std_x <- function(x, rescale = TRUE) {
   denom <- if (rescale) n else n - 1L
   sds <- sqrt(colSums(xc * xc) / denom)
   sweep(xc, 2L, sds, "/")
+}
+
+
+# cluster (level-2) sampling weights: from a level-1 vector (one value per
+# observation, constant within each cluster) to one weight per cluster, in
+# the internal cluster order (see cluster.idx in lav_data_cl_patterns())
+lav_data_cl_weights <- function(wt = NULL, lp = NULL, name = "") {
+  cluster_idx <- lp$cluster.idx[[2]]
+
+  if (!is.numeric(wt)) {
+    lav_msg_stop(gettextf(
+      "sampling_weights_cluster variable %s is not numeric.", sQuote(name)))
+  }
+  if (anyNA(wt)) {
+    lav_msg_stop(gettextf(
+      "sampling_weights_cluster variable %s contains missing values.",
+      sQuote(name)))
+  }
+  if (any(!is.finite(wt))) {
+    lav_msg_stop(gettextf(
+      "sampling_weights_cluster variable %s contains non-finite values.",
+      sQuote(name)))
+  }
+  if (any(wt <= 0)) {
+    lav_msg_stop(gettextf(
+      "sampling_weights_cluster variable %s contains zero or negative
+       values; all cluster weights must be strictly positive.",
+      sQuote(name)))
+  }
+
+  # one weight per cluster: the value of the first observation
+  first_idx <- match(seq_len(lp$nclusters[[2]]), cluster_idx)
+  wt_cluster <- wt[first_idx]
+
+  # constant within each cluster?
+  not_constant <- which(abs(wt - wt_cluster[cluster_idx]) >
+    sqrt(.Machine$double.eps) * abs(wt_cluster[cluster_idx]))
+  if (length(not_constant) > 0L) {
+    bad_id <- unique(lp$cluster.id[[2]][cluster_idx[not_constant]])
+    lav_msg_stop(gettextf(
+      "sampling_weights_cluster variable %1$s must be constant within each
+       cluster; this is not the case for the cluster(s) with id: %2$s.",
+      sQuote(name), lav_msg_view(bad_id, "none")))
+  }
+
+  as.numeric(wt_cluster)
 }

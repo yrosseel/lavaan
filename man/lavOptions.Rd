@@ -389,7 +389,11 @@ Data options:
       group, \code{"group"} and \code{"total"} are identical; they only differ
       when there are multiple groups, in which case \code{"group"} keeps each
       group's relative contribution proportional to its sample size, matching
-      the behavior of Mplus.)}
+      the behavior of Mplus.) In a two-level model, the same option is used
+      for the cluster sampling weights (see the
+      \code{sampling_weights_cluster} argument): they are rescaled so that
+      the implied weights of the level-1 units (each unit inherits the weight
+      of its cluster) sum to the (total or group) sample size.}
     \item{\code{sampling_weights_type}:}{Only used when sampling weights are
       provided and the estimator relies on a weight matrix or sandwich variance:
       the least-squares family (GLS/WLS/DWLS/ULS/DLS, both continuous and

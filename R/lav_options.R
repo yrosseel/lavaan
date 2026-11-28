@@ -567,11 +567,51 @@ lav_options_set <- function(opt = NULL) {
       opt$estimator <- "wls"
     }
 
-    # no estimator supports sampling weights in the two-level case (yet);
-    # before 0.7-1 the ML machinery silently ignored them
+    # no estimator supports (level-1) sampling weights in the two-level
+    # case (yet); before 0.7-1 the ML machinery silently ignored them;
+    # cluster (level-2) weights are supported (sampling_weights_cluster=)
     if (!is.null(opt$.sampling.weights) && opt$.sampling.weights) {
       lav_msg_stop(gettext(
-        "sampling weights are not supported for two-level models (yet)."))
+        "(level-1) sampling weights are not supported for two-level models
+         (yet); only cluster (level-2) sampling weights are supported, using
+         the sampling_weights_cluster= argument."))
+    }
+
+    # cluster (level-2) sampling weights: ML, continuous and complete data
+    # only (for now)
+    if (isTRUE(opt$.sampling.weights.cluster)) {
+      if (!lav_options_estimatorgroup(opt$estimator) %in%
+            c("ML", "DEFAULT")) {
+        lav_msg_stop(gettext(
+          "sampling_weights_cluster is only supported for estimator ML (or
+           MLR) (for now)."))
+      }
+      if (opt$.categorical) {
+        lav_msg_stop(gettext(
+          "sampling_weights_cluster is not supported for categorical data
+           (yet)."))
+      }
+      if (!opt$missing %in% c("default", "listwise")) {
+        lav_msg_stop(gettextf(
+          "missing = %s is not supported in combination with
+           sampling_weights_cluster (yet); only complete data
+           (missing = \"listwise\") is supported.", dQuote(opt$missing)))
+      }
+      if (isTRUE(opt$conditional.x)) {
+        lav_msg_stop(gettext(
+          "conditional_x = TRUE is not supported in combination with
+           sampling_weights_cluster (yet)."))
+      }
+      if (isTRUE(opt$.rv) || isTRUE(opt$.within_x_cond)) {
+        lav_msg_stop(gettext(
+          "random slopes are not supported in combination with
+           sampling_weights_cluster (yet)."))
+      }
+      if (tolower(opt$optim.method) == "em") {
+        lav_msg_stop(gettext(
+          "optim_method = \"em\" is not supported in combination with
+           sampling_weights_cluster (yet)."))
+      }
     }
 
     # only listwise deletion and full-information ML can handle missing

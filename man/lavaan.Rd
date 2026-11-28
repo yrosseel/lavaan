@@ -10,6 +10,7 @@ lavaan(model = NULL, data = NULL, ordered = NULL, aux = NULL,
        sample_nobs = NULL,
        group = NULL, cluster = NULL, panel = NULL, constraints = "", 
        wls_v = NULL, nacov = NULL, ov_order = "model",
+       sampling_weights_cluster = NULL,
        slot_options = NULL, slot_par_table = NULL, slot_sample_stats = NULL,
        slot_data = NULL, slot_model = NULL, slot_cache = NULL,
        sloth1 = NULL,
@@ -57,8 +58,10 @@ lavaan(model = NULL, data = NULL, ordered = NULL, aux = NULL,
     model-only covariance). Binary or ordered/categorical auxiliary variables
     are not supported and are removed (with a warning).}
 \item{sampling_weights}{A variable name in the data frame containing
-    sampling weight information. Currently only available for non-clustered
-    data. Depending on the \code{sampling_weights.normalization} option, these
+    sampling weight information. Not available (yet) for two-level models,
+    where only cluster (level-2) weights are supported (see the
+    \code{sampling_weights_cluster} argument). Depending on the
+    \code{sampling_weights_normalization} option, these
     weights may be rescaled (or not) so that their sum equals the number of
     observations (total or per group).}
 \item{sample_cov}{Numeric matrix. A sample variance-covariance matrix.
@@ -134,6 +137,21 @@ in a multiple group analysis.}
     data.frame or the sample (co)variance matrix). If the \code{wls_v} 
     and/or \code{nacov} matrices are provided, this argument is currently 
     set to \code{"data"}.}
+\item{sampling_weights_cluster}{A variable name in the data frame containing
+    the sampling weights of the clusters (level-2 units). Only used for
+    two-level models (see the \code{cluster} argument). The variable must be
+    constant within each cluster, and all values must be strictly positive.
+    The cluster weights are used to weight the contribution of each cluster
+    to the (pseudo) loglikelihood; the standard errors (default
+    \code{se = "robust.huber.white"}) and the test statistic (default
+    \code{test = "yuan.bentler.mplus"}) are based on the cluster-wise
+    (weighted) scores. Depending on the \code{sampling_weights_normalization}
+    option, the cluster weights may be rescaled (or not) so that the implied
+    weights of the level-1 units (each unit inherits the weight of its
+    cluster) sum to the number of observations (total or per group).
+    Currently only available for estimator \code{"ML"} (or \code{"MLR"}),
+    continuous and complete data, and without \code{conditional_x = TRUE} or
+    random slopes.}
 \item{slot_options}{Options slot from a fitted lavaan object. If provided,
     no new Options slot will be created by this call.}
 \item{slot_par_table}{ParTable slot from a fitted lavaan object. If provided,

@@ -45,6 +45,8 @@ lavaan <- function(
     nacov = NULL,
     # internal order of ov.names
     ov_order = "model",
+    # cluster (level-2) sampling weights (two-level models only)
+    sampling_weights_cluster = NULL,
     # full slots from previous fits
     slot_options = NULL,
     slot_par_table = NULL,
@@ -377,6 +379,7 @@ lavaan <- function(
     sample_nobs      = sample_nobs,
     ov_names_l       = ov_names_l,
     sampling_weights = sampling_weights,
+    sampling_weights_cluster = sampling_weights_cluster,
     constraints      = constraints,
     group            = group,
     ov_names_x       = ov_names_x,
@@ -448,6 +451,7 @@ lavaan <- function(
     ov_names_dv      = dv_data_names_all,
     ordered          = ordered,
     sampling_weights = sampling_weights,
+    sampling_weights_cluster = sampling_weights_cluster,
     sample_cov       = sample_cov,
     sample_mean      = sample_mean,
     sample_th        = sample_th,
@@ -1009,6 +1013,7 @@ cfa <- function(
   wls_v = NULL,
   nacov = NULL,
   ov_order = "model",
+  sampling_weights_cluster = NULL,
   ...) {
   sc <- sys.call()
   sc[["model.type"]] <- quote("cfa")
@@ -1037,6 +1042,7 @@ sem <- function(
     wls_v = NULL,
     nacov = NULL,
     ov_order = "model",
+    sampling_weights_cluster = NULL,
     ...) {
   sc <- sys.call()
   sc[["model.type"]] <- quote("sem")
@@ -1065,6 +1071,7 @@ growth <- function(
     wls_v = NULL,
     nacov = NULL,
     ov_order = "model",
+    sampling_weights_cluster = NULL,
     ...) {
   sc <- sys.call()
   sc[["model.type"]] <- quote("growth")

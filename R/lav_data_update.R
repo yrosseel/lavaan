@@ -102,6 +102,24 @@ lav_data_update <- function(lavdata = NULL,
         ov_names_x = lavdata@ov.names.x[[g]],
         ov_names_l = lavdata@ov.names.l[[g]]
       )
+
+      # cluster (level-2) sampling weights: they follow the clusters
+      old_lp <- lavdata@Lp[[g]]
+      if (!is.null(old_lp$cluster_weights)) {
+        new_lp <- newdata@Lp[[g]]
+        # weight of each (new) observation
+        if (!is.null(boot_idx)) {
+          wt_obs <- old_lp$cluster_weights[
+            old_lp$cluster.idx[[2]][boot_idx[[g]]]]
+        } else {
+          wt_obs <- old_lp$cluster_weights[old_lp$cluster.idx[[2]]]
+        }
+        # one weight per (new) cluster
+        first_idx <- match(seq_len(new_lp$nclusters[[2]]),
+                           new_lp$cluster.idx[[2]])
+        newdata@Lp[[g]]$cluster_weights <- wt_obs[first_idx]
+        newdata@Lp[[g]]$cluster_weights_name <- old_lp$cluster_weights_name
+      }
     }
   } # g
 
@@ -203,6 +221,12 @@ lav_data_update_subset <- function(lavdata = NULL, ov_names = NULL) {
         ov_names_x = newdata@ov.names.x[[g]],
         ov_names_l = newdata@ov.names.l[[g]]
       )
+      # cluster (level-2) sampling weights (same clusters, same order)
+      if (!is.null(lavdata@Lp[[g]]$cluster_weights)) {
+        newdata@Lp[[g]]$cluster_weights <- lavdata@Lp[[g]]$cluster_weights
+        newdata@Lp[[g]]$cluster_weights_name <-
+          lavdata@Lp[[g]]$cluster_weights_name
+      }
     }
   } # g
 

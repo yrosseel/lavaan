@@ -10,6 +10,7 @@ lav_step02_options <- function(slot_options = NULL,
                                       sample_nobs = NULL,
                                       ov_names_l = NULL,
                                       sampling_weights = NULL,
+                                      sampling_weights_cluster = NULL,
                                       constraints = NULL,
                                       group = NULL,
                                       ov_names_x = NULL,
@@ -255,6 +256,9 @@ lav_step02_options <- function(slot_options = NULL,
     # defaults, e.g. the se/test defaults for continuous ULS)
     opt$.sampling.weights <- !is.null(sampling_weights)
 
+    # cluster (level-2) sampling weights? (two-level models only)
+    opt$.sampling.weights.cluster <- !is.null(sampling_weights_cluster)
+
     # sampling weights? force MLR
     # HJ 18/10/23: Except for PML
     # YR 17/06/26: only force se/test if the user did not explicitly
@@ -263,7 +267,9 @@ lav_step02_options <- function(slot_options = NULL,
     # YR 03/10/26: not for two-stage missing data, which has its own
     #              (weighted) se/test (two.stage/robust.two.stage +
     #              satorra.bentler); see lav_options_set()
-    if (!is.null(sampling_weights) && !opt$.categorical &&
+    # YR 28/11/26: the same holds for cluster (level-2) sampling weights
+    if ((!is.null(sampling_weights) || !is.null(sampling_weights_cluster)) &&
+      !opt$.categorical &&
       toupper(estimator) %in% c("DEFAULT", "ML", "PML") &&
       !any(tolower(opt$missing) == c("two.stage", "robust.two.stage"))) {
       if (opt$se != "none" && is.null(dotdotdot$se)) {
