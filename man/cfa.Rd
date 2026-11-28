@@ -125,7 +125,9 @@ in a multiple group analysis.}
     level-1 weight, if the \code{sampling_weights} argument is used; the
     cluster weight otherwise) sum to the number of observations (total or
     per group). In a two-level model, sampling weights (at either level) are
-    currently only available for estimator \code{"ML"} (or \code{"MLR"}),
+    currently only available for estimator \code{"ML"} (or \code{"MLR"})
+    and the least-squares estimators (\code{"WLS"}, \code{"DWLS"},
+    \code{"ULS"} and their robust variants, but not \code{"GLS"}),
     continuous and complete data, and without \code{conditional_x = TRUE} or
     random slopes.}
 \item{...}{Many more options can be specified, using 'name = value'.

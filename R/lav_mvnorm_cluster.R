@@ -970,13 +970,6 @@ lav_mvn_cl_em_h0 <- function(lavsamplestats = NULL,
   fix_sat <- length(sat_x_idx) > 0L
   # single group only for now
   stopifnot(lavdata@ngroups == 1L)
-  # no sampling weights (yet)
-  if (!is.null(lavdata@Lp[[1]]$cluster_weights) ||
-      !is.null(lavdata@Lp[[1]]$unit_weights)) {
-    lav_msg_stop(gettext(
-      "the EM optimizer is not available in combination with sampling
-       weights in a two-level model (yet)."))
-  }
 
   # lavdata
   lp <- lavdata@Lp[[1]] # first group only (for now)
@@ -1067,8 +1060,15 @@ lav_mvn_cl_em_h0 <- function(lavsamplestats = NULL,
     # mu_z and sigma_zz can be computed beforehand
     if (length(between_idx) > 0L) {
       z <- y2[, between_idx, drop = FALSE]
-      mu_z <- colMeans(y2)[between_idx]
-      sigma_zz <- cov(z) * (lp$nclusters[[2]] - 1L) / lp$nclusters[[2]]
+      if (!is.null(lp$cluster_weights)) {
+        # cluster sampling weights
+        tmp <- stats::cov.wt(z, wt = lp$cluster_weights, method = "ML")
+        mu_z <- tmp$center
+        sigma_zz <- tmp$cov
+      } else {
+        mu_z <- colMeans(y2)[between_idx]
+        sigma_zz <- cov(z) * (lp$nclusters[[2]] - 1L) / lp$nclusters[[2]]
+      }
       # sigma_zz <- 1/Lp$nclusters[[2]] * crossprod(Z) - tcrossprod(mu_z)
       # Y1Y1 <- Y1Y1[-between.idx, -between.idx, drop=FALSE]
     }
@@ -1098,6 +1098,11 @@ lav_mvn_cl_em_h0 <- function(lavsamplestats = NULL,
   }
 
   # M-step: fit the two-group model to the expected complete-data moments
+  mstep_nobs <- lp$nclusters
+  if (!is.null(lp$cluster_weights) || !is.null(lp$unit_weights)) {
+    cnt <- lav_cl_wt_counts(lp)
+    mstep_nobs <- list(cnt$nobs, cnt$nclusters)
+  }
   em_mstep <- function(implied, x_start) {
     local_partable <- mstep_partable
     # give current values as starting values
@@ -1120,7 +1125,11 @@ lav_mvn_cl_em_h0 <- function(lavsamplestats = NULL,
         within = implied$Mu.W,
         between = implied$Mu.B
       ),
-      sample_nobs = lp$nclusters,
+      # the weights of the two blocks in the M-step: the number of
+      # observations and the number of clusters; with sampling weights,
+      # these are the (non-integer) weighted counts sum_j w_j n*_j and
+      # sum_j w_j (see lav_cl_wt_counts())
+      sample_nobs = mstep_nobs,
       sample.cov.rescale = FALSE,
       control = list(
         iter.max = mstep_max_iter,

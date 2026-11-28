@@ -575,10 +575,20 @@ lav_options_set <- function(opt = NULL) {
     if (isTRUE(opt$.sampling.weights.cluster) ||
         isTRUE(opt$.sampling.weights)) {
       if (!lav_options_estimatorgroup(opt$estimator) %in%
-            c("ML", "DEFAULT")) {
+            c("ML", "DEFAULT", "WLS", "DWLS", "ULS")) {
         lav_msg_stop(gettext(
           "in a two-level model, sampling weights are only supported for
-           estimator ML (or MLR) (for now)."))
+           estimator ML (or MLR), and for the least-squares estimators
+           (WLS, DWLS, ULS and their robust variants) (for now)."))
+      }
+      # two-level GLS (handled as WLS, see above) uses a normal-theory
+      # weight matrix, which is not valid with sampling weights
+      if (identical(opt$estimator.orig, "GLS")) {
+        lav_msg_stop(gettext(
+          "estimator GLS is not available in combination with sampling
+           weights in a two-level model (its normal-theory weight matrix
+           ignores the sampling weights); use estimator WLS (or ULSMV,
+           WLSMV) instead."))
       }
       if (opt$.categorical) {
         lav_msg_stop(gettext(
@@ -600,11 +610,6 @@ lav_options_set <- function(opt = NULL) {
         lav_msg_stop(gettext(
           "random slopes are not supported in combination with sampling
            weights (yet)."))
-      }
-      if (tolower(opt$optim.method) == "em") {
-        lav_msg_stop(gettext(
-          "optim_method = \"em\" is not supported in combination with
-           sampling weights in a two-level model (yet)."))
       }
     }
 
