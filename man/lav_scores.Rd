@@ -34,7 +34,8 @@ transformation matrix in order to remove the duplicated parameters.}
 will be removed from the output.}
 \item{...}{To accept old argument names with dots. No other arguments are accepted.}
 }
-\value{A n x k matrix corresponding to n observations and k parameters.}
+\value{A n x k matrix corresponding to n observations and k parameters.
+For a two-level model, the rows correspond to the clusters (see Details).}
 \details{
 Casewise scores are available for the ML, GLS, ULS and WLS estimators, and
 (since 0.7-1) for the PML (pairwise maximum likelihood) estimator. For PML,
@@ -43,6 +44,14 @@ the scores are the casewise derivatives of the pairwise log-likelihood
 \code{missing = "available.cases"}); \code{missing = "doubly.robust"} is not
 supported (yet). Exogenous covariates (\code{conditional_x = TRUE}) are
 supported for PML only.
+
+For two-level models (estimator ML, with complete or missing data), the
+loglikelihood is a sum over the clusters, and the scores are cluster-wise
+scores: the matrix has one row per cluster (in the order in which the
+cluster ids first appear in the data; for multiple groups, the groups are
+stacked). If cluster sampling weights are used, the score of each cluster is
+multiplied by its weight. Models with \code{conditional_x = TRUE} or random
+slopes are not supported (yet).
 }
 \author{Ed Merkle for the ML case; the \code{remove.duplicated},
 \code{ignore.constraints} and \code{remove.empty.cases} arguments were added by

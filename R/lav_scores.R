@@ -69,7 +69,16 @@ lav_sc <- function(object, scaling = FALSE,
     npar <- lavmodel@nx.unco
   }
 
-  if (object@Options$estimator == "ML") {
+  # two-level models: the loglikelihood is a sum over the CLUSTERS (not
+  # over the observations), and the scores are cluster-wise scores (one row
+  # per cluster)
+  twolevel <- lavdata@nlevels > 1L
+  if (twolevel) {
+    score_matrix <- lav_sc_ml_2l(
+      lavdata = lavdata, lavsamplestats = lavsamplestats,
+      lavmodel = lavmodel, lavimplied = object@implied, scaling = scaling
+    )
+  } else if (object@Options$estimator == "ML") {
     moments <- fitted(object)
     score_matrix <- lav_sc_ml(
       ntab = ntab, ntot = ntot, npar = npar,
@@ -116,7 +125,7 @@ lav_sc <- function(object, scaling = FALSE,
   # so that the column sums equal the (weighted) gradient (= 0 at the MLE),
   # and crossprod() yields the design-based information that is also used
   # for the (robust) standard errors. This is a no-op without weights.
-  if (length(lavdata@sampling.weights) > 0L) {
+  if (length(lavdata@sampling.weights) > 0L && !twolevel) {
     wt_full <- numeric(ntot)
     for (g in seq_len(lavdata@ngroups)) {
       wt_full[lavdata@case.idx[[g]]] <- lavdata@weights[[g]]
@@ -124,8 +133,8 @@ lav_sc <- function(object, scaling = FALSE,
     score_matrix <- score_matrix * wt_full
   }
 
-  # handle empty rows
-  if (remove_empty_cases) {
+  # handle empty rows (not for two-level models: one row per cluster)
+  if (remove_empty_cases && !twolevel) {
     # empty.idx <- which( apply(score_matrix, 1L,
     #                        function(x) sum(is.na(x))) == ncol(score_matrix) )
     empty_idx <- unlist(lapply(lavdata@Mp, "[[", "empty.idx"))
@@ -219,6 +228,68 @@ lavScores <- function(                                # nolint
         ignore_constraints = ignore_constraints,
         remove_duplicated = remove_duplicated,
         remove_empty_cases = remove_empty_cases)
+}
+
+# cluster-wise scores for two-level ML (complete or missing data): the
+# derivative of the loglikelihood contribution of each cluster with respect
+# to the model parameters; one row per cluster (per group: in the order of
+# the first appearance of the cluster ids in the data; the groups are
+# stacked); with cluster sampling weights, the score of a cluster is
+# multiplied by its weight
+#
+# the kernels return the scores of -2 * logl with respect to the model-implied
+# moments (Mu.W, vech(Sigma.W), Mu.B, vech(Sigma.B)), the row order of Delta
+lav_sc_ml_2l <- function(lavdata = NULL,
+                         lavsamplestats = NULL,
+                         lavmodel = NULL,
+                         lavimplied = NULL,
+                         scaling = FALSE) {
+  if (lavmodel@estimator != "ML") {
+    lav_msg_stop(gettext(
+      "scores for two-level models are only available if estimator is ML."))
+  }
+  if (lavmodel@conditional.x) {
+    lav_msg_stop(gettext("scores not available (yet) if conditional_x = TRUE"))
+  }
+  if (lav_model_rs_flag(lavmodel)) {
+    lav_msg_stop(gettext(
+      "scores are not available (yet) for models with random slopes."))
+  }
+  if (is.null(lavimplied) || length(lavimplied) == 0L) {
+    lavimplied <- lav_model_implied(lavmodel)
+  }
+  delta <- lav_model_delta(lavmodel = lavmodel)
+
+  score_group <- vector("list", lavdata@ngroups)
+  for (g in seq_len(lavdata@ngroups)) {
+    mu_w <- lavimplied$mean[[(g - 1) * 2 + 1L]]
+    mu_b <- lavimplied$mean[[(g - 1) * 2 + 2L]]
+    sigma_w <- lavimplied$cov[[(g - 1) * 2 + 1L]]
+    sigma_b <- lavimplied$cov[[(g - 1) * 2 + 2L]]
+    if (lavsamplestats@missing.flag) {
+      sc <- lav_mvn_cl_mi_sc_2l(
+        y1 = lavdata@X[[g]], y2 = lavsamplestats@YLp[[g]][[2]]$Y2,
+        lp = lavdata@Lp[[g]], mp = lavdata@Mp[[g]],
+        mu_w = mu_w, sigma_w = sigma_w, mu_b = mu_b, sigma_b = sigma_b
+      )
+    } else {
+      sc <- lav_mvn_cl_sc_2l(
+        y1 = lavdata@X[[g]], ylp = lavsamplestats@YLp[[g]],
+        lp = lavdata@Lp[[g]],
+        mu_w = mu_w, sigma_w = sigma_w, mu_b = mu_b, sigma_b = sigma_b
+      )
+    }
+    # from -2 * logl to logl, and from the moments to the parameters
+    score_group[[g]] <- (-0.5 * sc) %*% delta[[g]]
+  }
+  score_matrix <- do.call(rbind, score_group)
+
+  # scaling: the objective function is -logl / N
+  if (scaling) {
+    score_matrix <- -1 * score_matrix / lavsamplestats@ntotal
+  }
+
+  score_matrix
 }
 
 # YR 18 Jun 2026: the casewise H1 (saturated-model) scores are now computed by
