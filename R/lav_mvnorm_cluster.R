@@ -263,12 +263,11 @@ lav_mvn_cl_loglik_samp_2l <- function(ylp = NULL,
 
   # Lp
   # nclusters <- lp$nclusters[[2]]
-  cluster_size <- lp$cluster.size[[2]]
   between_idx <- lp$between.idx[[2]]
-  cluster_sizes <- lp$cluster.sizes[[2]]
-  ncluster_sizes <- lp$ncluster.sizes[[2]]
-  # (weighted) counts, see lav_cl_wt_counts()
+  # (weighted) counts and (effective) cluster sizes, see lav_cl_wt_counts()
   cnt <- lav_cl_wt_counts(lp)
+  cluster_sizes <- cnt$cluster_sizes
+  ncluster_sizes <- cnt$ncluster_sizes
   cluster_size_ns <- cnt$n_s
 
   # Y1 samplestats
@@ -971,11 +970,12 @@ lav_mvn_cl_em_h0 <- function(lavsamplestats = NULL,
   fix_sat <- length(sat_x_idx) > 0L
   # single group only for now
   stopifnot(lavdata@ngroups == 1L)
-  # no cluster sampling weights (yet)
-  if (!is.null(lavdata@Lp[[1]]$cluster_weights)) {
+  # no sampling weights (yet)
+  if (!is.null(lavdata@Lp[[1]]$cluster_weights) ||
+      !is.null(lavdata@Lp[[1]]$unit_weights)) {
     lav_msg_stop(gettext(
-      "the EM optimizer is not available in combination with
-       sampling_weights_cluster (yet)."))
+      "the EM optimizer is not available in combination with sampling
+       weights in a two-level model (yet)."))
   }
 
   # lavdata
@@ -1501,7 +1501,8 @@ lav_mvn_cl_em_estep_ranef <- function(ylp = NULL,
   # sample stats
   # nobs <- lp$nclusters[[1]]
   nclusters <- lp$nclusters[[2]]
-  cluster_size <- lp$cluster.size[[2]]
+  # (effective, if level-1 sampling weights) cluster sizes
+  cluster_size <- lav_cl_wt_counts(lp)$cluster_size
   between_idx <- lp$between.idx[[2]]
 
   y2 <- ylp[[2]]$Y2
@@ -1721,11 +1722,11 @@ lav_mvn_cl_em_estepb <- function( # Y1           = NULL, # not used!
   nobs <- cnt$nobs
   nclusters <- cnt$nclusters
   wt_j <- cnt$wt
-  cluster_size <- lp$cluster.size[[2]]
+  cluster_size <- cnt$cluster_size
   # cluster_idx <- lp$cluster.idx[[2]]
   between_idx <- lp$between.idx[[2]]
-  cluster_sizes <- lp$cluster.sizes[[2]]
-  ncluster_sizes <- lp$ncluster.sizes[[2]]
+  cluster_sizes <- cnt$cluster_sizes
+  ncluster_sizes <- cnt$ncluster_sizes
   n_s <- cnt$n_s
 
   y2 <- ylp[[2]]$Y2

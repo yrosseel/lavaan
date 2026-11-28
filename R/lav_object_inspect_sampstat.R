@@ -63,7 +63,10 @@ lav_inspect_sampling_weights <- function(object,
     add_labels = FALSE, add_class = FALSE, drop_list_single_group = FALSE) {
 
   lavdata <- object@Data
-  if (length(lavdata@sampling.weights) == 0L) {
+  # two-level models: the (scaled) level-1 weights are stored in Lp
+  twolevel_wt <- lavdata@nlevels > 1L &&
+    !is.null(lavdata@Lp[[1]]$unit_weights)
+  if (length(lavdata@sampling.weights) == 0L && !twolevel_wt) {
     lav_msg_stop(gettext(
       "no sampling weights were used to fit this model."))
   }
@@ -71,7 +74,11 @@ lav_inspect_sampling_weights <- function(object,
   n_g <- lavdata@ngroups
   return_value <- vector("list", n_g)
   for (g in seq_len(n_g)) {
-    return_value[[g]] <- as.numeric(lavdata@weights[[g]])
+    return_value[[g]] <- if (twolevel_wt) {
+      as.numeric(lavdata@Lp[[g]]$unit_weights)
+    } else {
+      as.numeric(lavdata@weights[[g]])
+    }
     if (add_labels) {
       names(return_value[[g]]) <- lavdata@case.idx[[g]]
     }

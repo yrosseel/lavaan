@@ -292,6 +292,13 @@ sam <- function(model = NULL,
     # lav_sam_step0() may have adapted the se= argument to the setting
     se <- fit@Options$se
 
+    # two-level models: (level-1) sampling weights are not supported (yet)
+    if (fit@Data@nlevels > 1L && !is.null(fit@Data@Lp[[1]]$unit_weights)) {
+      lav_msg_stop(gettext(
+        "sampling weights are not supported by sam() for two-level models
+         (yet)."))
+    }
+
     # check for data.type == "none"
     if (fit@Data@data.type == "none") {
       # we are done; perhaps we only wished to create a FIT object?

@@ -380,6 +380,10 @@ lav_options_default <- function() {
   elm("sampling.weights.normalization", "group", chr = c(
     "total", "group", "none"))
   elm("sampling.weights.type", "design", chr = c("design", "frequency"))
+  # two-level models only: scaling of the level-1 (within) sampling weights
+  elm("sampling.weights.scaling", "cluster", chr = c(
+    cluster = "cluster", ecluster = "ecluster", none = "none",
+    unscaled = "none"))
   elm("samplestats", TRUE, bl = TRUE)
 
   # summary data

@@ -1243,9 +1243,17 @@ lav_predict_eta_normal <- function(lavobject = NULL, # for convenience
       # sample statistics) so that the same code path handles newdata,
       # where the cluster structure comes from lavdata (= the newdata
       # object; see lav_predict_internal)
+      if (!is.null(lp$unit_weights) &&
+          length(lp$unit_weights) == nrow(data_obs[[g]])) {
+        # level-1 sampling weights: weighted cluster means
+        y2_g <- rowsum.default(data_obs[[g]] * lp$unit_weights,
+          group = lp$cluster.idx[[2]], reorder = FALSE, na.rm = FALSE
+        ) / lp$cluster_size_eff
+      } else {
       y2_g <- rowsum.default(data_obs[[g]],
         group = lp$cluster.idx[[2]], reorder = FALSE, na.rm = FALSE
       ) / lp$cluster.size[[2]]
+      }
 
       # implied for this group
       group_idx <- (g - 1) * lavdata@nlevels + seq_len(lavdata@nlevels)

@@ -94,16 +94,32 @@ lav_cl_vech_blocks <- function(p_tilde = NULL,
 }
 
 
-# 0) cluster (level-2) sampling weights: the (weighted) counts
+# 0) two-level sampling weights: the (weighted) counts and cluster sizes
 #
-#    with cluster weights w_j, the (pseudo) loglikelihood is the weighted
-#    sum of the cluster-wise loglikelihoods: sum_j w_j * logl_j; every sum
-#    over the clusters becomes a weighted sum, and the counts that appear in
-#    the (sufficient-statistics based) formulas are replaced by:
-#      - n_s      : per cluster size, the sum of the weights of the clusters
-#                   with that size (instead of the number of clusters)
-#      - nobs     : sum_j w_j * n_j (instead of the number of observations)
-#      - nclusters: sum_j w_j       (instead of the number of clusters)
+#    a) cluster (level-2) weights w_j: the (pseudo) loglikelihood is the
+#       weighted sum of the cluster-wise loglikelihoods: sum_j w_j * logl_j;
+#       every sum over the clusters becomes a weighted sum
+#    b) level-1 weights w_ij (scaled per cluster, see
+#       lav_data_cl_unit_weights()): within a cluster, the loglikelihood
+#       contributions of the units (given the random effects) are weighted;
+#       for the (marginal) loglikelihood of a cluster, this boils down to
+#       replacing the cluster size n_j by the EFFECTIVE cluster size
+#       n*_j = sum_i w_ij (not necessarily an integer), the cluster mean by
+#       the weighted cluster mean, and the within sum of squares and
+#       crossproducts by its weighted version
+#
+#    the quantities that appear in the (sufficient-statistics based)
+#    formulas are therefore:
+#      - cluster_size  : the (effective) size of each cluster
+#      - cluster_sizes : the unique (effective) cluster sizes
+#      - n_s           : per unique cluster size, the sum of the weights of
+#                        the clusters with that size (without cluster
+#                        weights: the number of clusters)
+#      - nobs          : sum_j w_j * n*_j (instead of the number of
+#                        observations)
+#      - nclusters     : sum_j w_j (instead of the number of clusters)
+#      - wt            : the cluster weights (or NULL)
+#      - unit_wt       : the (scaled) level-1 weights (or NULL)
 #    the sample statistics in ylp are weighted in the same way (see
 #    lav_samp_cl_patterns()); without weights, the plain counts are returned
 #
@@ -111,19 +127,34 @@ lav_cl_vech_blocks <- function(p_tilde = NULL,
 #    divided by the (unweighted) number of clusters lp$nclusters[[2]]
 lav_cl_wt_counts <- function(lp = NULL) {
   wt <- lp$cluster_weights
-  if (is.null(wt)) {
+  unit_wt <- lp$unit_weights
+  if (is.null(wt) && is.null(unit_wt)) {
     return(list(
-      wt = NULL, n_s = lp$cluster.size.ns[[2]],
+      wt = NULL, unit_wt = NULL,
+      cluster_size = lp$cluster.size[[2]],
+      cluster_sizes = lp$cluster.sizes[[2]],
+      ncluster_sizes = lp$ncluster.sizes[[2]],
+      n_s = lp$cluster.size.ns[[2]],
       nobs = lp$nclusters[[1]], nclusters = lp$nclusters[[2]]
     ))
   }
-  cluster_size <- lp$cluster.size[[2]]
-  clz <- match(cluster_size, lp$cluster.sizes[[2]])
-  n_s <- as.numeric(tapply(wt, factor(clz,
-    levels = seq_len(lp$ncluster.sizes[[2]])), sum))
+  if (is.null(unit_wt)) {
+    cluster_size <- lp$cluster.size[[2]]
+    cluster_sizes <- lp$cluster.sizes[[2]]
+  } else {
+    cluster_size <- lp$cluster_size_eff
+    cluster_sizes <- unique(cluster_size)
+  }
+  ncluster_sizes <- length(cluster_sizes)
+  clz <- match(cluster_size, cluster_sizes)
+  wt_1 <- if (is.null(wt)) rep(1, length(cluster_size)) else wt
+  n_s <- as.numeric(tapply(wt_1, factor(clz,
+    levels = seq_len(ncluster_sizes)), sum))
   list(
-    wt = wt, n_s = n_s,
-    nobs = sum(wt * cluster_size), nclusters = sum(wt)
+    wt = wt, unit_wt = unit_wt,
+    cluster_size = cluster_size, cluster_sizes = cluster_sizes,
+    ncluster_sizes = ncluster_sizes, n_s = n_s,
+    nobs = sum(wt_1 * cluster_size), nclusters = sum(wt_1)
   )
 }
 
@@ -258,9 +289,11 @@ lav_mvn_cl_info_omega_j_loop <- function(lp = NULL,
                                          sigma_yz = NULL,
                                          delta_w_tilde = NULL,
                                          delta_b_tilde = NULL) {
-  cluster_sizes <- lp$cluster.sizes[[2]]
-  ncluster_sizes <- lp$ncluster.sizes[[2]]
-  n_s <- lav_cl_wt_counts(lp)$n_s # weighted, if cluster weights
+  # (weighted) counts and (effective) cluster sizes
+  cnt <- lav_cl_wt_counts(lp)
+  cluster_sizes <- cnt$cluster_sizes
+  ncluster_sizes <- cnt$ncluster_sizes
+  n_s <- cnt$n_s
   between_idx <- lp$between.idx[[2]]
   ov_idx <- lp$ov.idx
   p_tilde <- length(unique(c(ov_idx[[1]], ov_idx[[2]])))
@@ -400,15 +433,17 @@ lav_mvn_cl_grad_engine <- function(ylp = NULL,
 
   # Lp
   nclusters <- lp$nclusters[[2]]
-  cluster_size <- lp$cluster.size[[2]]
   cluster_idx <- lp$cluster.idx[[2]]
   between_idx <- lp$between.idx[[2]]
-  cluster_sizes <- lp$cluster.sizes[[2]]
-  ncluster_sizes <- lp$ncluster.sizes[[2]]
-  # (weighted) counts; wt_j = cluster sampling weights (or NULL)
+  # (weighted) counts and (effective) cluster sizes; wt_j = cluster
+  # sampling weights (or NULL); unit_wt = level-1 weights (or NULL)
   cnt <- lav_cl_wt_counts(lp)
+  cluster_size <- cnt$cluster_size
+  cluster_sizes <- cnt$cluster_sizes
+  ncluster_sizes <- cnt$ncluster_sizes
   cluster_size_ns <- cnt$n_s
   wt_j <- cnt$wt
+  unit_wt <- cnt$unit_wt
 
   # Y1 (pooled-within sample statistics)
   if (length(between_idx) > 0L) {
@@ -538,8 +573,13 @@ lav_mvn_cl_grad_engine <- function(ylp = NULL,
       if (score_mode) {
         # data within for the cluster (centered by mu_y)
         y1m <- y1w_cm[cluster_idx == u, , drop = FALSE]
+        y1m_cp <- if (is.null(unit_wt)) {
+          crossprod(y1m)
+        } else {
+          crossprod(y1m * unit_wt[cluster_idx == u], y1m)
+        }
         g_sigma_w <- ((nj - 1) * sigma_w_inv
-          - sigma_w_inv %*% (crossprod(y1m) - nj * y2yc_yy) %*% sigma_w_inv
+          - sigma_w_inv %*% (y1m_cp - nj * y2yc_yy) %*% sigma_w_inv
           + sigma_j_inv - j_yzj)
       } else {
         # between part only; the pooled-within part is added below
@@ -602,8 +642,13 @@ lav_mvn_cl_grad_engine <- function(ylp = NULL,
       if (score_mode) {
         # data within for the cluster (centered by mu_y)
         y1m <- y1w_cm[cluster_idx == u, , drop = FALSE]
+        y1m_cp <- if (is.null(unit_wt)) {
+          crossprod(y1m)
+        } else {
+          crossprod(y1m * unit_wt[cluster_idx == u], y1m)
+        }
         g_sigma_w <- ((nj - 1) * sigma_w_inv
-          - sigma_w_inv %*% (crossprod(y1m) - nj * y2yc_yy) %*% sigma_w_inv
+          - sigma_w_inv %*% (y1m_cp - nj * y2yc_yy) %*% sigma_w_inv
           + sigma_j_inv - j_yyj)
       } else {
         # between part only; the pooled-within part is added below

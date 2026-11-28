@@ -36,12 +36,16 @@ cfa(model = NULL, data = NULL, ordered = NULL, aux = NULL, sampling_weights = NU
     \code{missing = "two.stage"}/\code{"robust.two.stage"} they enter the
     first-stage EM moments. See the \code{lavaan} function for more details.}
 \item{sampling_weights}{A variable name in the data frame containing
-    sampling weight information. Not available (yet) for two-level models,
-    where only cluster (level-2) weights are supported (see the
-    \code{sampling_weights_cluster} argument). Depending on the
+    sampling weight information. Depending on the
     \code{sampling_weights_normalization} option, these
     weights may be rescaled (or not) so that their sum equals the number of
-    observations (total or per group).}
+    observations (total or per group). In a two-level model, these are the
+    weights of the level-1 units within their cluster (see also the
+    \code{sampling_weights_cluster} argument for the weights of the
+    clusters); they must be strictly positive, and they are rescaled within
+    each cluster as determined by the \code{sampling_weights_scaling} option
+    (the \code{sampling_weights_normalization} option is then not used for
+    these weights).}
 \item{sample_cov}{Numeric matrix. A sample variance-covariance matrix.
     The rownames and/or colnames must contain the observed variable names.
     For a multiple group analysis, a list with a variance-covariance matrix
@@ -117,9 +121,11 @@ in a multiple group analysis.}
     \code{test = "yuan.bentler.mplus"}) are based on the cluster-wise
     (weighted) scores. Depending on the \code{sampling_weights_normalization}
     option, the cluster weights may be rescaled (or not) so that the implied
-    weights of the level-1 units (each unit inherits the weight of its
-    cluster) sum to the number of observations (total or per group).
-    Currently only available for estimator \code{"ML"} (or \code{"MLR"}),
+    weights of the level-1 units (the cluster weight times the (scaled)
+    level-1 weight, if the \code{sampling_weights} argument is used; the
+    cluster weight otherwise) sum to the number of observations (total or
+    per group). In a two-level model, sampling weights (at either level) are
+    currently only available for estimator \code{"ML"} (or \code{"MLR"}),
     continuous and complete data, and without \code{conditional_x = TRUE} or
     random slopes.}
 \item{...}{Many more options can be specified, using 'name = value'.

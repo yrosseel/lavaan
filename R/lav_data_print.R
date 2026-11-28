@@ -59,6 +59,13 @@ lav_data_summary_short <- function(object) {
     datasummary$sampling.weights <- lavdata@sampling.weights
   }
 
+  # two-level: level-1 sampling weights (stored in Lp)?
+  if (clustered && !is.null(lavdata@Lp[[1L]]$unit_weights_name)) {
+    datasummary$sampling.weights <- lavdata@Lp[[1L]]$unit_weights_name
+    datasummary$sampling_weights_scaling <-
+      lavdata@Lp[[1L]]$unit_weights_scaling
+  }
+
   # cluster (level-2) sampling weights?
   if (clustered && !is.null(lavdata@Lp[[1L]]$cluster_weights_name)) {
     datasummary$sampling_weights_cluster <-
@@ -260,6 +267,13 @@ lav_data_print_short <- function(object, nd = 3L) {
   if (!is.null(datasummary$sampling.weights)) {
     c1 <- c(c1, "Sampling weights variable")
     c2 <- c(c2, datasummary$sampling.weights)
+    c3 <- c(c3, "")
+  }
+
+  # two-level: scaling of the level-1 sampling weights
+  if (!is.null(datasummary$sampling_weights_scaling)) {
+    c1 <- c(c1, "Sampling weights scaling")
+    c2 <- c(c2, datasummary$sampling_weights_scaling)
     c3 <- c(c3, "")
   }
 

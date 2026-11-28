@@ -394,6 +394,17 @@ Data options:
       \code{sampling_weights_cluster} argument): they are rescaled so that
       the implied weights of the level-1 units (each unit inherits the weight
       of its cluster) sum to the (total or group) sample size.}
+    \item{\code{sampling_weights_scaling}:}{Only used in a two-level
+      model, if (level-1) sampling weights are provided (see the
+      \code{sampling_weights} argument). Determines how these weights are
+      rescaled within each cluster. If \code{"cluster"} (the default), the
+      weights are rescaled so that they sum to the cluster size. If
+      \code{"ecluster"}, they are rescaled so that they sum to the
+      effective cluster size (the squared sum of the weights divided by the
+      sum of the squared weights). If \code{"none"} (or \code{"unscaled"}),
+      the weights are not rescaled. The sum of the (rescaled) weights of a
+      cluster acts as the cluster size in the (pseudo) loglikelihood. These
+      settings correspond to the \code{WTSCALE} option of Mplus.}
     \item{\code{sampling_weights_type}:}{Only used when sampling weights are
       provided and the estimator relies on a weight matrix or sandwich variance:
       the least-squares family (GLS/WLS/DWLS/ULS/DLS, both continuous and

@@ -120,6 +120,28 @@ lav_data_update <- function(lavdata = NULL,
         newdata@Lp[[g]]$cluster_weights <- wt_obs[first_idx]
         newdata@Lp[[g]]$cluster_weights_name <- old_lp$cluster_weights_name
       }
+
+      # level-1 sampling weights (two-level): they follow the observations
+      # (they are already scaled; whole clusters are resampled)
+      if (!is.null(old_lp$unit_weights)) {
+        new_lp <- newdata@Lp[[g]]
+        if (!is.null(boot_idx)) {
+          unit_wt <- old_lp$unit_weights[boot_idx[[g]]]
+        } else {
+          unit_wt <- old_lp$unit_weights
+        }
+        newdata@Lp[[g]]$unit_weights <- unit_wt
+        if (old_lp$unit_weights_scaling == "cluster") {
+          newdata@Lp[[g]]$cluster_size_eff <-
+            as.numeric(new_lp$cluster.size[[2]])
+        } else {
+          newdata@Lp[[g]]$cluster_size_eff <- as.numeric(tapply(unit_wt,
+            factor(new_lp$cluster.idx[[2]],
+                   levels = seq_len(new_lp$nclusters[[2]])), sum))
+        }
+        newdata@Lp[[g]]$unit_weights_scaling <- old_lp$unit_weights_scaling
+        newdata@Lp[[g]]$unit_weights_name <- old_lp$unit_weights_name
+      }
     }
   } # g
 
@@ -226,6 +248,13 @@ lav_data_update_subset <- function(lavdata = NULL, ov_names = NULL) {
         newdata@Lp[[g]]$cluster_weights <- lavdata@Lp[[g]]$cluster_weights
         newdata@Lp[[g]]$cluster_weights_name <-
           lavdata@Lp[[g]]$cluster_weights_name
+      }
+      # level-1 sampling weights (two-level)
+      if (!is.null(lavdata@Lp[[g]]$unit_weights)) {
+        for (el in c("unit_weights", "cluster_size_eff",
+                     "unit_weights_scaling", "unit_weights_name")) {
+          newdata@Lp[[g]][[el]] <- lavdata@Lp[[g]][[el]]
+        }
       }
     }
   } # g

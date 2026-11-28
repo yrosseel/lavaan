@@ -2630,21 +2630,42 @@ lav_samp_cl_patterns <- function(y = NULL, lp = NULL,
     cluster_idx <- lp$cluster.idx[[l]]
     # cluster_size_ns <- lp$cluster.size.ns[[l]]
 
+    # two-level sampling weights? (complete data only)
+    # - wt_j  : one weight per cluster (the cluster weights, or 1)
+    # - unit_wt: the (scaled) level-1 weights of the units within their
+    #            cluster (or NULL); their sum per cluster is the effective
+    #            cluster size, which replaces the cluster size
+    # - wt_i  : the weight of each level-1 unit (cluster weight x level-1
+    #           weight)
+    # for the statistics that are only used for starting values, we use
+    # the relative cluster weights (wr_j, with mean 1)
+    unit_wt <- lp$unit_weights
+    weighted <- !is.null(lp$cluster_weights) || !is.null(unit_wt)
+    if (weighted) {
+      cnt <- lav_cl_wt_counts(lp)
+      cluster_size <- cnt$cluster_size
+      cluster_sizes <- cnt$cluster_sizes
+      ncluster_sizes <- cnt$ncluster_sizes
+      wt_j <- if (is.null(cnt$wt)) rep(1, nclusters) else cnt$wt
+      wt_i <- wt_j[cluster_idx]
+      if (!is.null(unit_wt)) {
+        wt_i <- wt_i * unit_wt
+      }
+      wr_j <- wt_j / mean(wt_j)
+    }
+
     # s <- (N^2 - sum(cluster.size^2)) / (N*(nclusters - 1L))
     # same as
-    s <- (n - sum(cluster_size^2) / n) / (nclusters - 1)
+    if (weighted) {
+      n_eff <- sum(cluster_size)
+      s <- (n_eff - sum(cluster_size^2) / n_eff) / (nclusters - 1)
+    } else {
+      s <- (n - sum(cluster_size^2) / n) / (nclusters - 1)
+    }
     # NOTE: must be (nclusters - 1), otherwise, s is not average cluster
     # size even in the balanced case
 
-    # cluster (level-2) sampling weights? (complete data only); wt_j holds
-    # one weight per cluster, wt_i the weight of each level-1 unit (the
-    # weight of its cluster); for the statistics that are only used for
-    # starting values, we use the relative weights (wr_j, with mean 1)
-    wt_j <- lp$cluster_weights
-    weighted <- !is.null(wt_j)
     if (weighted) {
-      wt_i <- wt_j[cluster_idx]
-      wr_j <- wt_j / mean(wt_j)
       y1_means <- colSums(y1 * wt_i) / sum(wt_i)
       y1y1 <- lav_mat_crossprod(y1 * wt_i, y1)
     } else {
@@ -2660,11 +2681,18 @@ lav_samp_cl_patterns <- function(y = NULL, lp = NULL,
       # same at both levels...
     }
 
-    # cluster-means
+    # cluster-means (weighted, if level-1 sampling weights)
+    if (weighted && !is.null(unit_wt)) {
+      y2 <- rowsum.default(y1 * unit_wt,
+        group = cluster_idx, reorder = FALSE,
+        na.rm = FALSE
+      ) / cluster_size
+    } else {
     y2 <- rowsum.default(y1,
       group = cluster_idx, reorder = FALSE,
       na.rm = FALSE, # must be FALSE!
     ) / cluster_size
+    }
     y2c <- t(t(y2) - y1_means)
 
     # compute S.w
@@ -2680,6 +2708,12 @@ lav_samp_cl_patterns <- function(y = NULL, lp = NULL,
     y1a <- y1 - y2a[cluster_idx, , drop = FALSE]
     if (weighted) {
       # weighted pooled within: sum_j w_j SSW_j / sum_j w_j (n_j - 1)
+      # (n_j is the effective cluster size, if level-1 weights)
+      if (sum(wt_j * (cluster_size - 1)) <= 0) {
+        lav_msg_stop(gettext(
+          "the (effective) cluster sizes implied by the sampling weights are
+           too small; consider sampling_weights_scaling = \"cluster\"."))
+      }
       s_w <- (lav_mat_crossprod(y1a * wt_i, y1a) /
         sum(wt_j * (cluster_size - 1)))
     } else {
