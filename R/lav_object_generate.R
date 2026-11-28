@@ -194,6 +194,66 @@ lav_object_baseline <- function(object = NULL,
 }
 
 
+# map the group/level/block columns of the extra parameters (parsed from the
+# add= syntax of lav_object_extended()) to the blocks of the model
+#
+# - group: if the add= syntax has no 'group:' blocks, the parser has already
+#   repeated the parameters for every group (numbered 1, 2, ...), unless the
+#   syntax contains 'level:' blocks (then we repeat them here); the numbers
+#   are replaced by the group values used in the model (which can be labels)
+# - level: if the add= syntax has no 'level:' blocks, the extra parameters
+#   are added to the first (within) level only
+# - block: always recomputed from the (group, level) combination
+lav_object_extended_blocks <- function(add = NULL, partable = NULL,
+                                       group_given = TRUE,
+                                       level_given = TRUE) {
+  group_values <- lav_pt_group_values(partable)
+  level_values <- lav_pt_level_values(partable)
+  add <- as.data.frame(add, stringsAsFactors = FALSE)
+
+  # match the values used in the add= syntax to the values used in the
+  # model: either the same value (label), or its position (1, 2, ...)
+  match_values <- function(x, values, what) {
+    idx <- match(as.character(x), as.character(values))
+    pos <- suppressWarnings(as.integer(as.character(x)))
+    use_pos <- is.na(idx) & !is.na(pos) & pos >= 1L & pos <= length(values)
+    idx[use_pos] <- pos[use_pos]
+    if (anyNA(idx)) {
+      lav_msg_stop(gettextf(
+        "the %1$s value(s) %2$s in the add= syntax do not correspond to a
+         %1$s of the model; the %1$s values of the model are: %3$s.",
+        what, lav_msg_view(unique(x[is.na(idx)]), "none"),
+        lav_msg_view(values, "none")))
+    }
+    idx
+  }
+
+  # group
+  if (!group_given && length(group_values) > 1L) {
+    # 'level:' blocks only: repeat the extra parameters for every group
+    add <- do.call(rbind, lapply(seq_along(group_values), function(g) {
+      add$group <- g
+      add
+    }))
+  }
+  g_idx <- match_values(add$group, group_values, "group")
+
+  # level
+  if (!level_given) {
+    l_idx <- rep(1L, nrow(add))
+  } else {
+    l_idx <- match_values(add$level, level_values, "level")
+  }
+
+  # block (blocks are numbered per group, the levels within each group)
+  add$group <- group_values[g_idx]
+  add$level <- level_values[l_idx]
+  add$block <- as.integer((g_idx - 1L) * length(level_values) + l_idx)
+  rownames(add) <- NULL
+
+  add
+}
+
 # 3. extended model (used for modification indices)
 lav_object_extended <- function(object, add = NULL,
                                 remove_duplicated = TRUE,
@@ -299,6 +359,18 @@ lav_object_extended <- function(object, add = NULL,
     remove_idx <- which(add_1$user == 0)
     if (length(remove_idx) > 0L) {
       add_1 <- add_1[-remove_idx, ]
+    }
+
+    # models with more than one block: make sure that the group/level/block
+    # columns of the extra parameters match the blocks of the model (the
+    # block numbers of the parsed 'add' syntax only reflect the blocks that
+    # appear in that syntax)
+    if (lav_pt_nblocks(partable) > 1L) {
+      add_1 <- lav_object_extended_blocks(
+        add = add_1, partable = partable,
+        group_given = !is.null(add_orig$group),
+        level_given = !is.null(add_orig$level)
+      )
     }
     add_1$start <- rep(0, nrow(add_1))
     add_1$free <- rep(1, nrow(add_1))
