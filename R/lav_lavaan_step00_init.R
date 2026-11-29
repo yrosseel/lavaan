@@ -40,9 +40,14 @@ lav_step00_parameters <- function(matchcall = NULL,
       auto.delta      = TRUE,
       auto.efa        = TRUE
     )
+    # the user may have used the snake_case spelling (auto_cov_y = FALSE);
+    # compare the canonical (dotted) option names, otherwise the default
+    # below silently overrides the user's choice
+    mc_names <- lav_option_names(names(mc))
     for (dflt_i in seq_along(defaults)) {
       argname <- names(defaults)[dflt_i]
-      if (is.null(mc[[argname]])) {
+      user_idx <- which(mc_names == argname)
+      if (length(user_idx) == 0L || is.null(mc[[user_idx[1L]]])) {
         mc[[argname]] <- defaults[[dflt_i]]
         ddd[[argname]] <- defaults[[dflt_i]]
       }
