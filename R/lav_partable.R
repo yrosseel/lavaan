@@ -45,6 +45,7 @@ lav_model_pt  <- function(
                           auto_cov_lv_x = FALSE,
                           auto_cov_x = FALSE,
                           auto_cov_y = FALSE,
+                          auto_cov_rv = FALSE,
                           auto_th = FALSE,
                           auto_delta = FALSE,
                           auto_efa = FALSE,
@@ -166,6 +167,7 @@ lav_model_pt  <- function(
       auto_var <- TRUE
       auto_cov_lv_x <- TRUE
       auto_cov_y <- TRUE
+      auto_cov_rv <- TRUE
       auto_th <- TRUE
       auto_delta <- TRUE
       auto_efa <- TRUE
@@ -179,6 +181,7 @@ lav_model_pt  <- function(
       auto_var <- TRUE
       auto_cov_lv_x <- TRUE
       auto_cov_y <- TRUE
+      auto_cov_rv <- TRUE
       auto_th <- TRUE
       auto_delta <- TRUE
       auto_efa <- TRUE
@@ -190,6 +193,7 @@ lav_model_pt  <- function(
       auto_var <- TRUE
       auto_cov_lv_x <- TRUE
       auto_cov_y <- TRUE
+      auto_cov_rv <- TRUE
       auto_th <- TRUE
       auto_delta <- TRUE
       auto_efa <- TRUE
@@ -391,6 +395,37 @@ lav_model_pt  <- function(
         }
       }
 
+      # new in 0.7-3: random slopes are correlated with the other random
+      # effects of the between level (auto.cov.rv); here, we collect what
+      # lav_pt_flat() cannot see in a single block:
+      # - the random intercepts: the observed variables of this block that
+      #   are also modeled at another level (of the same group), without
+      #   the exogenous covariates
+      # - the variables with a variance that is fixed to zero by the user
+      ov_names_rv <- zero_var_names <- NULL
+      level_b <- which(tmp_blocks_lhs == "level")
+      if (auto_cov_rv && block_lhs == "level" &&
+        !is.null(flat_block$rv) && any(nchar(flat_block$rv) > 0L) &&
+        tmp_block_rhs[level_b] != block_info[[1]]$rhs[level_b]) {
+        same_group <- vapply(seq_len(nblocks), function(k) {
+          k != block &&
+            identical(block_info[[k]]$rhs[-level_b], tmp_block_rhs[-level_b])
+        }, logical(1L))
+        other_names <- unique(unlist(lapply(which(same_group), function(k) {
+          lav_pt_vnames(flat[block_info[[k]]$idx, ], "ov")
+        })))
+        ov_names_rv <- lav_pt_vnames(flat_block, "ov")
+        ov_names_rv <- ov_names_rv[ov_names_rv %in% other_names &
+          !ov_names_rv %in% lav_pt_vnames(flat, "ov.x")]
+        var_idx <- which(flat_block$op == "~~" &
+          flat_block$lhs == flat_block$rhs & flat_block$mod.idx > 0L)
+        zero_flag <- vapply(var_idx, function(i) {
+          fixed <- tmp_mod[[flat_block$mod.idx[i]]]$fixed
+          is.numeric(fixed) && length(fixed) > 0L && all(fixed == 0)
+        }, logical(1L))
+        zero_var_names <- flat_block$lhs[var_idx[zero_flag]]
+      }
+
       # new in 0.6-8: if multilevel, use 'global' ov.names.x
       if (fixed_x && block_lhs == "level") {
         tmp_ov_names_x <- lav_pt_vnames(flat, "ov.x") # global
@@ -456,7 +491,9 @@ lav_model_pt  <- function(
         auto_fix_single = auto_fix_single,
         auto_var = auto_var, auto_cov_lv_x = auto_cov_lv_x,
         auto_cov_x = auto_cov_x,
-        auto_cov_y = auto_cov_y, auto_th = auto_th,
+        auto_cov_y = auto_cov_y, auto_cov_rv = auto_cov_rv,
+        ov_names_rv = ov_names_rv, zero_var_names = zero_var_names,
+        auto_th = auto_th,
         auto_delta = auto_delta, auto_efa = auto_efa,
         var_table = var_table, group_equal = NULL,
         group_w_free = group_w_free, ngroups = 1L,
@@ -1529,6 +1566,7 @@ lavaanify <- function(                             # nolint
                       auto_cov_lv_x = FALSE,
                       auto_cov_x = FALSE,
                       auto_cov_y = FALSE,
+                      auto_cov_rv = FALSE,
                       auto_th = FALSE,
                       auto_delta = FALSE,
                       auto_efa = FALSE,
@@ -1577,6 +1615,7 @@ lavaanify <- function(                             # nolint
               auto_cov_lv_x = auto_cov_lv_x,
               auto_cov_x = auto_cov_x,
               auto_cov_y = auto_cov_y,
+              auto_cov_rv = auto_cov_rv,
               auto_th = auto_th,
               auto_delta = auto_delta,
               auto_efa = auto_efa,

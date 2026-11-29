@@ -250,6 +250,9 @@ lav_options_default <- function() {
   # observed exogenous covariates (and imply auto.cov.lv.x = TRUE)
   elm("auto.cov.x", FALSE, bl = TRUE)
   elm("auto.cov.y", FALSE, bl = TRUE)
+  # if TRUE, random slopes are correlated with the other random effects of
+  # the between level (random slopes, random intercepts, factors)
+  elm("auto.cov.rv", FALSE, bl = TRUE)
   elm("auto.th", FALSE, bl = TRUE)
   elm("auto.delta", FALSE, bl = TRUE)
   elm("auto.efa", FALSE, bl = TRUE)

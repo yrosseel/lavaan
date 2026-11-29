@@ -36,6 +36,10 @@ lav_step00_parameters <- function(matchcall = NULL,
       auto.var        = TRUE,
       auto.cov.lv.x   = TRUE,
       auto.cov.y      = TRUE,
+      # random slopes are correlated with the other random effects of the
+      # between level, unless we mimic Mplus (see lav_pt_flat_cov_rv())
+      auto.cov.rv     = !(is.character(ddd$mimic) &&
+                          tolower(ddd$mimic[1]) == "mplus"),
       auto.th         = TRUE,
       auto.delta      = TRUE,
       auto.efa        = TRUE

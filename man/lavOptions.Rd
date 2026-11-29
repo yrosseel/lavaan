@@ -250,6 +250,16 @@ Model features:
     \item{\code{auto_cov_y}:}{If \code{TRUE}, the covariances of dependent 
       variables (both observed and latent) are included in the model and set 
       free.}
+    \item{\code{auto_cov_rv}:}{If \code{TRUE}, the covariances between the
+      random slopes of a two-level model (the \code{rv()} modifier) and the
+      other random effects of the between level (the other random slopes,
+      the random intercepts, and the between-level factors) are included
+      in the model and set free. If these covariances are fixed to zero,
+      the model is not invariant to the location of the covariates that
+      carry the random slopes. This is the default in the \code{sem()},
+      \code{cfa()} and \code{growth()} functions, unless
+      \code{mimic = "Mplus"}. See \code{\link{model.syntax}} for the
+      details.}
     \item{\code{auto_th}:}{If \code{TRUE}, thresholds for limited dependent 
       variables are included in the model and set free.}
     \item{\code{auto_delta}:}{If \code{TRUE}, response scaling parameters 

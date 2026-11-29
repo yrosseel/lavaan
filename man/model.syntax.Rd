@@ -24,7 +24,7 @@ lavaanify(model = NULL, meanstructure = FALSE, int_ov_free = FALSE,
     auto_fix_first = FALSE, marker = NULL,
     auto_fix_single = FALSE, auto_var = FALSE,
     auto_cov_lv_x = FALSE, auto_cov_x = FALSE, auto_cov_y = FALSE,
-    auto_th = FALSE, auto_delta = FALSE, auto_efa = FALSE,
+    auto_cov_rv = FALSE, auto_th = FALSE, auto_delta = FALSE, auto_efa = FALSE,
     var_table = NULL, ngroups = 1L, nthresholds = NULL,
     group_equal = NULL, group_partial = NULL, group_w_free = FALSE,
     debug = FALSE, warn = TRUE, as_data_frame = TRUE, ...)
@@ -41,7 +41,7 @@ lavParTable(model = NULL, meanstructure = FALSE, int_ov_free = FALSE,
     auto_fix_first = FALSE, marker = NULL,
     auto_fix_single = FALSE, auto_var = FALSE,
     auto_cov_lv_x = FALSE, auto_cov_x = FALSE, auto_cov_y = FALSE,
-    auto_th = FALSE, auto_delta = FALSE, auto_efa = FALSE,
+    auto_cov_rv = FALSE, auto_th = FALSE, auto_delta = FALSE, auto_efa = FALSE,
     var_table = NULL, ngroups = 1L, nthresholds = NULL,
     group_equal = NULL, group_partial = NULL, group_w_free = FALSE,
     debug = FALSE, warn = TRUE, as_data_frame = TRUE, ...)
@@ -159,6 +159,10 @@ the model for both observed and latent variables.}
     (with a warning) if \code{conditional_x = TRUE}.}
 \item{auto_cov_y}{If \code{TRUE}, the covariances of dependent variables
     (both observed and latent) are included in the model and set free.}
+\item{auto_cov_rv}{If \code{TRUE}, the covariances between the random
+    slopes (the \code{rv()} modifier) and the other random effects of the
+    between level are included in the model and set free. See the section
+    `Random slopes (two-level models)' below.}
 \item{auto_th}{If \code{TRUE}, thresholds for limited dependent variables
     are included in the model and set free.}
 \item{auto_delta}{If \code{TRUE}, response scaling parameters for limited
@@ -672,6 +676,45 @@ Here, the within-level regression coefficients of \code{fw} on the
 observed covariates \code{x1} and \code{x2} vary across clusters; the
 random slopes \code{s1} and \code{s2} are regressed on the between-level
 covariate \code{w}.
+
+By default (in the \code{sem()}, \code{cfa()} and \code{growth()}
+functions, or if \code{auto_cov_rv = TRUE}), a random slope is allowed
+to covary with every other random effect of the between level:
+\itemize{
+  \item the other random slopes;
+  \item the random intercepts: the between-level part of every observed
+    variable that is also modeled at the within level (but not the
+    exogenous covariates);
+  \item if such a variable is an indicator of a between-level factor,
+    the factor takes the place of the random intercept: the random slope
+    covaries with the factor, and not with the residual of the indicator.
+}
+No covariance is added if one of the two variables is regressed
+(directly or indirectly) on the other, or if the variance of one of them
+is fixed to zero. If one of them (or both) is a dependent variable, the
+covariance is a residual covariance. In the example above, the
+(residual) covariances between \code{s1}, \code{s2} and \code{fb} are
+therefore free parameters. As usual, a covariance can be fixed to zero
+in the model syntax (\code{s1 ~~ 0*s2}), and all of them are removed by
+setting \code{auto_cov_rv = FALSE} (or \code{orthogonal = TRUE}).
+
+Why are they free by default? A model where the covariance between a
+random intercept and a random slope is fixed to zero is not invariant to
+the location of the covariate: if a constant is added to the covariate
+(for example, if it is centered), this covariance changes, and a
+different model is fitted (with a different loglikelihood, and a
+different variance for the random slope). The results should not depend
+on an arbitrary choice of origin, unless this is what the user asks for.
+In addition, the random slopes are exogenous latent variables at the
+between level, and exogenous latent variables are correlated by default
+in the \code{sem()} and \code{cfa()} functions. Many (but not all)
+programs for mixed models also estimate these covariances by default.
+Mplus does not: the random effects are uncorrelated unless the
+covariances are added explicitly, and this is also what lavaan does if
+\code{mimic = "Mplus"}. Note that the number of covariances increases
+quickly with the number of random slopes, and that solutions on the
+boundary (a singular covariance matrix of the random effects) are more
+likely; if this happens, consider fixing some covariances to zero.
 
 The covariate that carries a random slope may also be a \emph{latent}
 (within-level) variable, as in

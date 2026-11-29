@@ -145,7 +145,8 @@ in a multiple group analysis.}
     \code{auto_fix_single = TRUE}, \code{auto_var = TRUE},
     \code{auto_cov_lv_x = TRUE}, \code{auto_efa = TRUE},
     \code{auto_th = TRUE}, \code{auto_delta = TRUE},
-    and \code{auto_cov_y = TRUE}.
+    \code{auto_cov_y = TRUE}, and \code{auto_cov_rv = TRUE} (unless
+    \code{mimic = "Mplus"}).
 }
 \value{
   An object of class \code{\linkS4class{lavaan}}, for which several methods

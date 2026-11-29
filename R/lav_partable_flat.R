@@ -23,6 +23,9 @@ lav_pt_flat <- function(flat = NULL,
                               auto_cov_lv_x = FALSE,
                               auto_cov_x = FALSE,
                               auto_cov_y = FALSE,
+                              auto_cov_rv = FALSE,
+                              ov_names_rv = NULL,
+                              zero_var_names = NULL,
                               auto_th = FALSE,
                               auto_delta = FALSE,
                               auto_efa = FALSE,
@@ -309,6 +312,19 @@ lav_pt_flat <- function(flat = NULL,
         rhs <- c(rhs, tmp[2, ])
       }
     }
+  }
+
+  # g) random slopes: COVARIANCES with the other random effects of the
+  #    between level (see lav_pt_flat_cov_rv() below) -- new in 0.7-3
+  if (auto_cov_rv && !orthogonal &&
+      !is.null(flat$rv) && any(nchar(flat$rv) > 0L)) {
+    tmp <- lav_pt_flat_cov_rv(
+      flat = flat, ov_names_rv = ov_names_rv,
+      lv_names_skip = c(lv_names_c, lv_names_f, lv_names_efa, lv_names_int),
+      zero_var_names = zero_var_names
+    )
+    lhs <- c(lhs, tmp$lhs)
+    rhs <- c(rhs, tmp$rhs)
   }
 
   # create 'op' (thresholds come first, then variances)
@@ -1029,4 +1045,108 @@ lav_pt_flat <- function(flat = NULL,
   )
 
   tmp_list <- c(tmp_list, tmp_list2)
+}
+
+# default covariances for random slopes (auto.cov.rv = TRUE), for a single
+# (between-level) block
+#
+# A random slope is allowed to covary with every other random effect of the
+# between level:
+#   - the other random slopes
+#   - the random intercepts: the between-level part of every observed variable
+#     that is also modeled at the within level (ov_names_rv; the exogenous
+#     covariates are not included)
+#   - if such a variable is an indicator of a between-level factor, the factor
+#     takes the place of the random intercept (so the slope covaries with the
+#     factor, and not with the residual of the indicator)
+# unless one of the two is regressed (directly or indirectly) on the other;
+# if one of them (or both) is a dependent variable, this is a residual
+# covariance.
+#
+# Why? If these covariances are fixed to zero, the model is not invariant to
+# the location of the covariate: adding a constant to the covariate (for
+# example, centering it) changes the covariance between the random intercept
+# and the random slope, and therefore the model that is fitted (and its
+# fit, and the estimated variance of the random slope). A default that
+# depends on an arbitrary origin is not a good default. In addition, the
+# random slopes are exogenous latent variables at the between level, and
+# exogenous latent variables are correlated by default (auto.cov.lv.x). This
+# is also the default in many (but not all) programs for mixed models. Mplus
+# does not add these covariances (and neither do we if mimic = "Mplus").
+#
+# not included:
+#   - covariances that are already in the model syntax (in either order)
+#   - variables with a variance that is fixed to zero by the user
+lav_pt_flat_cov_rv <- function(flat = NULL, ov_names_rv = NULL,
+                               lv_names_skip = character(0L),
+                               zero_var_names = NULL) {
+  out <- list(lhs = character(0L), rhs = character(0L))
+
+  # random slopes in this block (phantom lv: s =~ s)
+  rv_names <- unique(flat$lhs[flat$op == "=~" & flat$lhs == flat$rhs &
+                              nchar(flat$rv) > 0L])
+  rv_names <- rv_names[!rv_names %in% zero_var_names]
+  if (length(rv_names) == 0L) {
+    return(out)
+  }
+
+  # regular latent variables (not the indicators of a higher-order factor)
+  mm_idx <- which(flat$op == "=~" & flat$lhs != flat$rhs)
+  v_ind <- unique(flat$rhs[mm_idx])
+  lv_reg <- unique(flat$lhs[mm_idx])
+  lv_reg <- lv_reg[!lv_reg %in% c(v_ind, rv_names, lv_names_skip,
+                                  zero_var_names)]
+
+  # random intercepts (not the indicators of factors or composites)
+  ov_ri <- ov_names_rv[!ov_names_rv %in% c(v_ind, rv_names, lv_reg,
+                                           flat$rhs[flat$op == "<~"],
+                                           zero_var_names)]
+  partners <- c(ov_ri, lv_reg)
+
+  # candidate pairs
+  lhs <- rhs <- character(0L)
+  if (length(rv_names) > 1L) {
+    tmp <- utils::combn(rv_names, 2L)
+    lhs <- c(lhs, tmp[1L, ])
+    rhs <- c(rhs, tmp[2L, ])
+  }
+  if (length(partners) > 0L) {
+    lhs <- c(lhs, rep(rv_names, each = length(partners)))
+    rhs <- c(rhs, rep(partners, times = length(rv_names)))
+  }
+  if (length(lhs) == 0L) {
+    return(out)
+  }
+
+  # is one of them regressed (directly or indirectly) on the other?
+  from <- c(flat$rhs[flat$op == "~"], flat$lhs[mm_idx],
+            flat$rhs[flat$op == "<~"])
+  to <- c(flat$lhs[flat$op == "~"], flat$rhs[mm_idx],
+          flat$lhs[flat$op == "<~"])
+  if (length(from) > 0L) {
+    all_names <- unique(c(from, to, lhs, rhs))
+    nvar <- length(all_names)
+    reach <- matrix(FALSE, nvar, nvar)
+    reach[cbind(match(from, all_names), match(to, all_names))] <- TRUE
+    for (k in seq_len(nvar)) { # transitive closure
+      reach <- reach | outer(reach[, k], reach[k, ], "&")
+    }
+    lhs_idx <- match(lhs, all_names)
+    rhs_idx <- match(rhs, all_names)
+    keep <- !(reach[cbind(lhs_idx, rhs_idx)] | reach[cbind(rhs_idx, lhs_idx)])
+    lhs <- lhs[keep]
+    rhs <- rhs[keep]
+  }
+
+  # already in the model syntax (in either order)?
+  cov_idx <- which(flat$op == "~~" & flat$lhs != flat$rhs)
+  if (length(cov_idx) > 0L && length(lhs) > 0L) {
+    user_key <- c(paste(flat$lhs[cov_idx], flat$rhs[cov_idx], sep = "~~"),
+                  paste(flat$rhs[cov_idx], flat$lhs[cov_idx], sep = "~~"))
+    keep <- !paste(lhs, rhs, sep = "~~") %in% user_key
+    lhs <- lhs[keep]
+    rhs <- rhs[keep]
+  }
+
+  list(lhs = lhs, rhs = rhs)
 }
