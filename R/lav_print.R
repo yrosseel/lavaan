@@ -1862,7 +1862,7 @@ lav_print_optim_method <- function(x = NULL) {
     return("")
   }
   switch(tolower(x),
-    noniter = "Noniterative",
+    noniter = "Noniter",
     none = "None",
     l.bfgs.b = "L-BFGS-B",
     toupper(x)
