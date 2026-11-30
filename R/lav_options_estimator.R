@@ -737,6 +737,11 @@ lav_options_est_fabin <- function(opt) {
          any(opt$test == c("default", "standard"))) || two_stage) {
       opt$test <- if (two_stage) {
         "browne.residual.nt.model"
+      } else if (isTRUE(opt$.sampling.weights) &&
+                 !identical(tolower(opt$estimator.args[["mgm_gamma"]]),
+                            "nt")) {
+        # sampling weights: the normal-theory version ignores the weights
+        "browne.residual.adf"
       } else {
         "browne.residual.nt" # sample-based (also for the baseline)
       }
@@ -854,9 +859,13 @@ lav_options_est_fabin <- function(opt) {
     # moment covariance (Gamma) flavor for the delta-method standard
     # errors: "nt" (normal-theory, default) or "adf" (distribution-free;
     # equals the infinitesimal-jackknife covariance of the estimator)
+    # with sampling weights, "adf" (the weighted version) is the default:
+    # the normal-theory version ignores the sampling weights (the standard
+    # errors are too small)
     mgm_gamma_user <- !is.null(opt$estimator.args[["mgm_gamma"]])
     if (!mgm_gamma_user) {
-      opt$estimator.args$mgm_gamma <- "nt"
+      opt$estimator.args$mgm_gamma <-
+        if (isTRUE(opt$.sampling.weights) && !two_stage) "adf" else "nt"
     }
     opt$estimator.args$mgm_gamma <-
       tolower(opt$estimator.args[["mgm_gamma"]])
@@ -876,6 +885,13 @@ lav_options_est_fabin <- function(opt) {
            using the ADF moment covariance."))
       }
       opt$estimator.args$mgm_gamma <- "adf"
+    }
+    if (isTRUE(opt$.sampling.weights) && !two_stage &&
+        opt$estimator.args[["mgm_gamma"]] == "nt") {
+      lav_msg_warn(gettext(
+        "[MGM] estimator_args$mgm_gamma = \"nt\" in combination with
+         sampling weights: the standard errors (and the test statistic)
+         ignore the sampling weights."))
     }
     # Jacobian of the estimation map for the delta-method standard
     # errors: "analytic" (default; classic branch, with an automatic

@@ -1649,9 +1649,16 @@ lav_noniter_vcov <- function(lavmodel = NULL, lavsamplestats = NULL,
       }
       vcov <- vcov + (jac_b %*% gg %*% t(jac_b)) / lavsamplestats@nobs[[b]]
     } else if (gamma_flavor == "adf") {
+      # sampling weights: the weighted (design-based) version
+      swt_type <- lavoptions$sampling.weights.type
+      if (is.null(swt_type)) {
+        swt_type <- "design"
+      }
       gg <- lav_samp_gamma(
         m_y = lavdata@X[[b]],
-        meanstructure = lavmodel@meanstructure
+        meanstructure = lavmodel@meanstructure,
+        wt = lavdata@weights[[b]],
+        sampling_weights_type = swt_type
       )
       vcov <- vcov + (jac_b %*% gg %*% t(jac_b)) / lavsamplestats@nobs[[b]]
     } else {

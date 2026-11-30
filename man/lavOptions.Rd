@@ -749,7 +749,11 @@ Estimation options:
       over the sample moments (\code{"MGM"}, \code{"JS"}/\code{"JSA"}),
       \code{"robust"} selects the ADF (distribution-free) moment
       covariance, which equals the infinitesimal-jackknife (sandwich)
-      covariance of the estimator.
+      covariance of the estimator. For the \code{"MGM"} and \code{"IV"}
+      estimators, the ADF moment covariance (and the corresponding test
+      statistic \code{"browne.residual.adf"}) is the default if sampling
+      weights are used: the normal-theory version ignores the sampling
+      weights.
       If \code{"boot"} or \code{"bootstrap"}, bootstrap standard errors are
       computed using standard bootstrapping (unless Bollen-Stine bootstrapping
       is requested for the test statistic; in this case bootstrap standard
