@@ -203,6 +203,13 @@ lav_sam_step2 <- function(step1 = NULL, fit = NULL,
       fixed_x = lavoptions_pa$fixed.x,
       conditional_x = lavoptions_pa$conditional.x,
       free_fixed_var = TRUE,
+      # std.lv = TRUE: the unit variances of the exogenous latent variables
+      # stay fixed (not (yet) if conditional.x = TRUE, or if the model
+      # contains latent interaction terms: the variances of the
+      # standardized latent variables are not (yet) treated as constants in
+      # Gamma.eta in these settings)
+      fix_exo_unit_var = !lavoptions_pa$conditional.x &&
+        length(unlist(lavpta$vnames$lv.interaction)) == 0L,
       meanstructure = lavoptions_pa$meanstructure
     )
 

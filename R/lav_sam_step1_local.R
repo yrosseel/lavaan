@@ -335,6 +335,7 @@ lav_sam_step1_local <- function(step1 = NULL, fit = NULL, y = NULL,
   m <- vector("list", nblocks)
   lv_names_1 <- vector("list", nblocks)
   d_std_all <- vector("list", nblocks)
+  std_flag_all <- vector("list", nblocks)
 
   # compute VETA/EETA per block
   for (b in seq_len(nblocks)) {
@@ -605,6 +606,15 @@ lav_sam_step1_local <- function(step1 = NULL, fit = NULL, y = NULL,
         veta[[b]] <- t(veta[[b]] / d_std) / d_std
       }
     }
+    # which variables were rescaled? (d_std may be (numerically) one)
+    std_flag <- rep(FALSE, length(d_std))
+    if (fit@Options$std.lv) {
+      std_flag[] <- TRUE
+      if (length(dummy_lv_idx1) > 0L) {
+        std_flag[dummy_lv_idx1] <- FALSE
+      }
+    }
+    std_flag_all[[b]] <- std_flag
     d_std_all[[b]] <- d_std
     colnames(veta[[b]]) <- rownames(veta[[b]]) <- lv_names1
 
@@ -840,9 +850,11 @@ lav_sam_step1_local <- function(step1 = NULL, fit = NULL, y = NULL,
     attr(veta, "res.slopes") <- res_slopes
     attr(veta, "cov.x") <- cov_x
     attr(veta, "mean.x") <- mean_x
-    # needed by the (analytic) conditional.x JACb in the Gamma.eta machinery
-    step1$D.STD <- d_std_all
   }
+  # the rescaling factors of std.lv = TRUE (1 = not rescaled): needed by the
+  # (analytic) JACb in the Gamma.eta machinery
+  step1$D.STD <- d_std_all
+  step1$STD.FLAG <- std_flag_all
 
   # store EETA/VETA/M/alpha/lambda
   step1$VETA     <- veta
@@ -1327,6 +1339,52 @@ lav_sam_jacb_cont_g <- function(mb, meanstructure) {
   jb
 }
 
+# std.lv = TRUE: the latent moments of group g are standardized,
+#   r_ij = v_ij / (d_i d_j),   m*_i = m_i / d_i,   d_i = sqrt(v_ii)
+# (d_i = 1 for the variables that are not rescaled: the observed variables
+# and the composites of the structural part), so that
+#   d r_ij = d v_ij / (d_i d_j) - (r_ij / 2) (d v_ii / v_ii + d v_jj / v_jj)
+#   d m*_i = d m_i / d_i - (m*_i / 2) (d v_ii / v_ii)
+# and the rows of the variances of the standardized variables are zero (a
+# unit variance is a constant). The numeric channels (JACc, and the JACb of
+# the categorical and latent interaction settings) re-run
+# lav_sam_step1_local(), and include this chain already; the analytic
+# (continuous) JACb is the jacobian of the unstandardized moments, and needs
+# it explicitly. (Before 0.7-4, this chain was missing: with std.lv = TRUE,
+# Gamma.eta mixed the two metrics, and the local standard errors and the
+# structural test were affected.)
+lav_sam_jacb_std_g <- function(jacb, step1, g, meanstructure) {
+  d_std <- step1$D.STD[[g]]
+  std_flag <- step1$STD.FLAG[[g]]
+  if (is.null(d_std) || is.null(std_flag) || !any(std_flag)) {
+    return(jacb)
+  }
+  nfac <- length(d_std)
+  pstar <- nfac * (nfac + 1L) / 2L
+  if (nrow(jacb) != pstar + (if (meanstructure) nfac else 0L)) {
+    return(jacb) # should not happen
+  }
+  std_flag <- as.numeric(std_flag)
+  # vech positions (row/col index of every element, and of the diagonal)
+  idx <- lav_mat_vech_rev(seq_len(pstar))
+  r_idx <- row(idx)[lower.tri(idx, diag = TRUE)]
+  c_idx <- col(idx)[lower.tri(idx, diag = TRUE)]
+  d_pos <- diag(idx)
+  off <- if (meanstructure) nfac else 0L
+
+  jc <- jacb[off + seq_len(pstar), , drop = FALSE] / (d_std[r_idx] * d_std[c_idx])
+  jv <- jc[d_pos, , drop = FALSE] # d v_ii / v_ii
+  r_vech <- lav_mat_vech(step1$VETA[[g]])
+  out <- jc - (r_vech / 2) * (std_flag[r_idx] * jv[r_idx, , drop = FALSE] +
+                              std_flag[c_idx] * jv[c_idx, , drop = FALSE])
+  if (meanstructure) {
+    jm <- jacb[seq_len(nfac), , drop = FALSE] / d_std
+    jm <- jm - (drop(step1$EETA[[g]]) / 2) * (std_flag * jv)
+    out <- rbind(jm, out)
+  }
+  out
+}
+
 # Continuous JACb for one group g under conditional.x. Rows follow the
 # conditional structural-moment layout c(vecr(cbind(EETA, RS_eta)),
 # vech(VETA)) of lav_sam_veta_vec(); columns follow the joint conditional
@@ -1733,6 +1791,7 @@ lav_sam_step1_local_jac <- function(step1 = NULL, fit = NULL, p_only = FALSE,
   } else { # no latent interactions
     jacb <- lav_sam_jacb_cont_g(step1$M[[g]], lavmodel@meanstructure)
     jacb <- lav_sam_jacb_lambda1_g(jacb, step1, g)
+    jacb <- lav_sam_jacb_std_g(jacb, step1, g, lavmodel@meanstructure)
   }
 
   # JACc: jacobian of vech(VETA) = f(theta.mm), keeping vech(S) fixed
@@ -2467,6 +2526,8 @@ lav_sam_step1_local_jac_mg <- function(step1 = NULL, fit = NULL,
     for (g in seq_len(ngroups)) {
       jacb_list[[g]] <- lav_sam_jacb_lambda1_g(
         lav_sam_jacb_cont_g(step1$M[[g]], meanstructure), step1, g)
+      jacb_list[[g]] <- lav_sam_jacb_std_g(jacb_list[[g]], step1, g,
+                                           meanstructure)
     }
   }
   jacb <- lav_mat_bdiag(jacb_list)

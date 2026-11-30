@@ -284,6 +284,17 @@ lav_pt_ndat <- function(partable) {
       ndat[b] <- ndat[b] - sum(cor_delta)
     }
 
+    # variances that are fixed to unity, where the corresponding sample
+    # statistic is one by construction (the 'unit_var' column; used by
+    # sam() for the standardized exogenous latent variables of the
+    # structural part, see lav_pt_subset_sm()): they remove a sample
+    # statistic
+    if (!is.null(partable$unit_var)) {
+      ndat[b] <- ndat[b] - sum(partable$block == b &
+        partable$op == "~~" & partable$lhs == partable$rhs &
+        partable$free == 0L & partable$unit_var == 1L)
+    }
+
     # correction for conditional.x not categorical
     if (conditional_x && !categorical) {
       ov_names_x <- lav_pt_vnames(partable, "ov.x", block = b)

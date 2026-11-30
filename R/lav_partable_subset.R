@@ -463,6 +463,7 @@ lav_pt_subset_sm <- function(pt_1 = NULL,
                                                  fixed_x = FALSE,
                                                  conditional_x = FALSE,
                                                  free_fixed_var = FALSE,
+                                                 fix_exo_unit_var = FALSE,
                                                  meanstructure = FALSE) {
   # PT
   pt_1 <- as.data.frame(pt_1, stringsAsFactors = FALSE)
@@ -802,9 +803,36 @@ lav_pt_subset_sm <- function(pt_1 = NULL,
     }
   }
 
+  # free_fixed_var: the variances that are fixed to unity (std.lv = TRUE).
+  # In the SAM approach, the TOTAL variance of a standardized latent
+  # variable is one. For an endogenous variable, this implies that its
+  # residual variance is a free parameter of the structural part. For an
+  # exogenous variable, the variance itself is one: if fix_exo_unit_var =
+  # TRUE, it stays fixed, and it is marked in the 'unit_var' column: the
+  # corresponding sample statistic (the variance of a standardized
+  # variable) is one by construction, and does not count as a sample
+  # statistic (see lav_pt_ndat()). If fix_exo_unit_var = FALSE, these
+  # variances are freed too (always the case before 0.7-4): if the
+  # structural part restricts the covariances between the latent variables,
+  # they are then no longer equal to one.
   if (free_fixed_var) {
     fixed_var_idx <- which(pt_1$op == "~~" & pt_1$lhs == pt_1$rhs &
                        pt_1$free == 0 & pt_1$user == 0L & pt_1$ustart == 1)
+    if (length(fixed_var_idx) > 0L) {
+      # endogenous (in the same block)?
+      reg_key <- paste(pt_1$block, pt_1$lhs)[pt_1$op == "~"]
+      endo_flag <- paste(pt_1$block[fixed_var_idx],
+                         pt_1$lhs[fixed_var_idx]) %in% reg_key
+      if (!fix_exo_unit_var) {
+        endo_flag[] <- TRUE
+      }
+      unit_var_idx <- fixed_var_idx[!endo_flag]
+      fixed_var_idx <- fixed_var_idx[endo_flag]
+      if (length(unit_var_idx) > 0L) {
+        pt_1$unit_var <- integer(nrow(pt_1))
+        pt_1$unit_var[unit_var_idx] <- 1L
+      }
+    }
     if (length(fixed_var_idx) > 0L) {
       pt_1$free[fixed_var_idx] <- max(pt_1$free) + seq_along(fixed_var_idx)
       pt_1$ustart[fixed_var_idx] <- as.numeric(NA)
