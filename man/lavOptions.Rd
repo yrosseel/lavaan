@@ -48,7 +48,16 @@ Model features:
       exogenous `x' variables are modeled jointly with the other variables, and 
       the model-implied statistics reflect both sets of variables. If
       \code{"default"}, the value is set depending on the estimator, and
-      whether or not the model involves categorical endogenous variables.}
+      whether or not the model involves categorical endogenous variables.
+      An exogenous covariate that is declared as ordered is treated as a
+      numeric variable if \code{conditional_x = TRUE} (with a warning). If
+      \code{conditional_x = FALSE} (and \code{fixed_x = FALSE}), it is
+      treated as an ordered variable, just like the other ordered variables
+      in the model: it gets thresholds (and a scaling factor), and the
+      regression coefficient of the covariate refers to its underlying
+      latent response variable. The combination \code{conditional_x =
+      FALSE} and \code{fixed_x = TRUE} is not supported for an ordered
+      covariate.}
     \item{\code{fixed_x}:}{If \code{TRUE}, the exogenous `x' covariates are 
       considered fixed variables and the means, variances and covariances of 
       these variables are fixed to their sample values. If \code{FALSE}, they 

@@ -96,9 +96,17 @@ lav_pt_flat <- function(flat = NULL,
   if (!is.null(var_table)) {
     ov_names_ord2 <-
       as.character(var_table$name[var_table$type == "ordered"])
-    # remove fixed.x variables
+    # remove the exogenous covariates, but only if conditional.x = TRUE:
+    # the covariates are then conditioned on (and treated as numeric). If
+    # conditional.x = FALSE, the covariates are part of the joint model,
+    # and the sample statistics of an ordered covariate are thresholds
+    # and polychoric/polyserial correlations: it needs thresholds (and a
+    # scaling factor) in the parameter table too, just like any other
+    # ordered variable
+    # (if fixed.x = TRUE, they are still removed: lavaan() does not allow
+    # this combination, see lav_step04_pt())
     idx <- which(ov_names_ord2 %in% ov_names_x)
-    if (length(idx) > 0L) {
+    if (length(idx) > 0L && (conditional_x || fixed_x)) {
       ov_names_ord2 <- ov_names_ord2[-idx]
     }
 

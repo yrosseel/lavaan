@@ -940,8 +940,11 @@ lav_sem_miiv_theta_scale <- function(eqs = NULL, lavmodel = NULL,
     sig <- function(gl) {
       lav_model_sigma(lavmodel, glist = gl, extra = FALSE, delta = FALSE)[[b]]
     }
+    # (a variance has weight 1/2 in the ULS criterion, an off-diagonal
+    # element -- which appears twice -- has weight 1; see
+    # lav_utils_wls_linearization())
     vecm <- function(m) {
-      c(diag(m)[num_idx], lav_mat_vech(m, diagonal = FALSE))
+      c(sqrt(0.5) * diag(m)[num_idx], lav_mat_vech(m, diagonal = FALSE))
     }
     sigma0 <- sig(glist0)
     sigma_c <- sigma0
@@ -965,6 +968,14 @@ lav_sem_miiv_theta_scale <- function(eqs = NULL, lavmodel = NULL,
     d_b <- rep(1, nvar)
     names(d_b) <- ov_names
     fix_idx <- ord_idx[!ov_names[ord_idx] %in% free_ord_names]
+    # an ordered variable without a residual variance (an exogenous
+    # ordered covariate: its total variance is a fixed element of psi):
+    # the scaling factor follows from that (fixed) total variance
+    tot_idx <- fix_idx[theta_fixed[fix_idx] == 0]
+    fix_idx <- fix_idx[!fix_idx %in% tot_idx]
+    if (length(tot_idx) > 0L) {
+      d_b[tot_idx] <- 1 / sqrt(diag(sigma_c)[tot_idx])
+    }
     bad_idx <- fix_idx[!is.finite(uniq[fix_idx]) | uniq[fix_idx] <= 0 |
       theta_fixed[fix_idx] <= 0]
     if (length(bad_idx) > 0L) {
@@ -1032,7 +1043,9 @@ lav_sem_miiv_varcov_theta <- function(x = NULL, lavmodel = NULL,
       w_b <- sqrt(lavsamplestats@nobs[[b]] / lavsamplestats@ntotal)
       idx <- var_idx[[b]][var_idx[[b]] > 0L]
       m_b <- m_list[[b]] * tcrossprod(d_list[[b]])
-      w_b * c(diag(m_b)[idx], lav_mat_vech(m_b, diagonal = FALSE))
+      # (weight 1/2 for a variance, as in lav_utils_wls_linearization())
+      w_b * c(sqrt(0.5) * diag(m_b)[idx],
+              lav_mat_vech(m_b, diagonal = FALSE))
     }))
   }
   x0 <- x

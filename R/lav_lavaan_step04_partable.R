@@ -70,6 +70,25 @@ lav_step04_pt <- function(slot_par_table = NULL,
     #                  type = "ov.x", ov.x.fatal = TRUE)
     # }
     tmp_data_ov <- lavdata@ov
+    # ordered exogenous covariates if conditional.x = FALSE: the
+    # covariates are part of the joint model, and the sample statistics of
+    # an ordered covariate are thresholds and polychoric/polyserial
+    # correlations. The covariate must then be a regular ordered variable
+    # in the parameter table (thresholds, scaling factor), and this is not
+    # compatible with fixed.x = TRUE
+    if (!isTRUE(lavoptions$conditional.x) && isTRUE(lavoptions$fixed.x) &&
+        lavoptions$estimator != "catML") {
+      ord_x <- tmp_data_ov$name[tmp_data_ov$type == "ordered" &
+        tmp_data_ov$name %in% unlist(lavdata@ov.names.x)]
+      if (length(ord_x) > 0L) {
+        lav_msg_stop(gettextf(
+          "exogenous covariate(s) declared as ordered: %s; if conditional_x =
+           FALSE, this is only supported if fixed_x = FALSE (the covariate is
+           then treated as an ordered variable, with thresholds). Use fixed_x
+           = FALSE, conditional_x = TRUE, or treat the covariate as numeric.",
+          lav_msg_view(ord_x, log_sep = "none")))
+      }
+    }
     if (lavoptions$estimator == "catML") {
       lavoptions$meanstructure <- FALSE
       tmp_data_ov$type <- rep("numeric", length(tmp_data_ov$type))
