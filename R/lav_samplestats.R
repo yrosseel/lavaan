@@ -1205,7 +1205,14 @@ lav_samp_from_data <- function(lavdata = NULL,        # nolint start
         uls_gamma_skip <- (estimator == "ULS" && !categorical &&
           !nacov_compute &&
           !("browne.residual.adf" %in% lavoptions$test))
-        if (uls_gamma_skip) {
+        # IV with two-stage missing data: the standard errors use the
+        # two-stage covariance matrix of the EM moments (see
+        # lav_sem_miiv_vcov()); the complete-data ADF Gamma is not needed
+        # (and not available with sampling weights if the data contain
+        # missing values)
+        iv_two_stage_skip <- (estimator == "IV" && !categorical &&
+          any(missing == c("two.stage", "robust.two.stage")))
+        if (uls_gamma_skip || iv_two_stage_skip) {
           # no Gamma needed
         } else if (!categorical) {
           # sample size large enough?

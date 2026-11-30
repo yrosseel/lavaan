@@ -1636,6 +1636,7 @@ lav_noniter_vcov <- function(lavmodel = NULL, lavsamplestats = NULL,
       if (identical(tolower(lavoptions$missing), "robust.two.stage")) {
         gg <- lav_mvn_mi_h1_omega_sw(
           y = lavdata@X[[b]], mp = lavdata@Mp[[b]],
+          wt = lavdata@weights[[b]],
           yp = lavsamplestats@missing[[b]],
           mu = mu_b, sigma_1 = sig_b,
           x_idx = integer(0L), information = "observed"
@@ -1719,6 +1720,9 @@ lav_noniter_se_rows <- function(object = NULL) {
         "ADF"
       } else if (two_stage) {
         "TS"
+      } else if (identical(tolower(ea[["iv_gamma"]]), "adf")) {
+        # sampling weights, se = "robust", or iv_gamma = "adf"
+        "ADF"
       } else {
         "NT"
       })

@@ -3249,6 +3249,7 @@ lav_sem_miiv_vcov <- function(lavmodel = NULL, lavsamplestats = NULL,
         sig_b <- lavh1$implied$cov[[b]]
         if (identical(tolower(lavoptions$missing), "robust.two.stage")) {
           gg <- lav_mvn_mi_h1_omega_sw(y = lavdata@X[[b]], mp = lavdata@Mp[[b]],
+            wt = lavdata@weights[[b]],
             yp = lavsamplestats@missing[[b]], mu = mu_b, sigma_1 = sig_b,
             x_idx = x_idx_b, information = "observed")
         } else {
@@ -3742,6 +3743,7 @@ lav_sem_miiv_vcov <- function(lavmodel = NULL, lavsamplestats = NULL,
           # sandwich I_1^{-1} J_1 I_1^{-1} (Savalei & Falk, 2014)
           gg <- lav_mvn_mi_h1_omega_sw(
             y = lavdata@X[[g]], mp = lavdata@Mp[[g]],
+            wt = lavdata@weights[[g]],
             yp = lavsamplestats@missing[[g]],
             mu = mu_g, sigma_1 = sig_g, x_idx = x_idx_g,
             information = "observed"
