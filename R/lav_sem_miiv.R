@@ -5,7 +5,8 @@
 lav_sem_miiv_internal <- function(lavmodel = NULL, lavh1 = NULL,
                                   lavsamplestats = NULL,
                                   lavpartable = NULL,
-                                  lavdata = NULL, lavoptions = NULL) {
+                                  lavdata = NULL, lavoptions = NULL,
+                                  eqs = NULL) {
   # IV options
   iv_method <- toupper(lavoptions$estimator.args$iv_method)
   stopifnot(iv_method %in% c("2SLS", "LIML", "FULLER"))
@@ -100,29 +101,58 @@ lav_sem_miiv_internal <- function(lavmodel = NULL, lavh1 = NULL,
   }
 
   # find ALL model-implied instrumental variables (miivs) per equation
-  eqs <- lav_model_find_iv(lavmodel = lavmodel, lavpartable = lavpartable)
+  # (unless they are given: the numerical Jacobian of this function, see
+  # lav_sem_miiv_vcov_numeric(), must use the same (pruned) equations)
+  eqs_given <- !is.null(eqs)
+  if (!eqs_given) {
+    eqs <- lav_model_find_iv(lavmodel = lavmodel, lavpartable = lavpartable)
+  }
 
   # initial parameter vector
   x <- lav_model_get_parameters(lavmodel)
 
-  # categorical data with free scaling factors (typically: thresholds that
-  # are equal across groups): estimate the scaling factors from the
-  # thresholds first; the first stage then uses the sample statistics in
-  # the metric of the latent response variables of the model
+  # categorical data: the first stage needs the sample statistics in the
+  # metric of the latent response variables of the model. This is the
+  # metric of the sample statistics (unit variances) in the delta
+  # parameterization, unless there are free scaling factors (typically:
+  # thresholds that are equal across groups); the scaling factors are then
+  # estimated first, from the thresholds. In the theta parameterization,
+  # the scaling factors are never one, and they follow from a preliminary
+  # (unconstrained) fit, see lav_sem_miiv_theta_scale()
   lavh1_s1 <- lavh1
   lavsamplestats_s1 <- lavsamplestats
+  theta_flag <- lavmodel@categorical &&
+    identical(lavmodel@parameterization, "theta")
   if (lavmodel@categorical) {
-    sc <- lav_sem_miiv_scale(lavmodel = lavmodel, lavpartable = lavpartable,
-      lavsamplestats = lavsamplestats, lavh1 = lavh1)
-    if (!is.null(sc)) {
+    d_list <- NULL
+    if (theta_flag) {
       if (length(unlist(lavdata@ov.names.aux)) > 0L) {
         lav_msg_stop(gettext(
           "[IV] external instruments are not supported (yet) in combination
-           with free scaling factors (~*~)."))
+           with the theta parameterization."))
       }
-      x[sc$free_idx] <- sc$est
-      lavmodel <- lav_model_set_parameters(lavmodel, x = x)
-      tmp <- lav_sem_miiv_scale_moments(sc = sc, lavmodel = lavmodel,
+      d_list <- lav_sem_miiv_theta_scale(eqs = eqs, lavmodel = lavmodel,
+        lavpartable = lavpartable, lavdata = lavdata,
+        lavsamplestats = lavsamplestats, lavh1 = lavh1,
+        free_directed_idx = free_directed_idx,
+        iv_method = iv_method, iv_fuller_c = iv_fuller_c)
+    } else {
+      sc <- lav_sem_miiv_scale(lavmodel = lavmodel,
+        lavpartable = lavpartable, lavsamplestats = lavsamplestats,
+        lavh1 = lavh1)
+      if (!is.null(sc)) {
+        if (length(unlist(lavdata@ov.names.aux)) > 0L) {
+          lav_msg_stop(gettext(
+            "[IV] external instruments are not supported (yet) in
+             combination with free scaling factors (~*~)."))
+        }
+        x[sc$free_idx] <- sc$est
+        lavmodel <- lav_model_set_parameters(lavmodel, x = x)
+        d_list <- sc$d_list
+      }
+    }
+    if (!is.null(d_list)) {
+      tmp <- lav_sem_miiv_scale_moments(d_list = d_list, lavmodel = lavmodel,
         lavsamplestats = lavsamplestats, lavh1 = lavh1)
       lavh1_s1 <- tmp$lavh1
       lavsamplestats_s1 <- tmp$lavsamplestats
@@ -133,7 +163,7 @@ lav_sem_miiv_internal <- function(lavmodel = NULL, lavh1 = NULL,
   # F-statistic of each overidentified equation
   # use [[ ]] (exact match): $ would partial-match iv_weak to iv_weak_threshold
   iv_weak <- tolower(lavoptions$estimator.args[["iv_weak"]])
-  if (length(iv_weak) > 0L && iv_weak != "none") {
+  if (!eqs_given && length(iv_weak) > 0L && iv_weak != "none") {
     eqs <- lav_sem_miiv_weak(
       eqs = eqs, lavpta = lav_pt_attributes(lavpartable),
       lavh1 = lavh1_s1, lavsamplestats = lavsamplestats_s1, lavdata = lavdata,
@@ -189,7 +219,14 @@ lav_sem_miiv_internal <- function(lavmodel = NULL, lavh1 = NULL,
   #######################################
 
   # compute theta2 using ULS/GLS/RLS/2RLS
-  if (length(free_undirected_idx) > 0L && iv_varcov_method != "NONE") {
+  if (length(free_undirected_idx) > 0L && iv_varcov_method != "NONE" &&
+      theta_flag) {
+    # theta parameterization: ULS on the rescaled sample statistics
+    theta2 <- lav_sem_miiv_varcov_theta(
+      x = x, lavmodel = lavmodel, lavpartable = lavpartable,
+      lavsamplestats = lavsamplestats, implied = lavh1_s1$implied,
+      free_undirected_idx = free_undirected_idx, d_list = d_list)
+  } else if (length(free_undirected_idx) > 0L && iv_varcov_method != "NONE") {
     theta2 <- lav_sem_miiv_varcov(
       x = theta1,
       lavmodel = lavmodel, lavpartable = lavpartable,
@@ -218,7 +255,9 @@ lav_sem_miiv_internal <- function(lavmodel = NULL, lavh1 = NULL,
     # part of the sample statistics, given the directed parameters (and
     # the scaling factors)
     free_m_idx <- lav_sem_miiv_free_th_idx(lavpartable)
-    if (lav_sem_miiv_th_joint(lavpartable)) {
+    # (always in the theta parameterization, where a sample threshold is
+    # the model threshold times the (model-implied) scaling factor)
+    if (theta_flag || lav_sem_miiv_th_joint(lavpartable)) {
       x[free_m_idx$all] <- lav_sem_miiv_th_wls(
         lavmodel = lavmodel, lavsamplestats = lavsamplestats,
         lavh1 = lavh1, x = x, free_m_idx = free_m_idx$all)
@@ -554,28 +593,47 @@ lav_sem_miiv_th_joint <- function(lavpartable) {
 #  - var     : the index of the variable (within its block)
 #  - jac     : the Jacobian of 'est' with respect to the (stacked, per
 #              block) sample statistics
+#
+# By default, the 'targets' are the free scaling factors of the delta
+# parameterization. In the theta parameterization (see
+# lav_sem_miiv_theta_scale()), the targets are the ordered variables with a
+# free residual variance: 'targets' is then a data.frame with the name of
+# the variable (v) and its block (b), and 'd_fixed' holds (per block) the
+# known scaling factors of the ordered variables (NA if not known).
 lav_sem_miiv_scale <- function(lavmodel, lavpartable, lavsamplestats,
-                               lavh1, lavpta = NULL) {
-  sc_rows <- which(lavpartable$op == "~*~" & lavpartable$free > 0L)
-  if (length(sc_rows) == 0L) {
-    return(NULL)
-  }
-  if (anyDuplicated(lavpartable$free[sc_rows]) > 0L ||
-      any(lavmodel@ceq.linear.idx %in% lavpartable$free[sc_rows])) {
-    lav_msg_stop(gettext(
-      "[IV] equality constraints among the scaling factors (~*~) are not
-       supported (yet)."))
-  }
-  if (!is.null(lavmodel@parameterization) &&
-      lavmodel@parameterization != "delta") {
-    lav_msg_stop(gettext(
-      "[IV] free scaling factors (~*~) are only supported in the delta
-       parameterization."))
-  }
+                               lavh1, lavpta = NULL, targets = NULL,
+                               d_fixed = NULL) {
   if (is.null(lavpta)) {
     lavpta <- lav_pt_attributes(lavpartable)
   }
   nblocks <- lavmodel@nblocks
+  if (is.null(targets)) {
+    sc_rows <- which(lavpartable$op == "~*~" & lavpartable$free > 0L)
+    if (length(sc_rows) == 0L) {
+      return(NULL)
+    }
+    if (anyDuplicated(lavpartable$free[sc_rows]) > 0L ||
+        any(lavmodel@ceq.linear.idx %in% lavpartable$free[sc_rows])) {
+      lav_msg_stop(gettext(
+        "[IV] equality constraints among the scaling factors (~*~) are not
+         supported (yet)."))
+    }
+    targets <- data.frame(v = lavpartable$lhs[sc_rows],
+      b = lavpartable$block[sc_rows], free = lavpartable$free[sc_rows],
+      stringsAsFactors = FALSE)
+    # the fixed scaling factors (NA if free)
+    d_fixed <- vector("list", nblocks)
+    for (h in seq_len(nblocks)) {
+      d_h <- rep(1, length(lavpta$vnames$ov[[h]]))
+      names(d_h) <- lavpta$vnames$ov[[h]]
+      rows_h <- which(lavpartable$op == "~*~" & lavpartable$block == h)
+      val <- lavpartable$ustart[rows_h]
+      val[is.na(val)] <- 1
+      val[lavpartable$free[rows_h] > 0L] <- NA
+      d_h[lavpartable$lhs[rows_h]] <- val
+      d_fixed[[h]] <- d_h
+    }
+  }
   th <- lavh1$implied$th
   md <- vapply(lav_implied_to_vec(implied = lavh1$implied,
     lavmodel = lavmodel, drop_list = FALSE), length, integer(1L))
@@ -596,25 +654,20 @@ lav_sem_miiv_scale <- function(lavmodel, lavpartable, lavsamplestats,
     list(pos = pos, free = lavpartable$free[rows], v_idx = v_idx)
   }
 
-  nsc <- length(sc_rows)
+  nsc <- nrow(targets)
   est <- numeric(nsc)
   var_idx <- integer(nsc)
   jac <- matrix(0, nsc, sum(md))
   for (i in seq_len(nsc)) {
-    v <- lavpartable$lhs[sc_rows[i]]
-    b <- lavpartable$block[sc_rows[i]]
+    v <- targets$v[i]
+    b <- targets$b[i]
     this <- th_info(v, b)
     # reference blocks: fixed scaling factor, and shared thresholds
     ref <- list()
     for (h in seq_len(nblocks)[-b]) {
-      sc_h <- which(lavpartable$op == "~*~" & lavpartable$lhs == v &
-        lavpartable$block == h)
-      if (length(sc_h) > 0L && lavpartable$free[sc_h[1L]] > 0L) {
+      d_h <- unname(d_fixed[[h]][v])
+      if (is.na(d_h)) {
         next
-      }
-      d_h <- 1
-      if (length(sc_h) > 0L && !is.na(lavpartable$ustart[sc_h[1L]])) {
-        d_h <- lavpartable$ustart[sc_h[1L]]
       }
       other <- th_info(v, h)
       if (is.null(this) || is.null(other)) {
@@ -635,10 +688,12 @@ lav_sem_miiv_scale <- function(lavmodel, lavpartable, lavsamplestats,
     }
     if (length(ref) == 0L) {
       lav_msg_stop(gettextf(
-        "[IV] the scaling factor (~*~) of variable %1$s is free in group %2$s,
-         but it cannot be estimated from the thresholds: at least two
-         thresholds of this variable must be equal to the thresholds in a
-         group where the scaling factor is fixed.", dQuote(v), b))
+        "[IV] the scale of the latent response of variable %1$s is free in
+         group %2$s (a free scaling factor (~*~), or a free residual variance
+         in the theta parameterization), but it cannot be estimated from the
+         thresholds: at least two thresholds of this variable must be equal
+         to the thresholds in a group where this scale is fixed.",
+        dQuote(v), b))
     }
     # pooled (centered) reference thresholds
     w <- nobs[vapply(ref, function(r) r$h, integer(1L))]
@@ -654,7 +709,7 @@ lav_sem_miiv_scale <- function(lavmodel, lavpartable, lavsamplestats,
     est[i] <- sum(t_b * c_ref) / cc
     if (!is.finite(est[i]) || est[i] <= 0) {
       lav_msg_stop(gettextf(
-        "[IV] the estimated scaling factor (~*~) of variable %1$s in group
+        "[IV] the estimated scaling factor of variable %1$s in group
          %2$s is not positive.", dQuote(v), b))
     }
     var_idx[i] <- this$v_idx
@@ -668,15 +723,24 @@ lav_sem_miiv_scale <- function(lavmodel, lavpartable, lavsamplestats,
     }
   }
 
-  list(free_idx = lavpartable$free[sc_rows], est = est,
-       block = lavpartable$block[sc_rows], var = var_idx, jac = jac)
+  # the scaling factors of all the variables, per block
+  d_list <- lapply(seq_len(nblocks), function(h) {
+    d_h <- unname(d_fixed[[h]])
+    d_h[is.na(d_h)] <- 1
+    d_h[var_idx[targets$b == h]] <- est[targets$b == h]
+    d_h
+  })
+
+  list(free_idx = targets$free, est = est, block = targets$b,
+       var = var_idx, jac = jac, d_list = d_list)
 }
 
 # categorical data, free scaling factors: rescale the sample statistics of
 # the groups with free scaling factors to the metric of the latent
 # response variables of the model (th / delta, and cov / (delta delta')),
 # where the first-stage equations hold (and where the loadings can be
-# pooled across groups). 'sc' is the output of lav_sem_miiv_scale().
+# pooled across groups). 'd_list' holds the scaling factors of all the
+# variables, per block (one for a numeric variable).
 # Returns a list:
 #  - lavh1         : lavh1 with rescaled thresholds/covariances
 #  - lavsamplestats: lavsamplestats with a rescaled NACOV (the scaling
@@ -685,21 +749,20 @@ lav_sem_miiv_scale <- function(lavmodel, lavpartable, lavsamplestats,
 # for the ordered variables (it is 1 / delta^2), so the rescaled statistics
 # cannot be stored in the [thresholds, variances of the numeric variables,
 # off-diagonal elements] layout.
-lav_sem_miiv_scale_moments <- function(sc, lavmodel, lavsamplestats, lavh1) {
+lav_sem_miiv_scale_moments <- function(d_list, lavmodel, lavsamplestats,
+                                       lavh1) {
   nblocks <- lavmodel@nblocks
   implied <- lavh1$implied
   for (b in seq_len(nblocks)) {
     nvar <- lavmodel@nvar[[b]]
     th_idx <- lavmodel@th.idx[[b]]
     lay <- lav_sem_miiv_cat_layout(nvar = nvar, th_idx = th_idx)
-    d_b <- rep(1, nvar)
-    sc_b <- which(sc$block == b)
-    d_b[sc$var[sc_b]] <- sc$est[sc_b]
+    d_b <- d_list[[b]]
     a_th <- rep(1, lay$nth)
     a_th[th_idx > 0L] <- 1 / d_b[th_idx[th_idx > 0L]]
     a_b <- c(a_th, rep(1, lay$nnum),
              lav_mat_vech(tcrossprod(1 / d_b), diagonal = FALSE))
-    if (length(sc_b) == 0L) {
+    if (all(d_b == 1)) {
       next
     }
     implied$th[[b]] <- implied$th[[b]] * a_th
@@ -726,7 +789,7 @@ lav_sem_miiv_scale_2sls <- function(x, eqs = NULL, lavmodel = NULL,
   lavh1$implied <- lav_vec_to_implied(x, lavmodel = lavmodel)
   sc <- lav_sem_miiv_scale(lavmodel = lavmodel, lavpartable = lavpartable,
     lavsamplestats = lavsamplestats, lavh1 = lavh1, lavpta = lavpta)
-  tmp <- lav_sem_miiv_scale_moments(sc = sc, lavmodel = lavmodel,
+  tmp <- lav_sem_miiv_scale_moments(d_list = sc$d_list, lavmodel = lavmodel,
     lavsamplestats = lavsamplestats, lavh1 = lavh1)
   as.numeric(lav_sem_miiv_2sls_samp(
     x = NULL, samplestats = FALSE, eqs = eqs, lavmodel = lavmodel,
@@ -737,6 +800,263 @@ lav_sem_miiv_scale_2sls <- function(x, eqs = NULL, lavmodel = NULL,
     iv_fuller_c = iv_fuller_c))
 }
 
+
+# categorical data, theta parameterization: the scaling factors of the
+# latent response variables. In the theta parameterization, the residual
+# variance of a latent response is fixed (to one), and its total variance
+# is 1 / delta^2, where delta^2 = (the unique variance of the variable in
+# the correlation metric) / (its residual variance in the model). The
+# unique variances follow from a preliminary, unconstrained fit in the
+# correlation metric (which always holds, whatever the constraints of the
+# model): per-equation 2SLS for the directed parameters (ignoring all
+# equality constraints), followed by ULS (per block) for the
+# variances/covariances; the communality of a variable is the diagonal
+# element of the resulting model-implied covariance matrix (without the
+# residual variance). If the residual variance of an ordered variable is
+# free (typically in the second and later groups, if the thresholds are
+# equal across groups), its scaling factor follows from the thresholds
+# (see lav_sem_miiv_scale()). Returns the scaling factors of all the
+# variables, per block (one for a numeric variable).
+lav_sem_miiv_theta_scale <- function(eqs = NULL, lavmodel = NULL,
+                                     lavpartable = NULL, lavpta = NULL,
+                                     lavdata = NULL, lavsamplestats = NULL,
+                                     lavh1 = NULL, free_directed_idx = NULL,
+                                     iv_method = "2SLS", iv_fuller_c = 1) {
+  if (is.null(lavpta)) {
+    lavpta <- lav_pt_attributes(lavpartable)
+  }
+  nblocks <- lavmodel@nblocks
+  implied <- lavh1$implied
+  glist <- lavmodel@GLIST
+  mm_idx <- lav_model_group_mm_indices(lavmodel@nmat)
+
+  # set the element of the model matrices that corresponds to row 'r' of
+  # the parameter table
+  set_row <- function(gl, r, value, mm_set) {
+    for (mm in mm_set) {
+      k <- which(lavmodel@x.user.idx[[mm]] == r)
+      if (length(k) > 0L) {
+        pos <- lavmodel@m.user.idx[[mm]][k]
+        gl[[mm]][pos] <- value
+        if (lavmodel@isSymmetric[mm]) {
+          rc <- arrayInd(pos, dim(gl[[mm]]))
+          gl[[mm]][rc[, c(2L, 1L), drop = FALSE]] <- value
+        }
+      }
+    }
+    gl
+  }
+
+  # 1. per-equation (unconstrained) directed parameters
+  if (length(free_directed_idx) > 0L) {
+    tmp <- lav_sem_miiv_2sls_samp(
+      x = NULL, samplestats = FALSE, eqs = eqs, lavmodel = lavmodel,
+      lavpartable = lavpartable, lavdata = lavdata,
+      lavsamplestats = lavsamplestats, lavh1 = lavh1,
+      free_directed_idx = free_directed_idx, iv_sargan = FALSE,
+      iv_vcov_stage1 = "none", iv_method = iv_method,
+      iv_fuller_c = iv_fuller_c)
+    eqs1 <- attr(tmp, "eqs")
+    for (b in seq_len(nblocks)) {
+      for (eq in eqs1[[b]]) {
+        if (length(eq$pt) == 0L || length(eq$coef) != length(eq$pt) + 1L) {
+          next
+        }
+        for (k in seq_along(eq$pt)) {
+          if (lavpartable$free[eq$pt[k]] > 0L) {
+            glist <- set_row(glist, eq$pt[k], eq$coef[k + 1L], mm_idx[[b]])
+          }
+        }
+      }
+    }
+  }
+
+  # 2. variances/covariances (ULS, correlation metric), communalities
+  d_fixed <- vector("list", nblocks)
+  targets <- data.frame(v = character(0L), b = integer(0L),
+                        stringsAsFactors = FALSE)
+  for (b in seq_len(nblocks)) {
+    ov_names <- lavpta$vnames$ov[[b]]
+    nvar <- lavmodel@nvar[[b]]
+    num_idx <- lavmodel@num.idx[[b]]
+    ord_idx <- seq_len(nvar)[!seq_len(nvar) %in% num_idx]
+    theta_mm <- mm_idx[[b]][names(glist)[mm_idx[[b]]] == "theta"]
+    theta_fixed <- diag(lavmodel@GLIST[[theta_mm]])
+
+    rows_u <- which(lavpartable$op == "~~" & lavpartable$block == b &
+      lavpartable$free > 0L)
+    # free residual variances of ordered variables: not identified here
+    free_ord <- lavpartable$lhs[rows_u] == lavpartable$rhs[rows_u] &
+      lavpartable$lhs[rows_u] %in% ov_names[ord_idx]
+    free_ord_names <- lavpartable$lhs[rows_u][free_ord]
+    rows_u <- rows_u[!free_ord]
+
+    glist0 <- glist
+    for (r in rows_u) {
+      glist0 <- set_row(glist0, r, 0, mm_idx[[b]])
+    }
+    diag(glist0[[theta_mm]])[ord_idx] <- 0
+    sig <- function(gl) {
+      lav_model_sigma(lavmodel, glist = gl, extra = FALSE, delta = FALSE)[[b]]
+    }
+    vecm <- function(m) {
+      c(diag(m)[num_idx], lav_mat_vech(m, diagonal = FALSE))
+    }
+    sigma0 <- sig(glist0)
+    sigma_c <- sigma0
+    if (length(rows_u) > 0L) {
+      dsig <- lapply(rows_u, function(r) {
+        sig(set_row(glist0, r, 1, mm_idx[[b]])) - sigma0
+      })
+      xmat <- vapply(dsig, vecm, numeric(length(vecm(sigma0))))
+      psi <- try(qr.solve(xmat, vecm(implied$cov[[b]] - sigma0)),
+                 silent = TRUE)
+      if (inherits(psi, "try-error")) {
+        lav_msg_stop(gettext(
+          "[IV] theta parameterization: the variances/covariances are not
+           identified by the correlations (preliminary fit)."))
+      }
+      for (k in seq_along(rows_u)) {
+        sigma_c <- sigma_c + psi[k] * dsig[[k]]
+      }
+    }
+    uniq <- 1 - diag(sigma_c)
+    d_b <- rep(1, nvar)
+    names(d_b) <- ov_names
+    fix_idx <- ord_idx[!ov_names[ord_idx] %in% free_ord_names]
+    bad_idx <- fix_idx[!is.finite(uniq[fix_idx]) | uniq[fix_idx] <= 0 |
+      theta_fixed[fix_idx] <= 0]
+    if (length(bad_idx) > 0L) {
+      lav_msg_stop(gettextf(
+        "[IV] theta parameterization: the estimated unique variance (in the
+         correlation metric) is not positive for variable(s) %1$s in
+         group %2$s; consider parameterization = \"delta\".",
+        paste(dQuote(ov_names[bad_idx]), collapse = " "), b))
+    }
+    d_b[fix_idx] <- sqrt(uniq[fix_idx] / theta_fixed[fix_idx])
+    if (length(free_ord_names) > 0L) {
+      d_b[free_ord_names] <- NA
+      targets <- rbind(targets, data.frame(v = free_ord_names, b = b,
+        stringsAsFactors = FALSE))
+    }
+    d_fixed[[b]] <- d_b
+  }
+
+  # 3. free residual variances of ordered variables: use the thresholds
+  if (nrow(targets) > 0L) {
+    targets$free <- NA_integer_
+    sc <- lav_sem_miiv_scale(lavmodel = lavmodel, lavpartable = lavpartable,
+      lavsamplestats = lavsamplestats, lavh1 = lavh1, lavpta = lavpta,
+      targets = targets, d_fixed = d_fixed)
+    return(sc$d_list)
+  }
+  lapply(d_fixed, unname)
+}
+
+# categorical data, theta parameterization: the second stage. The
+# variances/covariances are estimated by ULS in the metric of the latent
+# response variables: the (off-diagonal elements of the) rescaled sample
+# covariance matrix (see lav_sem_miiv_scale_moments()) versus the
+# model-implied covariance matrix of the latent responses (which is affine
+# in the variances/covariances), over all the blocks jointly (weighted by
+# the number of observations). The variances of the numeric variables, and
+# of the ordered variables with a free residual variance, are sample
+# statistics too. The residuals are weighted by the scaling factors
+# ('d_list'), so that the criterion is the ULS criterion in the metric of
+# the sample statistics (the correlation metric), as in the delta
+# parameterization: without constraints, both parameterizations then give
+# the same (standardized) solution.
+lav_sem_miiv_varcov_theta <- function(x = NULL, lavmodel = NULL,
+                                      lavpartable = NULL,
+                                      lavsamplestats = NULL, implied = NULL,
+                                      free_undirected_idx = NULL,
+                                      d_list = NULL) {
+  nblocks <- lavmodel@nblocks
+  fu <- free_undirected_idx
+  lavpta <- lav_pt_attributes(lavpartable)
+  sig <- function(xx) {
+    lav_model_sigma(lav_model_set_parameters(lavmodel, x = xx),
+                    extra = FALSE, delta = FALSE)
+  }
+  # per block: the variables with a variance moment
+  var_idx <- lapply(seq_len(nblocks), function(b) {
+    ov_names <- lavpta$vnames$ov[[b]]
+    rows <- which(lavpartable$op == "~~" & lavpartable$block == b &
+      lavpartable$free > 0L & lavpartable$lhs == lavpartable$rhs)
+    sort(unique(c(lavmodel@num.idx[[b]],
+      match(lavpartable$lhs[rows], ov_names, nomatch = 0L))))
+  })
+  vecm <- function(m_list) {
+    unlist(lapply(seq_len(nblocks), function(b) {
+      w_b <- sqrt(lavsamplestats@nobs[[b]] / lavsamplestats@ntotal)
+      idx <- var_idx[[b]][var_idx[[b]] > 0L]
+      m_b <- m_list[[b]] * tcrossprod(d_list[[b]])
+      w_b * c(diag(m_b)[idx], lav_mat_vech(m_b, diagonal = FALSE))
+    }))
+  }
+  x0 <- x
+  x0[fu] <- 0
+  v0 <- vecm(sig(x0))
+  xmat <- vapply(fu, function(k) {
+    x1 <- x0
+    x1[k] <- 1
+    vecm(sig(x1)) - v0
+  }, numeric(length(v0)))
+  yvec <- vecm(implied$cov) - v0
+
+  con_und <- lav_sem_miiv_linear_con(lavmodel, fu)
+  if (is.null(con_und)) {
+    theta2 <- try(qr.solve(xmat, yvec), silent = TRUE)
+  } else {
+    # linear equality constraints: KKT system
+    nc <- nrow(con_und$jac)
+    kkt <- rbind(cbind(crossprod(xmat), t(con_und$jac)),
+                 cbind(con_und$jac, matrix(0, nc, nc)))
+    theta2 <- try(solve(kkt, c(drop(crossprod(xmat, yvec)),
+                               con_und$rhs))[seq_along(fu)], silent = TRUE)
+  }
+  if (inherits(theta2, "try-error")) {
+    lav_msg_stop(gettext(
+      "[IV] theta parameterization: the variances/covariances are not
+       identified (second stage)."))
+  }
+  as.numeric(theta2)
+}
+
+# standard errors based on a numerical Jacobian of the complete estimator
+# (sample statistics -> all the free parameters): J Gamma J', with Gamma
+# the (block-diagonal) covariance matrix of the sample statistics. Used for
+# categorical data in the theta parameterization.
+lav_sem_miiv_vcov_numeric <- function(lavmodel = NULL, lavsamplestats = NULL,
+                                      lavoptions = NULL, lavpartable = NULL,
+                                      lavh1 = NULL, lavdata = NULL,
+                                      eqs = NULL) {
+  lavoptions$estimator.args$iv_sargan <- FALSE
+  lavoptions$estimator.args$iv_weak <- "none"
+  vec <- unlist(lav_implied_to_vec(implied = lavh1$implied,
+    lavmodel = lavmodel, drop_list = FALSE))
+  est_fun <- function(v) {
+    h1 <- lavh1
+    h1$implied <- lav_vec_to_implied(v, lavmodel = lavmodel)
+    as.numeric(lav_sem_miiv_internal(lavmodel = lavmodel, lavh1 = h1,
+      lavsamplestats = lavsamplestats, lavpartable = lavpartable,
+      lavdata = lavdata, lavoptions = lavoptions, eqs = eqs))
+  }
+  # central differences
+  jac <- matrix(0, lavmodel@nx.free, length(vec))
+  for (i in seq_along(vec)) {
+    h <- 1e-05 * max(1, abs(vec[i]))
+    v1 <- vec
+    v1[i] <- vec[i] + h
+    v2 <- vec
+    v2[i] <- vec[i] - h
+    jac[, i] <- (est_fun(v1) - est_fun(v2)) / (2 * h)
+  }
+  gamma <- lav_mat_bdiag(lapply(seq_len(lavmodel@nblocks), function(b) {
+    lavsamplestats@NACOV[[b]] / lavsamplestats@nobs[[b]]
+  }))
+  jac %*% gamma %*% t(jac)
+}
 
 # external instruments: assemble the full (augmented-moment) directed Jacobian
 # jac_k for block 'b' from the per-equation k_mat_full matrices stored by
@@ -2647,6 +2967,25 @@ lav_sem_miiv_vcov <- function(lavmodel = NULL, lavsamplestats = NULL,
   # eqs?
   if (is.null(eqs)) {
     eqs <- lav_model_find_iv(lavmodel = lavmodel, lavpartable = lavpartable)
+  }
+
+  # categorical data, theta parameterization: all the parameters depend on
+  # the scaling factors of the latent responses (which depend on the
+  # complete preliminary fit); use a numerical Jacobian of the complete
+  # estimator
+  if (lavmodel@categorical &&
+      identical(lavmodel@parameterization, "theta")) {
+    if (iv_vcov_stage1 == "none") {
+      return(vcov)
+    }
+    vcov <- lav_sem_miiv_vcov_numeric(lavmodel = lavmodel,
+      lavsamplestats = lavsamplestats, lavoptions = lavoptions,
+      lavpartable = lavpartable, lavh1 = lavh1, lavdata = lavdata,
+      eqs = eqs)
+    if (lavmodel@ceq.simple.only && nrow(lavmodel@ceq.simple.K) > 0L) {
+      vcov <- lavmodel@ceq.simple.K %*% vcov %*% t(lavmodel@ceq.simple.K)
+    }
+    return(vcov)
   }
 
   # the raw-data engine (iv_samplestats = FALSE) produces the per-equation

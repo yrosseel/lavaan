@@ -76,8 +76,27 @@ latent response variables of the model (where the loadings can be pooled
 across groups), and the thresholds, intercepts and latent means are again
 solved jointly. The standard errors of all the parameters take the sampling
 variability of the scaling factors into account. Equality constraints among
-the scaling factors, the theta parameterization and external instruments are
-not supported in combination with free scaling factors.
+the scaling factors and external instruments are not supported in combination
+with free scaling factors.
+The theta parameterization (\code{parameterization = "theta"}) is also
+supported. The residual variances of the latent response variables are then
+fixed (to one), and their total variances are no longer one: the scaling
+factor of a latent response is the square root of the ratio of its unique
+variance in the correlation metric and its residual variance in the model. The
+unique variances are estimated first, by a preliminary fit in the correlation
+metric that ignores all equality constraints (per-equation 2SLS, followed by
+ULS for the variances and covariances); if the residual variance of an
+ordered variable is free (in the second and later groups, if the thresholds
+are equal across groups), its scaling factor is based on the thresholds, as
+above. The sample statistics are then rescaled to the metric of the latent
+response variables of the model, the first stage (including the pooling
+of equal parameters) and the second stage are computed in that metric, and
+the thresholds, intercepts and latent means are solved jointly. Without
+equality constraints, the standardized solution and the test statistic are
+identical to those of the delta parameterization. The standard errors are
+based on a numerical Jacobian of the complete estimator (and the covariance
+matrix of the parameters has no zero blocks). External instruments are not
+supported in combination with the theta parameterization.
 Simple equality constraints (e.g. equal factor loadings) and general linear
 equality constraints (e.g. \code{a == 2*b}) are honored. Multiple groups are
 supported, with standard errors (for continuous, two-stage-missing and
