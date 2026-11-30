@@ -225,6 +225,18 @@ The option names use snake_case. For backward compatibility, dot.case names
     default), the normal-theory weight matrix (gamma) used for the standard
     errors is based on the model-implied covariance matrix; if \code{FALSE},
     it is based on the unrestricted (H1) sample covariance matrix.}
+  \item{\code{iv_gamma}:}{Character. The covariance matrix of the sample
+    statistics (gamma) used for the standard errors with complete continuous
+    data. If \code{"nt"} (the default), the normal-theory version is used. If
+    \code{"adf"}, the distribution-free (ADF) version is used: the standard
+    errors of all the parameters are then delta-method standard errors
+    (\code{iv_vcov_stage1} is set to \code{"gamma"}), and the default test
+    statistic is \code{"browne.residual.adf"}. The ADF version is the default
+    if sampling weights are used, and it is implied by \code{se = "robust"}.
+    It requires the raw data and \code{iv_samplestats = TRUE}, and it is not
+    (yet) available in combination with external instruments. This argument
+    is ignored for categorical data (always ADF) and for two-stage missing
+    data.}
   \item{\code{iv_mean_structure}:}{Character. How the free mean-structure
     parameters (observed intercepts and latent means) are estimated. With
     \code{"wls"} (the default) they are obtained by a joint GLS solve that fits
@@ -326,6 +338,24 @@ missing values and mapped to \code{"two.stage"} as well. Set
 standard errors (Savalei & Falk, 2014), or \code{missing = "listwise"} to
 delete incomplete cases instead. Two-stage missing-data estimation is also
 available for multiple-group models.
+}
+
+\subsection{Robust standard errors and sampling weights}{
+
+For complete continuous data, the default standard errors and the default
+test statistic are based on normal theory. Setting \code{se = "robust"} (or
+\code{estimator_args = list(iv_gamma = "adf")}) replaces the normal-theory
+covariance matrix of the sample statistics by the distribution-free (ADF)
+version: the standard errors are then robust against non-normality, and the
+default test statistic is Browne's residual-based ADF statistic
+(\code{test = "browne.residual.adf"}).
+
+If sampling weights are used (the \code{sampling_weights} argument), the
+parameters are estimated from the weighted sample statistics, and the ADF
+version (which then reflects the sampling weights) is used by default; the
+normal-theory standard errors ignore the sampling weights and are too small.
+For categorical data, the standard errors and the test statistic are always
+based on the (weighted) ADF covariance matrix of the sample statistics.
 }
 
 \subsection{Multiple groups and measurement invariance}{

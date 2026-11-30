@@ -3012,6 +3012,35 @@ lav_sem_miiv_vcov <- function(lavmodel = NULL, lavsamplestats = NULL,
     iv_fuller_c <- 1
   }
 
+  # complete continuous data: use the ADF (instead of the normal-theory)
+  # covariance matrix of the sample statistics? This is the stored NACOV;
+  # with sampling weights, it is the (weighted) design-based version. The
+  # standard errors of all the parameters are then based on the Jacobian
+  # of the estimator over the sample statistics (the explicit
+  # jac %*% gamma %*% t(jac) path, as for categorical data and two-stage
+  # missing data)
+  adf_flag <- !lavmodel@categorical &&
+    !any(lavoptions$missing == c("two.stage", "robust.two.stage")) &&
+    identical(tolower(lavoptions$estimator.args[["iv_gamma"]]), "adf") &&
+    iv_vcov_stage1 != "none"
+  if (adf_flag) {
+    if (any(vapply(lavsamplestats@NACOV, is.null, logical(1L)))) {
+      lav_msg_stop(gettext(
+        "[IV] the ADF moment covariance (iv_gamma = \"adf\", sampling
+         weights, or se = \"robust\") is not available: the raw data are
+         needed."))
+    }
+    if (length(unlist(lavdata@ov.names.aux)) > 0L) {
+      lav_msg_stop(gettext(
+        "[IV] external instruments are not supported (yet) in combination
+         with the ADF moment covariance (iv_gamma = \"adf\", sampling
+         weights, or se = \"robust\")."))
+    }
+    if (iv_vcov_stage1 %in% c("lm.vcov", "lm.vcov.dfres")) {
+      iv_vcov_stage1 <- "gamma"
+    }
+  }
+
   # empty vcov
   vcov <- matrix(0, lavmodel@nx.free, lavmodel@nx.free)
 
@@ -3187,7 +3216,7 @@ lav_sem_miiv_vcov <- function(lavmodel = NULL, lavsamplestats = NULL,
     # two-stage missing data and categorical data need the explicit moment
     # covariance for the directed block; complete continuous data uses the
     # (exact) restricted-2SLS directed covariance
-    use_explicit_gamma <- two_stage || lavmodel@categorical
+    use_explicit_gamma <- two_stage || lavmodel@categorical || adf_flag
     vec_list <- lav_implied_to_vec(implied = lavh1$implied,
                                    lavmodel = lavmodel, drop_list = FALSE)
     md <- vapply(vec_list, length, integer(1L)) # moment dim per block
@@ -3229,6 +3258,8 @@ lav_sem_miiv_vcov <- function(lavmodel = NULL, lavsamplestats = NULL,
           gg <- lav_mat_sym_inverse(i1)
         }
         gamma_g[[b]] <- gg / lavsamplestats@nobs[[b]]
+      } else if (adf_flag) {
+        gamma_g[[b]] <- lavsamplestats@NACOV[[b]] / lavsamplestats@nobs[[b]]
       } else {
         cov_b <- if (iv_vcov_gamma_modelbased) lavimplied$cov[[b]] else
           lavh1$implied$cov[[b]]
@@ -3677,7 +3708,7 @@ lav_sem_miiv_vcov <- function(lavmodel = NULL, lavsamplestats = NULL,
   # (mean, vech(cov)) ordering as jac_k) and route the SEs through the same
   # explicit jac %*% gamma %*% t(jac) path used for categorical data.
   two_stage <- any(lavoptions$missing == c("two.stage", "robust.two.stage"))
-  use_explicit_gamma <- lavmodel@categorical || two_stage
+  use_explicit_gamma <- lavmodel@categorical || two_stage || adf_flag
 
   # do we need gamma_big?
   gamma_big <- NULL

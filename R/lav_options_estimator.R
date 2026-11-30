@@ -27,7 +27,7 @@ lav_options_estimator_args_names <- function() {
     "iv_method", "iv_fuller_c", "iv_samplestats", "iv_varcov_method",
     "iv_sargan", "iv_sargan_adjust", "iv_weak", "iv_weak_threshold",
     "iv_mean_structure", "iv_mimic_ml", "iv_vcov_stage1", "iv_vcov_stage2",
-    "iv_vcov_gamma_modelbased", "iv_vcov_jaca_numerical",
+    "iv_vcov_gamma_modelbased", "iv_gamma", "iv_vcov_jaca_numerical",
     "iv_vcov_jacb_numerical", "iv_vcov_jack_numerical",
     # RBM
     "rbm_method"
@@ -1159,16 +1159,54 @@ lav_options_est_iv <- function(opt) {
   # "standard" here
   if (any(opt$se == c("default", "two.stage", "robust.two.stage"))) {
     opt$se <- "standard" # for now
-  } else if (opt$se == "robust") {
-    # the IV standard errors pick their moment ACOV internally (ADF for
-    # categorical data, two-stage under two-stage missing data,
-    # normal-theory otherwise); a distribution-free flavor for complete
-    # continuous data is not available (yet)
-    lav_msg_stop(gettext(
-      "se = \"robust\" is not available (yet) for estimator IV; note that
-       with categorical data the IV standard errors already use the ADF
-       moment covariance."))
+  } else if (opt$se == "robust" && two_stage) {
+    # under two-stage missing data the moment ACOV is governed by the
+    # missing= argument (two.stage vs robust.two.stage)
+    lav_msg_warn(gettext(
+      "se = \"robust\" is not available with two-stage missing data;
+       use missing = \"robust.two.stage\" for the robust two-stage moment
+       covariance. Se is set to \"standard\"."))
+    opt$se <- "standard"
   }
+
+  # the covariance matrix of the sample statistics (Gamma) that is used for
+  # the standard errors (complete continuous data only; categorical data
+  # always use the ADF version, two-stage missing data the two-stage
+  # version):
+  # - "nt": normal-theory (the default)
+  # - "adf": distribution-free; this is the default if sampling weights
+  #   are used (the normal-theory version ignores the sampling design:
+  #   the standard errors are too small), or if se = "robust"
+  iv_gamma <- opt$estimator.args[["iv_gamma"]]
+  iv_gamma_user <- !is.null(iv_gamma)
+  if (iv_gamma_user) {
+    iv_gamma <- tolower(iv_gamma)
+    if (length(iv_gamma) != 1L || !iv_gamma %in% c("nt", "adf")) {
+      lav_msg_stop(gettextf(
+        "iv_gamma value in estimator_args must be either %s.",
+        lav_msg_view(c("nt", "adf"), log_sep = "or")))
+    }
+  } else if (isTRUE(opt$.sampling.weights) || isTRUE(opt$.categorical)) {
+    iv_gamma <- "adf"
+  } else {
+    iv_gamma <- "nt"
+  }
+  if (opt$se == "robust") {
+    if (iv_gamma_user && iv_gamma == "nt") {
+      lav_msg_warn(gettext(
+        "se = \"robust\" overrides estimator_args$iv_gamma = \"nt\";
+         using the ADF moment covariance."))
+    }
+    iv_gamma <- "adf"
+  }
+  if (isTRUE(opt$.sampling.weights) && !isTRUE(opt$.categorical) &&
+      !two_stage && iv_gamma == "nt") {
+    lav_msg_warn(gettext(
+      "[IV] estimator_args$iv_gamma = \"nt\" in combination with sampling
+       weights: the standard errors (and the test statistic) ignore the
+       sampling design."))
+  }
+  iv_adf <- iv_gamma == "adf" && !isTRUE(opt$.categorical) && !two_stage
   # bounds
   if (!is.null(opt$bounds) && opt$bounds == "default" &&
       length(opt$optim.bounds) == 0L) {
@@ -1187,6 +1225,8 @@ lav_options_est_iv <- function(opt) {
     } else {
       opt$test <- if (two_stage) {
         "browne.residual.nt.model"
+      } else if (iv_adf) {
+        "browne.residual.adf" # ADF Gamma (sampling weights, se = "robust")
       } else {
         "browne.residual.nt" # sample-based (especially for baseline)
       }                       # model-based Sigma is here diagonal!
@@ -1347,6 +1387,22 @@ lav_options_est_iv <- function(opt) {
   # the default unbiased divisors
   if (isTRUE(opt$estimator.args$iv_mimic_ml)) {
     opt$sample.cov.rescale <- TRUE
+  }
+
+  # ADF Gamma (complete continuous data): the standard errors of all the
+  # parameters are based on the Jacobian of the estimator over the sample
+  # statistics (the per-equation lm.vcov flavours are normal-theory based)
+  opt$estimator.args$iv_gamma <- iv_gamma
+  if (iv_adf && tolower(opt$se) != "none") {
+    if (!isTRUE(opt$estimator.args$iv_samplestats)) {
+      lav_msg_stop(gettext(
+        "[IV] the ADF moment covariance (iv_gamma = \"adf\", sampling
+         weights, or se = \"robust\") requires iv_samplestats = TRUE."))
+    }
+    if (tolower(opt$estimator.args$iv_vcov_stage1) %in%
+          c("lm.vcov", "lm.vcov.dfres")) {
+      opt$estimator.args$iv_vcov_stage1 <- "gamma"
+    }
   }
 
   if (two_stage) {
