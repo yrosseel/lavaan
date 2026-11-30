@@ -771,6 +771,14 @@ lav_model_find_iv_covuy <- function(lavmodel = NULL, lavpta = NULL) {
       # make symmetric
       glistr[[mm]] <- (tmp + t(tmp)) / 2
     }
+    if (glist_names[mm] == "delta") {
+      # categorical data: the scaling factors only rescale the observed
+      # (latent response) variables, and play no role in the search for
+      # the instruments; if they are free (eg in the second group, if the
+      # thresholds are equal across groups), random values would rescale
+      # sigma but not the loadings, and no instruments would be found
+      glistr[[mm]][] <- 1
+    }
   }
 
   # generate random sigma per block

@@ -1273,7 +1273,11 @@ lav_sem_miiv_browne_test <- function(y_idx = integer(0L), x_idx = integer(0L),
   p_x <- nth + as.vector(moment_idx_mat[cbind(rep(i_idx, times = p),
                                               rep(x_idx, each = q))])
   p_all <- c(p_y, p_x)
-  gam_p <- nacov[p_all, p_all, drop = FALSE]
+  # NA: not a sample moment (the unit variance of an ordinal variable that
+  # is both a regressor and an instrument): no sampling variability
+  ok <- !is.na(p_all)
+  gam_p <- matrix(0, length(p_all), length(p_all))
+  gam_p[ok, ok] <- nacov[p_all[ok], p_all[ok], drop = FALSE]
 
   # delta-method Jacobian of g w.r.t. those moments
   jmat <- matrix(0, q, length(p_all))

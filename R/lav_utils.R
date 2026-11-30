@@ -245,7 +245,15 @@ lav_implied_to_vec <- function(implied = NULL, lavmodel = NULL,
 
     var <- NULL
     res_var <- NULL
-    if (lavmodel@conditional.x) {
+    if (lavmodel@categorical) {
+      # all the variances: lav_samp_wls_obs() selects the variances of
+      # the numeric variables (if any) itself
+      if (lavmodel@conditional.x) {
+        res_var <- diag(implied$res.cov[[g]])
+      } else {
+        var <- diag(implied$cov[[g]])
+      }
+    } else if (lavmodel@conditional.x) {
       res_var <- diag(implied$res.cov[[g]])
       res_var <- res_var[res_var != 1]
     } else {
@@ -330,7 +338,9 @@ lav_vec_to_implied <- function(x = NULL, lavmodel) {
         idx <- seq_along(num_idx)
         var_g[num_idx] <- x[idx]
         x <- x[-idx]
-        # FIXME: change sign?
+        # the vector holds minus the means of the numeric variables (see
+        # lav_samp_wls_obs()), while the 'th' element holds the means
+        th_g[lavmodel@th.idx[[g]] == 0] <- -th_g[lavmodel@th.idx[[g]] == 0]
         mean_g[num_idx] <- th_g[lavmodel@th.idx[[g]] == 0]
       }
 
@@ -415,12 +425,16 @@ lav_utils_wls_linearization <- function(delta = NULL, s = NULL,
                                         svec = NULL,
                                         return_h = FALSE,
                                         con_jac = NULL,
-                                        con_rhs = NULL) {
+                                        con_rhs = NULL,
+                                        num_idx = integer(0L)) {
   nvar <- nrow(s)
   if (categorical) {
     meanstructure <- FALSE
-    # all ordinal (for now)
-    pstar <- nvar * (nvar - 1L) / 2L
+    # the (co)variance part of the moment vector: the variances of the
+    # numeric variables (if any; num_idx), followed by the off-diagonal
+    # elements (correlations/covariances)
+    nnum <- length(num_idx)
+    pstar <- nnum + nvar * (nvar - 1L) / 2L
   } else {
     pstar <- nvar * (nvar + 1L) / 2L
   }
@@ -434,9 +448,11 @@ lav_utils_wls_linearization <- function(delta = NULL, s = NULL,
   if (!categorical) {
     # half-weight the diagonal elements of vech(): they are counted once,
     # while each off-diagonal element represents two (symmetric) entries.
-    # (For categorical data, the cov part only contains off-diagonal
-    # correlations, so no diagonal weighting is needed.)
+    # (For categorical data, the cov part only contains the off-diagonal
+    # elements, preceded by the variances of the numeric variables.)
     w[lav_mat_diagh_idx(nvar)] <- 0.5
+  } else if (nnum > 0L) {
+    w[seq_len(nnum)] <- 0.5
   }
 
   # split Delta/svec

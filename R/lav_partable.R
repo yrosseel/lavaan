@@ -1357,6 +1357,17 @@ lav_model_pt  <- function(
         block = b
       )
       # new in 0.7-1: only consider ov_num markers
+      # mixed (numeric/ordered) data: do not free the mean of a latent
+      # variable with an ordered marker (it is not identified: the marker
+      # has no intercept, only thresholds)
+      ov_ord <- lav_pt_vnames(tmp_list,
+        type = "ov.ord",
+        block = b
+      )
+      if (length(ov_ord) > 0L && !is.null(names(lv_marker))) {
+        lv_names <-
+          lv_names[!lv_names %in% names(lv_marker)[lv_marker %in% ov_ord]]
+      }
       lv_marker <- lv_marker[lv_marker %in% ov_num]
 
       if (length(lv_marker) == 0L) {

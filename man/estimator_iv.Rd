@@ -49,6 +49,35 @@ moment covariance (\code{Gamma matrix: NT}, \code{ADF} or \code{TS}).
 
 Both continuous and ordered-categorical data are supported (for ordered data,
 the polychoric-based PIV estimator of Bollen & Maydeu-Olivares, 2007 is used).
+The observed variables can also be a mix of numeric and ordered variables: the
+sample statistics are then the thresholds, the means and variances of the
+numeric variables, and the polychoric and polyserial correlations and the
+covariances (the numeric variables keep their own metric), and the standard
+errors are based on the asymptotic covariance matrix of all these statistics.
+In the mixed setting, the intercept of a numeric marker indicator is fixed to
+zero and the mean of its factor is freely estimated (as for continuous data);
+the mean of a factor with an ordered marker indicator is fixed to zero. The
+thresholds, the intercepts of the numeric variables and the latent means are
+then solved jointly from the sample thresholds and means: if a latent mean is
+not zero, the thresholds of the ordered indicators of that factor are no
+longer equal to the sample thresholds.
+In a multiple-group analysis of ordered data, the thresholds can be
+constrained to be equal across groups (e.g.
+\code{group_equal = c("loadings", "thresholds")}). The scaling factors
+(\code{~*~}) and the intercepts of the ordered variables are then free in the
+second and later groups (delta parameterization). A free scaling factor is
+estimated first, from the thresholds only: it is the slope of the
+least-squares regression of the sample thresholds of the variable in that
+group on its sample thresholds in the group(s) where the scaling factor is
+fixed. This needs at least two thresholds (three response categories) of the
+variable that are equal across these groups; otherwise, an error is produced.
+The first stage then uses the sample statistics rescaled to the metric of the
+latent response variables of the model (where the loadings can be pooled
+across groups), and the thresholds, intercepts and latent means are again
+solved jointly. The standard errors of all the parameters take the sampling
+variability of the scaling factors into account. Equality constraints among
+the scaling factors, the theta parameterization and external instruments are
+not supported in combination with free scaling factors.
 Simple equality constraints (e.g. equal factor loadings) and general linear
 equality constraints (e.g. \code{a == 2*b}) are honored. Multiple groups are
 supported, with standard errors (for continuous, two-stage-missing and
@@ -173,7 +202,10 @@ The option names use snake_case. For backward compatibility, dot.case names
     (given the model-implied covariance matrix). With \code{"moments"} the
     intercepts are recomputed per equation and shared intercepts are pooled by
     a (simpler) nobs-weighted average. The two agree unless intercepts are
-    constrained across groups (scalar invariance).}
+    constrained across groups (scalar invariance). This argument is ignored
+    for categorical data, where the thresholds, intercepts and latent means
+    (if any) are solved jointly from the sample thresholds and the means of
+    the numeric variables.}
   \item{\code{iv_vcov_jack_numerical}, \code{iv_vcov_jaca_numerical},
     \code{iv_vcov_jacb_numerical}:}{Logical. If \code{TRUE}, the corresponding
     Jacobians used in the standard-error computation are obtained numerically
