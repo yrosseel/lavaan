@@ -930,6 +930,10 @@ lav_options_est_js <- function(opt) {
     lav_msg_stop(gettextf(
       "estimator %s does not support multilevel data (yet).", label))
   }
+  if (isTRUE(opt$.sampling.weights)) {
+    lav_msg_stop(gettextf(
+      "estimator %s does not support sampling weights (yet).", label))
+  }
 
   # the JS estimator.args use snake_case names (dot.case spellings were
   # mapped to them by lav_args_canonical() in lavOptions())
@@ -1403,6 +1407,14 @@ lav_options_est_iv <- function(opt) {
   # the default unbiased divisors
   if (isTRUE(opt$estimator.args$iv_mimic_ml)) {
     opt$sample.cov.rescale <- TRUE
+  }
+
+  # sampling weights: not (yet) supported by the raw-data engine
+  if (isTRUE(opt$.sampling.weights) &&
+      !isTRUE(opt$estimator.args$iv_samplestats)) {
+    lav_msg_stop(gettext(
+      "[IV] sampling weights are not supported (yet) in combination with
+       iv_samplestats = FALSE."))
   }
 
   # ADF Gamma (complete continuous data): the standard errors of all the
