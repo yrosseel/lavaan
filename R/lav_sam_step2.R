@@ -291,10 +291,12 @@ lav_sam_step2 <- function(step1 = NULL, fit = NULL,
 
     # but free up residual variances if fixed (eg std.lv = TRUE) (new in 0.6-20)
     # (not the variances of the composites: they are a function of the
-    #  weights)
+    #  weights; and only the variances: a covariance that is fixed (eg to
+    #  zero if orthogonal = TRUE) is a restriction of the structural part)
     var_idx <- reg_idx[which(pt_1$free[reg_idx] == 0L &
                              pt_1$user[reg_idx] != 1L &
                              pt_1$op[reg_idx] == "~~" &
+                             pt_1$lhs[reg_idx] == pt_1$rhs[reg_idx] &
                              !pt_1$lhs[reg_idx] %in%
                                unlist(lavpta$vnames$lv.composite))] # FIXME: more?
     pts$free[var_idx] <- max(pts$free) + seq_along(var_idx)

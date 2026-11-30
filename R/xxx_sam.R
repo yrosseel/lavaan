@@ -118,15 +118,6 @@ sam <- function(model = NULL,
         on.exit(lav_verbose(current_verbose), TRUE)
       dotdotdot$verbose <- NULL
     }
-    # check for orthogonal= argument
-    if (!is.null(dotdotdot$orthogonal) &&
-        dotdotdot$orthogonal &&
-        sam_method != "global") {
-      lav_msg_warn(gettext(
-        "local sam does not support orthogonal = TRUE -> switching to
-         global sam"))
-     sam_method <- "global"
-    }
   } # length(dotdotdot) > 0L
 
   # check output= argument
