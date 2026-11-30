@@ -977,19 +977,48 @@ lav_sem_miiv_utils_jack_eqs <- function(eqs = NULL, # one block only
 #   nobs-weighted averages of ybar - xbar' beta(pooled), and their rows
 #   chain through d theta.
 #
+# - categorical data: the chain is computed over the complete vech(S) of
+#   each block (diagonal included), and then mapped to the moment layout
+#   [thresholds, variances of the numeric variables, off-diagonal
+#   elements]: the unit variance of an ordered variable is not a sample
+#   statistic and its column is dropped; the intercepts are not
+#   first-stage parameters (their rows are zero).
+# - categorical data with free scaling factors ('sc', the output of
+#   lav_sem_miiv_scale(); 'lavh1' must then hold the RESCALED statistics
+#   S* = D^{-1} S D^{-1} used by the first stage): the chain rule over
+#   the rescaling. An off-diagonal element s*_ij = s_ij / (d_i d_j)
+#   depends on s_ij and on the scaling factors; the diagonal element of an
+#   ordered variable, 1 / d_i^2, only on its scaling factor; and the
+#   scaling factors depend on the thresholds (sc$jac). Use force_pool =
+#   TRUE: the per-equation Jacobians have no column for the diagonal
+#   element of an ordered variable.
+#
 # Returns ntheta1 x sum(md), or NULL when the configuration is not
-# covered (pooling + categorical data); external instruments and the
-# raw-data engine (no eq$k_mat) must be excluded by the caller.
+# covered; external instruments and the raw-data engine (no eq$k_mat)
+# must be excluded by the caller.
 lav_sem_miiv_jack_analytic <- function(eqs = NULL, lavmodel = NULL,
                                        lavpartable = NULL, lavdata = NULL,
                                        lavh1 = NULL,
                                        free_directed_idx = integer(0L),
                                        con = NULL, x = NULL,
-                                       md = NULL, moff = NULL) {
+                                       md = NULL, moff = NULL,
+                                       force_pool = FALSE, sc = NULL) {
   nblocks <- lavmodel@nblocks
   ntheta1 <- length(free_directed_idx)
   ntot <- sum(md)
-  meanstructure <- lavmodel@meanstructure
+  categorical <- lavmodel@categorical
+  # categorical data: no intercept rows, and the chain is first computed
+  # over the complete vech(S) of each block
+  meanstructure <- lavmodel@meanstructure && !categorical
+  ntot_out <- ntot
+  moff_out <- moff
+  if (categorical) {
+    pstar_all <- vapply(seq_len(nblocks), function(b) {
+      as.integer(lavmodel@nvar[b] * (lavmodel@nvar[b] + 1L) / 2L)
+    }, integer(1L))
+    moff <- cumsum(c(0L, pstar_all))
+    ntot <- sum(pstar_all)
+  }
 
   # pooling active? (mirror lav_sem_miiv_apply_directed_pool)
   all_gcol <- integer(0L)
@@ -1009,23 +1038,21 @@ lav_sem_miiv_jack_analytic <- function(eqs = NULL, lavmodel = NULL,
     }
   }
   pool_active <- anyDuplicated(all_gcol) > 0L || !is.null(con) ||
-    anyDuplicated(all_int) > 0L
+    (!categorical && anyDuplicated(all_int) > 0L) || force_pool
 
   if (!pool_active) {
     # block-diagonal assembly of the per-equation Jacobians
-    jac <- matrix(0, nrow = ntheta1, ncol = ntot)
+    jac <- matrix(0, nrow = ntheta1, ncol = ntot_out)
     for (b in seq_len(nblocks)) {
-      jac[, moff[b] + seq_len(md[b])] <- lav_sem_miiv_utils_jack_eqs(
+      jac[, moff_out[b] + seq_len(md[b])] <- lav_sem_miiv_utils_jack_eqs(
         eqs = eqs, block = b, lavmodel = lavmodel,
         lavpartable = lavpartable, free_directed_idx = free_directed_idx
       )
     }
     return(jac)
   }
-
-  # pooled chain: continuous moments engine only
-  if (lavmodel@categorical) {
-    return(NULL)
+  if (length(all_gcol) == 0L) {
+    return(matrix(0, nrow = ntheta1, ncol = ntot_out))
   }
 
   # 1. the pooled system D (same accumulation as
@@ -1210,7 +1237,41 @@ lav_sem_miiv_jack_analytic <- function(eqs = NULL, lavmodel = NULL,
     }
   }
 
-  jac
+  if (!categorical) {
+    return(jac)
+  }
+
+  # 6. categorical data: from vech(S) to the moment layout, including the
+  #    chain rule over the rescaling (free scaling factors)
+  out <- matrix(0, nrow = ntheta1, ncol = ntot_out)
+  for (b in seq_len(nblocks)) {
+    nvar_b <- lavmodel@nvar[b]
+    lay <- lav_sem_miiv_cat_layout(nvar = nvar_b,
+                                   th_idx = lavmodel@th.idx[[b]])
+    diag_idx <- lav_mat_diagh_idx(nvar_b)
+    jac_b <- jac[, moff[b] + seq_len(pstar_all[b]), drop = FALSE]
+    d_b <- if (is.null(sc)) rep(1, nvar_b) else sc$d_list[[b]]
+    a_off <- lav_mat_vech(tcrossprod(1 / d_b), diagonal = FALSE)
+    out[, moff_out[b] + lay$off_pos] <-
+      jac_b[, -diag_idx, drop = FALSE] * rep(a_off, each = ntheta1)
+    if (lay$nnum > 0L) {
+      out[, moff_out[b] + lay$var_pos] <-
+        jac_b[, diag_idx[lay$num_idx], drop = FALSE]
+    }
+    if (!is.null(sc)) {
+      cov_b <- lavh1$implied$cov[[b]] # rescaled
+      for (i in which(sc$block == b)) {
+        v <- sc$var[i]
+        e_mat <- matrix(0, nvar_b, nvar_b)
+        e_mat[v, ] <- 1
+        e_mat[, v] <- 1
+        e_mat[v, v] <- 2
+        ds_dd <- -lav_mat_vech(e_mat * cov_b) / sc$est[i]
+        out <- out + tcrossprod(jac_b %*% ds_dd, sc$jac[i, ])
+      }
+    }
+  }
+  out
 }
 
 

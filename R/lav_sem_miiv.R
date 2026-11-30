@@ -3116,9 +3116,10 @@ lav_sem_miiv_vcov <- function(lavmodel = NULL, lavsamplestats = NULL,
   #    a constraint-aware directed Jacobian of the pooled solve
   # Either way stage 2 still needs the constraint-aware directed Jacobian to
   # propagate the directed uncertainty into the undirected block. For the
-  # continuous moments engine that Jacobian is analytic (the pooled chain in
-  # lav_sem_miiv_jack_analytic); categorical data and external instruments
-  # fall back to the numerical Jacobian of the constrained pooled solve.
+  # moments engine (continuous and categorical data) that Jacobian is
+  # analytic (the pooled chain in lav_sem_miiv_jack_analytic); external
+  # instruments fall back to the numerical Jacobian of the constrained
+  # pooled solve.
   use_restricted_directed <- FALSE
   if (has_dir_con && length(free_directed_idx) > 0L &&
       iv_vcov_stage1 != "none") {
@@ -3140,8 +3141,7 @@ lav_sem_miiv_vcov <- function(lavmodel = NULL, lavsamplestats = NULL,
            standard errors."))
       }
     }
-    if (lavmodel@categorical ||
-        length(unlist(lavdata@ov.names.aux)) > 0L) {
+    if (length(unlist(lavdata@ov.names.aux)) > 0L) {
       iv_vcov_jack_numerical <- TRUE
     }
   }
@@ -3262,7 +3262,7 @@ lav_sem_miiv_vcov <- function(lavmodel = NULL, lavsamplestats = NULL,
     # analytic (block assembly of the per-equation Jacobians; the pooled
     # chain when constraints are active) whenever the per-equation k_mat
     # is available; numerical otherwise (raw-data engine, external
-    # instruments, categorical + constraints)
+    # instruments)
     jac_k <- NULL
     # free scaling factors (categorical data): the first stage used the
     # rescaled sample statistics, see lav_sem_miiv_scale_moments()
@@ -3283,17 +3283,32 @@ lav_sem_miiv_vcov <- function(lavmodel = NULL, lavsamplestats = NULL,
       }
     } else if (length(free_directed_idx) > 0L) {
       if (!is.null(sc)) {
-        # numerical Jacobian of the complete first stage (scaling factors,
-        # rescaling, directed parameters) over the original statistics;
-        # the analytic per-equation Jacobians do not carry the diagonal
-        # of the rescaled covariance matrix
-        jac_k <- numDeriv::jacobian(lav_sem_miiv_scale_2sls,
-          x = unlist(vec_list), eqs = eqs, lavmodel = lavmodel,
-          lavpartable = lavpartable,
-          lavpta = lav_pt_attributes(lavpartable), lavdata = lavdata,
-          lavsamplestats = lavsamplestats, lavh1 = lavh1,
-          free_directed_idx = free_directed_idx,
-          iv_method = iv_method, iv_fuller_c = iv_fuller_c)
+        # free scaling factors: the Jacobian of the complete first stage
+        # (scaling factors, rescaling, directed parameters) over the
+        # original statistics. Analytic: the pooled chain over the
+        # complete (rescaled) covariance matrix, diagonal included, see
+        # lav_sem_miiv_jack_analytic(); numerical otherwise
+        if (!iv_vcov_jack_numerical) {
+          lavh1_s1 <- lav_sem_miiv_scale_moments(d_list = sc$d_list,
+            lavmodel = lavmodel, lavsamplestats = lavsamplestats,
+            lavh1 = lavh1)$lavh1
+          jac_k <- lav_sem_miiv_jack_analytic(
+            eqs = eqs, lavmodel = lavmodel, lavpartable = lavpartable,
+            lavdata = lavdata, lavh1 = lavh1_s1,
+            free_directed_idx = free_directed_idx,
+            con = con_dir, x = x, md = md, moff = moff,
+            force_pool = TRUE, sc = sc
+          )
+        }
+        if (is.null(jac_k)) {
+          jac_k <- numDeriv::jacobian(lav_sem_miiv_scale_2sls,
+            x = unlist(vec_list), eqs = eqs, lavmodel = lavmodel,
+            lavpartable = lavpartable,
+            lavpta = lav_pt_attributes(lavpartable), lavdata = lavdata,
+            lavsamplestats = lavsamplestats, lavh1 = lavh1,
+            free_directed_idx = free_directed_idx,
+            iv_method = iv_method, iv_fuller_c = iv_fuller_c)
+        }
       } else if (!iv_vcov_jack_numerical &&
           length(unlist(lavdata@ov.names.aux)) == 0L) {
         jac_k <- lav_sem_miiv_jack_analytic(
@@ -3736,6 +3751,13 @@ lav_sem_miiv_vcov <- function(lavmodel = NULL, lavsamplestats = NULL,
         free_directed_idx = free_directed_idx,
         iv_method = iv_method, iv_fuller_c = iv_fuller_c
       )
+    }
+    if (lavmodel@categorical) {
+      # the intercepts/means are not first-stage parameters: they are
+      # solved jointly with the thresholds, see lav_sem_miiv_th_wls()
+      int_rows <- which(free_directed_idx %in%
+        lav_sem_miiv_free_th_idx(lavpartable)$int)
+      jac_k[int_rows, ] <- 0
     }
   }
 
