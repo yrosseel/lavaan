@@ -140,7 +140,7 @@ sam(model = NULL, data = NULL, aux = NULL, cmd = "sem", se = "twostep",
      only when the smallest generalized eigenvalue of the pencil is
      within (twice) its own sampling noise of the boundary is the
      truncation margin replaced by a bootstrap debiased estimate of the
-     population margin. \code{"default"} requests the historical
+     population margin. \code{"classic"} requests the historical
      (vanishing-with-N) rules: margin 1/(N-1) for the first order, and
      P2/(N-1) for the second order, where P2 is the number of latent
      variables plus the number of product terms; in weakly-identified
@@ -149,10 +149,12 @@ sam(model = NULL, data = NULL, aux = NULL, cmd = "sem", se = "twostep",
      A single nonnegative number fixes the margin at that value. The
      gated rules require raw, complete, single-level continuous data (no
      \code{conditional_x}); in all other settings they automatically
-     fall back to \code{"default"}. (Before September 2026,
+     fall back to \code{"classic"}. (Before September 2026,
      \code{lambda2_floor} was briefly called \code{lambda.floor} -- with
-     \code{"default"} as its default -- and the old name is still
-     accepted with a warning.) The standard errors of the
+     the classic rule as its default -- and the old name is still
+     accepted with a warning. Before version 0.7-4, the value
+     \code{"classic"} was called \code{"default"}; the old value is
+     still accepted.) The standard errors of the
      local family (and the corrected structural test statistic) account
      for the sampling variability of a binding truncation -- both the
      first-order one and, for models with latent product terms, the
@@ -187,8 +189,8 @@ sam(model = NULL, data = NULL, aux = NULL, cmd = "sem", se = "twostep",
      as opposed to (almost) collinear latent predictors, where the
      truncation can change the estimates substantially. (To reproduce
      the results of older versions of lavaan, use
-     \code{lambda1_floor = "default"} and
-     \code{lambda2_floor = "default"}.)
+     \code{lambda1_floor = "classic"} and
+     \code{lambda2_floor = "classic"}.)
      The option \code{gamma_eta} is only relevant if the model contains
      latent quadratic/interaction terms. It determines how the sampling
      variability of the step 1 (measurement) estimates enters the

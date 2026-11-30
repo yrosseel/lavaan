@@ -444,7 +444,7 @@ lav_sam_veta1_floor_debias <- function(y = NULL, m = NULL, mtm = NULL,
 # - if alpha_correction == (N-1) -> same as FSR+Bartlett
 lav_sam_veta <- function(m = NULL, s = NULL, mm_theta = NULL,
                          alpha_correction = 0L, lambda_correction = TRUE,
-                         lambda_floor = "default", y = NULL,
+                         lambda_floor = "classic", y = NULL,
                          n = 20L, dummy_lv_idx = integer(0L), extra = FALSE) {
 
   # catch empty rows in M (higher-order?)
@@ -714,7 +714,7 @@ lav_sam_veta2 <- function(fs = NULL, m = NULL,
                           dummy_lv_names = character(0L),
                           alpha_correction = 0L,
                           lambda_correction = TRUE,
-                          lambda_floor = "default",
+                          lambda_floor = "classic",
                           lambda1 = 1,
                           pattern_list = NULL,
                           fs_outlier_idx = integer(0L),

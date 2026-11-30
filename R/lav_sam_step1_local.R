@@ -6,7 +6,7 @@ lav_sam_step1_local <- function(step1 = NULL, fit = NULL, y = NULL,
                                   m_method = "ML",
                                   lambda_correction = TRUE,
                                   lambda1_floor = "debias",
-                                  lambda2_floor = "default",
+                                  lambda2_floor = "classic",
                                   alpha_correction = 0L,
                                   twolevel_method = "h1"
                                 ),
@@ -20,40 +20,48 @@ lav_sam_step1_local <- function(step1 = NULL, fit = NULL, y = NULL,
   }
 
   # local.lambda2.floor: truncation floor for the second-order (interaction)
-  # lambda correction; "default" = historical p2/(n-1) rule, "debias" =
+  # lambda correction; "classic" = historical p2/(n-1) rule, "debias" =
   # gated bootstrap-debiased margin, or a single nonnegative number
+  # ("default" was the name of "classic" before 0.7-4; still accepted, eg
+  # for the stored local.options of older objects)
   local_lambda2_floor <- local_options[["lambda2_floor"]]
   if (is.null(local_lambda2_floor)) { # eg stored local.options of old objects
     local_lambda2_floor <- "debias"
   }
+  if (identical(local_lambda2_floor, "default")) {
+    local_lambda2_floor <- "classic"
+  }
   if (!((is.character(local_lambda2_floor) &&
          length(local_lambda2_floor) == 1L &&
-         local_lambda2_floor %in% c("default", "debias")) ||
+         local_lambda2_floor %in% c("classic", "debias")) ||
         (is.numeric(local_lambda2_floor) &&
          length(local_lambda2_floor) == 1L &&
          is.finite(local_lambda2_floor) && local_lambda2_floor >= 0))) {
     lav_msg_stop(gettext(
-      "local option lambda2_floor should be \"default\", \"debias\", or a
+      "local option lambda2_floor should be \"debias\", \"classic\", or a
        single nonnegative number."))
   }
 
   # local.lambda1.floor: truncation floor for the FIRST-order lambda
   # correction; "debias" (default) = gated bootstrap-debiased margin (a
   # strict no-op whenever the sample margin is comfortably positive; see
-  # lav_sam_veta1_floor_debias()), "default" = historical 1/(n-1) rule,
+  # lav_sam_veta1_floor_debias()), "classic" = historical 1/(n-1) rule,
   # or a single nonnegative number
   local_lambda1_floor <- local_options[["lambda1_floor"]]
   if (is.null(local_lambda1_floor)) { # eg stored local.options of old objects
     local_lambda1_floor <- "debias"
   }
+  if (identical(local_lambda1_floor, "default")) { # the old name
+    local_lambda1_floor <- "classic"
+  }
   if (!((is.character(local_lambda1_floor) &&
          length(local_lambda1_floor) == 1L &&
-         local_lambda1_floor %in% c("default", "debias")) ||
+         local_lambda1_floor %in% c("classic", "debias")) ||
         (is.numeric(local_lambda1_floor) &&
          length(local_lambda1_floor) == 1L &&
          is.finite(local_lambda1_floor) && local_lambda1_floor >= 0))) {
     lav_msg_stop(gettext(
-      "local option lambda1_floor should be \"debias\", \"default\", or a
+      "local option lambda1_floor should be \"debias\", \"classic\", or a
        single nonnegative number."))
   }
   # local.bias.correction: "none" (default) or "plugin" (analytic plug-in
