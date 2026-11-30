@@ -768,7 +768,8 @@ Estimation options:
       chi-square statistic, Browne's residual-based (NT, model-based)
       test statistic (also known as the reweighted least-squares (RLS)
       statistic) is computed, as its type I error rates are much closer
-      to the nominal level. With incomplete data (\code{missing = "ml"}),
+      to the nominal level. With incomplete data (\code{missing = "ml"};
+      also for two-level data),
       the sample-based version (\code{"browne.residual.nt"}) is used
       instead (since 0.7-4), where the covariance matrix of the sample
       statistics is based on the observed information of the saturated

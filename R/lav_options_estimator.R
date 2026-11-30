@@ -91,10 +91,15 @@ lav_options_est_ml <- function(opt) {
         #   instead (as does estimator = "GLS"), which needs complete
         #   data and joint (non-conditional.x) moments
         # - two-level data (since 0.7-4): the NT model-based version
-        #   (also with conditional.x = TRUE)
+        #   (also with conditional.x = TRUE); with incomplete data, the
+        #   sample-based version (as for single-level data, see below)
         if (isTRUE(opt$.multilevel)) {
           if (!isTRUE(opt$.sampling.weights)) {
-            opt$test <- c("standard", "browne.residual.nt.model")
+            if (opt$missing %in% c("ml", "ml.x")) {
+              opt$test <- c("standard", "browne.residual.nt")
+            } else {
+              opt$test <- c("standard", "browne.residual.nt.model")
+            }
           }
         } else if (opt$missing != "pairwise") {
           if (isTRUE(opt$.sampling.weights)) {

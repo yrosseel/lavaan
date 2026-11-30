@@ -85,13 +85,8 @@ lav_test_browne <- function(lavobject = NULL,
   #   the observed information and the sandwich, evaluated at the
   #   model-implied moments, also reflect the misfit of the model: these
   #   versions are conservative, and have (much) less power
+  # (two-level data: the same logic, see lav_test_browne_2l() below)
   incomplete_flag <- lavdata@missing != "listwise"
-  if (incomplete_flag && !model_based && lavdata@nlevels > 1L) {
-    lav_msg_stop(gettext("the sample-based version of Browne's residual test
-      is not available when data is incomplete in the two-level setting;
-      please use the model-based version instead (e.g., test =
-      \"browne.residual.nt.model\")."))
-  }
   if (lavdata@nlevels > 1L) {
     # two-level data: see lav_test_browne_2l() below
     tmp <- lav_test_browne_2l(

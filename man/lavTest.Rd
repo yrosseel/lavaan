@@ -18,7 +18,8 @@ the model.}
     If \code{"Browne.residual.nt"} is included, Browne's residual-based
     test statistic using normal theory is computed. With incomplete data
     (\code{missing = "ml"}, \code{"two.stage"} or
-    \code{"robust.two.stage"}), the covariance matrix of the sample
+    \code{"robust.two.stage"}; also for two-level data with
+    \code{missing = "ml"}), the covariance matrix of the sample
     statistics (Gamma) of these two tests is the covariance matrix of the
     saturated (EM) estimates, evaluated at these estimates: the inverse of
     the observed information of the saturated model for the
