@@ -16,7 +16,19 @@ the model.}
     is computed. If \code{"Browne.residual.adf"} is included,
     Browne's residual-based test statistic using ADF theory is computed.
     If \code{"Browne.residual.nt"} is included, Browne's residual-based
-    test statistic using normal theory is computed.
+    test statistic using normal theory is computed. With incomplete data
+    (\code{missing = "ml"}, \code{"two.stage"} or
+    \code{"robust.two.stage"}), the covariance matrix of the sample
+    statistics (Gamma) of these two tests is the covariance matrix of the
+    saturated (EM) estimates, evaluated at these estimates: the inverse of
+    the observed information of the saturated model for the
+    normal-theory version, and the sandwich version (which is robust
+    against non-normality, and reflects the sampling weights, if any) for
+    the ADF version. The model-based versions
+    (\code{"Browne.residual.nt.model"} and
+    \code{"Browne.residual.adf.model"}) evaluate Gamma at the
+    model-implied moments; with incomplete data, they are conservative and
+    have less power.
     If \code{"Satorra.Bentler"} is included, a Satorra-Bentler scaled test
     statistic is computed. If \code{"Yuan.Bentler"} is included,
     a Yuan-Bentler scaled test statistic is computed.

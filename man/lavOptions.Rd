@@ -768,7 +768,13 @@ Estimation options:
       chi-square statistic, Browne's residual-based (NT, model-based)
       test statistic (also known as the reweighted least-squares (RLS)
       statistic) is computed, as its type I error rates are much closer
-      to the nominal level. With sampling weights, the ADF version
+      to the nominal level. With incomplete data (\code{missing = "ml"}),
+      the sample-based version (\code{"browne.residual.nt"}) is used
+      instead (since 0.7-4), where the covariance matrix of the sample
+      statistics is based on the observed information of the saturated
+      model, evaluated at the saturated estimates: with incomplete data,
+      the model-based version is conservative and has less power.
+      With sampling weights, the ADF version
       (\code{"browne.residual.adf"}) is used instead; for two-level
       data, the NT model-based version is available since 0.7-4 (also
       with \code{conditional_x = TRUE}); in a few other settings where no

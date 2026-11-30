@@ -101,6 +101,13 @@ lav_options_est_ml <- function(opt) {
             if (opt$missing == "listwise" && !isTRUE(opt$conditional.x)) {
               opt$test <- c("standard", "browne.residual.adf")
             }
+          } else if (opt$missing %in% c("ml", "ml.x", "two.stage",
+                                        "robust.two.stage")) {
+            # incomplete data: the sample-based version (the observed
+            # information of the saturated model, at the saturated
+            # estimates); the model-based version is conservative and
+            # has less power with incomplete data
+            opt$test <- c("standard", "browne.residual.nt")
           } else {
             opt$test <- c("standard", "browne.residual.nt.model")
           }
@@ -671,6 +678,20 @@ lav_options_est_mml <- function(opt) {
   opt
 }
 
+# the default (Browne residual-based) test statistic of the noniterative
+# estimators (IV, JS/JSA, MGM) with two-stage missing data: the sample-based
+# versions, where Gamma is the covariance matrix of the saturated (EM)
+# estimates that is also used for the standard errors: the inverted
+# observed information of the saturated model (two.stage: nt), or the
+# sandwich (robust.two.stage -- also if sampling weights are used --: adf)
+lav_options_browne_two_stage <- function(opt) {
+  if (identical(opt$missing, "robust.two.stage")) {
+    "browne.residual.adf"
+  } else {
+    "browne.residual.nt"
+  }
+}
+
 lav_options_est_fabin <- function(opt) {
   # FABIN, MULTIPLE-GROUP-METHOD (MGM), BENTLER1982, ...           ####
   # experimental, for cfa or sam only
@@ -726,8 +747,7 @@ lav_options_est_fabin <- function(opt) {
   }
   # test: for MGM only the Browne residual tests are meaningful; the
   # default is the normal-theory version (as for the IV/JS estimators).
-  # With missing data the sample-based version is not available, so use
-  # the model-based variant.
+  # With two-stage missing data: see lav_options_browne_two_stage()
   if (mgm_flag) {
     # test = "standard" (eg inherited from a parent sam() call, where the
     # measurement blocks receive the resolved options of the joint model)
@@ -736,7 +756,7 @@ lav_options_est_fabin <- function(opt) {
     if ((length(opt$test) == 1L &&
          any(opt$test == c("default", "standard"))) || two_stage) {
       opt$test <- if (two_stage) {
-        "browne.residual.nt.model"
+        lav_options_browne_two_stage(opt)
       } else if (isTRUE(opt$.sampling.weights) &&
                  !identical(tolower(opt$estimator.args[["mgm_gamma"]]),
                             "nt")) {
@@ -992,11 +1012,10 @@ lav_options_est_js <- function(opt) {
   }
   # test: only the Browne residual tests are meaningful for this estimator;
   # the default is the normal-theory version (as for the IV estimator).
-  # With missing data the sample-based version is not available, so use the
-  # model-based variant.
+  # With two-stage missing data: see lav_options_browne_two_stage()
   if ((length(opt$test) == 1L && opt$test == "default") || two_stage) {
     opt$test <- if (two_stage) {
-      "browne.residual.nt.model"
+      lav_options_browne_two_stage(opt)
     } else {
       "browne.residual.nt" # sample-based (also for the baseline)
     }
@@ -1233,8 +1252,8 @@ lav_options_est_iv <- function(opt) {
     opt$bounds <- "standard"
   }
   # test (the general two.stage handling forces satorra.bentler; reset to the
-  # IV default Browne residual test). With missing data the sample-based
-  # version is not available, so use the model-based variant.
+  # IV default Browne residual test). With two-stage missing data: see
+  # lav_options_browne_two_stage()
   if ((length(opt$test) == 1L && opt$test == "default") || two_stage) {
     if (opt$.categorical) {
       opt$test <- if (two_stage) {
@@ -1244,7 +1263,7 @@ lav_options_est_iv <- function(opt) {
       }
     } else {
       opt$test <- if (two_stage) {
-        "browne.residual.nt.model"
+        lav_options_browne_two_stage(opt)
       } else if (iv_adf) {
         "browne.residual.adf" # ADF Gamma (sampling weights, se = "robust")
       } else {

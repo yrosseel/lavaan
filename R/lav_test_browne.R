@@ -75,10 +75,22 @@ lav_test_browne <- function(lavobject = NULL,
     lav_msg_stop(gettext("Browne's residual test is not available when
       missing = \"pairwise\"."))
   }
-  if (lavdata@missing != "listwise" && !model_based) {
+  # incomplete data (missing = "ml", "two.stage", ...): Gamma is the
+  # covariance matrix of the saturated (EM) estimates, based on the
+  # missing-data information of the saturated model: the inverted observed
+  # information (nt), or the sandwich (adf), evaluated
+  # - at the saturated estimates (the sample-based versions; this is the
+  #   matrix that is used for the two-stage standard errors), or
+  # - at the model-implied moments (the model-based versions); note that
+  #   the observed information and the sandwich, evaluated at the
+  #   model-implied moments, also reflect the misfit of the model: these
+  #   versions are conservative, and have (much) less power
+  incomplete_flag <- lavdata@missing != "listwise"
+  if (incomplete_flag && !model_based && lavdata@nlevels > 1L) {
     lav_msg_stop(gettext("the sample-based version of Browne's residual test
-      is not available when data is incomplete; please use the model-based
-      version instead (e.g., test = \"browne.residual.nt.model\")."))
+      is not available when data is incomplete in the two-level setting;
+      please use the model-based version instead (e.g., test =
+      \"browne.residual.nt.model\")."))
   }
   if (lavdata@nlevels > 1L) {
     # two-level data: see lav_test_browne_2l() below
@@ -143,7 +155,10 @@ lav_test_browne <- function(lavobject = NULL,
     # model-implied moments (before 0.7-1, browne.residual.adf.model
     # silently returned the sample-based statistic whenever a NACOV
     # was stored, e.g. for the (D)WLS-family estimators)
-    if (!model_based &&
+    # (not for incomplete data either: the stored NACOV of the two-stage
+    # least-squares estimators is only the sandwich if missing =
+    # "robust.two.stage")
+    if (!model_based && !incomplete_flag &&
         !is.null(lavsamplestats@NACOV[[1]]) &&
         !lavoptions$se == "robust.sem.nt") { # eg, estimator = "ULS"/"DWLS"
       gamma_1 <- lavsamplestats@NACOV
@@ -155,7 +170,8 @@ lav_test_browne <- function(lavobject = NULL,
         }
         gamma_1 <- lav_object_gamma(lavobject,
           adf = TRUE,
-          model_based = model_based
+          model_based = model_based,
+          missing_sandwich = TRUE
         )
       } else {
         if (lavdata@data.type != "full") {
@@ -170,7 +186,8 @@ lav_test_browne <- function(lavobject = NULL,
           lavh1 = lavh1,
           lavimplied = lavimplied,
           adf = TRUE,
-          model_based = model_based
+          model_based = model_based,
+          missing_sandwich = TRUE
         )
       }
     }
@@ -179,7 +196,8 @@ lav_test_browne <- function(lavobject = NULL,
     if (!is.null(lavobject)) {
       gamma_1 <- lav_object_gamma(lavobject,
         adf = FALSE,
-        model_based = model_based
+        model_based = model_based,
+        missing_sandwich = FALSE
       )
     } else {
       gamma_1 <- lav_object_gamma(
@@ -190,7 +208,8 @@ lav_test_browne <- function(lavobject = NULL,
         lavh1 = lavh1,
         lavimplied = lavimplied,
         adf = FALSE,
-        model_based = model_based
+        model_based = model_based,
+        missing_sandwich = FALSE
       )
     }
   }

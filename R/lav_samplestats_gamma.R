@@ -153,7 +153,8 @@ lav_object_gamma <- function(lavobject = NULL,
                              lavimplied = NULL,
                              # other options
                              adf = TRUE, model_based = FALSE,
-                             mplus_wls = NULL) {
+                             mplus_wls = NULL,
+                             missing_sandwich = NULL) {
   # extract slots
   if (!is.null(lavobject)) {
     lavdata <- lavobject@Data
@@ -290,8 +291,13 @@ lav_object_gamma <- function(lavobject = NULL,
   # fit-time NACOV of the two.stage least-squares estimators and the
   # two-stage robust vcov machinery.
   if (!missing %in% c("listwise", "pairwise")) {
+    # missing_sandwich = TRUE/FALSE: the caller decides (Browne's residual
+    # tests: the adf version is the sandwich, the nt version is the
+    # inverted observed information, whatever the missing= option)
     sandwich <- adf
-    if (missing == "two.stage") {
+    if (is.logical(missing_sandwich) && length(missing_sandwich) == 1L) {
+      sandwich <- missing_sandwich
+    } else if (missing == "two.stage") {
       sandwich <- FALSE
     } else if (missing == "robust.two.stage") {
       sandwich <- TRUE
