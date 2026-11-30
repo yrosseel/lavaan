@@ -42,7 +42,9 @@ lav_sam_step2 <- function(step1 = NULL, fit = NULL,
   gamma_flag <- (sam_method %in% c("local", "fsr", "cfsr") &&
                  !is.null(step1$Gamma.eta[[1]]))
 
-  lv_names <- unique(unlist(fit@pta$vnames$lv.regular))
+  # (including the composites)
+  lv_names <- unique(unlist(c(fit@pta$vnames$lv.regular,
+                              fit@pta$vnames$lv.composite)))
 
   # adjust options
   lavoptions_pa <- lavoptions
@@ -288,9 +290,13 @@ lav_sam_step2 <- function(step1 = NULL, fit = NULL,
     pts$free[!pts$id %in% reg_idx & pts$free > 0L] <- 0L
 
     # but free up residual variances if fixed (eg std.lv = TRUE) (new in 0.6-20)
+    # (not the variances of the composites: they are a function of the
+    #  weights)
     var_idx <- reg_idx[which(pt_1$free[reg_idx] == 0L &
                              pt_1$user[reg_idx] != 1L &
-                             pt_1$op[reg_idx] == "~~")] # FIXME: more?
+                             pt_1$op[reg_idx] == "~~" &
+                             !pt_1$lhs[reg_idx] %in%
+                               unlist(lavpta$vnames$lv.composite))] # FIXME: more?
     pts$free[var_idx] <- max(pts$free) + seq_along(var_idx)
     # reset any stale bounds (a fixed parameter has lower == its fixed
     # value whenever the partable carries bounds columns; see the same

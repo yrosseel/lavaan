@@ -19,14 +19,6 @@ lav_sam_step0 <- function(cmd = "sem", model = NULL, data = NULL,
     model = model, dotdotdot_parser = useparser
   )
 
-  # composites (<~) have no reflective measurement model, so there is no
-  # measurement block that step 1 could estimate in isolation
-  if (any(flat_model$op == "<~")) {
-    lav_msg_stop(gettext(
-      "composites (defined by the <~ operator) are not supported by the
-       SAM approach (yet); consider using sem() instead."))
-  }
-
   # correlation structures are not supported by the SAM machinery (yet)
   if (isTRUE(dotdotdot$correlation) ||
       is.character(dotdotdot$correlation)) {

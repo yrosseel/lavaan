@@ -198,7 +198,8 @@ lav_pt_ndat <- function(partable) {
     # composites?
     if (composites) {
       ov_cind <- lav_pt_vnames(partable, "ov.cind", block = b)
-      covar_idx <- which(partable$op == "~~" &
+      covar_idx <- which(partable$block == b &
+                         partable$op == "~~" &
                          partable$lhs %in% ov_cind &
                          partable$rhs %in% ov_cind &
                          partable$free == 0L)

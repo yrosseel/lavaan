@@ -109,7 +109,9 @@ lav_sam_step1 <- function(cmd = "sem", mm_list = NULL, mm_args = list(),
   }
 
   # do we have at least 1 'regular' (measured) latent variable?
-  lv_names <- unique(unlist(fit@pta$vnames$lv.regular))
+  # (or composites, see lav_sam_get_mmlist())
+  lv_names <- unique(unlist(c(fit@pta$vnames$lv.regular,
+                              fit@pta$vnames$lv.composite)))
   if (length(lv_names) == 0L) {
     lav_msg_warn(gettext("structural model does not contain any (measured)
                           latent variables; consider using sem() instead"))
@@ -268,6 +270,15 @@ lav_sam_step1 <- function(cmd = "sem", mm_list = NULL, mm_args = list(),
     ptm$est <- NULL
     ptm$se <- NULL
     block_mm_idx[[mm]] <- mm_idx
+
+    # composites (<~): not supported by the noniterative estimators
+    if (any(ptm$op == "<~") &&
+        toupper(slot_options_mm$estimator) %in% lav_sam_noniter_estimators) {
+      lav_msg_stop(gettextf(
+        "estimator %s (in mm_args) is not available for a measurement block
+         with composites (defined by the <~ operator).",
+        toupper(slot_options_mm$estimator)))
+    }
 
     # check for categorical in PTM in this mm-block
     # (a fully continuous block is also fitted with conditional.x = TRUE

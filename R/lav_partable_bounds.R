@@ -563,6 +563,13 @@ lav_pt_add_bounds <- function(partable = NULL,
           partable$op == "~~" &
           partable$lhs == this_rhs &
           partable$lhs == partable$rhs)
+        # composites (<~): the variance of a composite is a function of
+        # its weights (it is not bounded by the variance of the first
+        # indicator): no bounds for its covariances
+        if (any(c(this_lhs, this_rhs) %in% lavpta$vnames$lv.composite[[b]])) {
+          next
+        }
+
         # upper bounds
         lhs_upper <- upper_auto[lhs_var_idx]
         rhs_upper <- upper_auto[rhs_var_idx]

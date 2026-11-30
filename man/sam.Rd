@@ -65,7 +65,18 @@ sam(model = NULL, data = NULL, aux = NULL, cmd = "sem", se = "twostep",
      Each element of the list should
      be either a single name of a latent variable, or a vector of latent
      variable names.  If omitted, a separate measurement
-     block is used for each latent variable.}
+     block is used for each latent variable. Composites (defined by the
+     \code{<~} operator) are joined in a single measurement block: a
+     measurement block with a single composite is not identified (the
+     weights are only identified by the covariances between the indicators
+     of the composite and the other variables in the block). If the model
+     contains a single composite, use \code{mm_list} to join the
+     composite and (at least) one latent variable in the same measurement
+     block. In the structural part, a composite is an observed variable
+     (a weighted sum of its indicators, without measurement error).
+     Composites are not available (yet) for \code{sam_method = "cfsr"},
+     in combination with latent interaction terms, or if a noniterative
+     estimator is used for their measurement block.}
 \item{mm_args}{List. Optional arguments for the fitting
     function(s) of the measurement block(s) only. See \code{\link{lavOptions}}
     for a complete list. The measurement blocks may also be estimated by a

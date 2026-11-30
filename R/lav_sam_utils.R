@@ -2129,6 +2129,24 @@ lav_sam_get_mmlist <- function(lavobject) {
     membership <- lav_graph_get_connected_nodes(cc)
 
     out <- split(names_1, names_1[membership])
+
+    # composites (<~): a measurement block with a single composite is not
+    # identified (the weights are only identified by the covariances of
+    # the indicators of the composite with the other variables); all the
+    # composites are joined in a single measurement block
+    lv_comp <- lavpta$vnames$lv.composite[[b]]
+    if (length(lv_comp) > 0L) {
+      out <- lapply(out, function(x) x[!x %in% lv_comp])
+      out <- out[vapply(out, length, integer(1L)) > 0L]
+      if (length(lv_comp) == 1L) {
+        lav_msg_stop(gettextf(
+          "the model contains a single composite (%s): a measurement block
+           with a single composite is not identified; use the mm_list
+           argument to join the composite and (at least) one latent
+           variable in the same measurement block.", lv_comp))
+      }
+      out <- c(out, list(lv_comp))
+    }
     names(out) <- paste("block", seq_along(out), sep = "")
 
     mm_list[[b]] <- out

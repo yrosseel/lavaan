@@ -88,8 +88,8 @@ lav_pt_subset_mm <- function(pt_1 = NULL,
 
   # remove not-needed measurement models
   for (g in 1:nblocks) {
-    # indicators for latent variables we keep
-    ind_idx <- which(pt_1$op == "=~" &
+    # indicators for latent variables (and composites) we keep
+    ind_idx <- which(pt_1$op %in% c("=~", "<~") &
       pt_1$lhs %in% lv_names[[g]] &
       pt_1$block == block_values[g])
     ind <- pt_1$rhs[ind_idx]
@@ -491,7 +491,10 @@ lav_pt_subset_sm <- function(pt_1 = NULL,
   # eqs.names
   # eqs_x_names <- lavpta$vnames$eqs.x
   # eqs_y_names <- lavpta$vnames$eqs.y
-  lv_names <- lavpta$vnames$lv.regular
+  # (composites are part of the structural model too)
+  lv_names <- lapply(seq_len(lavpta$nblocks), function(b) {
+    c(lavpta$vnames$lv.regular[[b]], lavpta$vnames$lv.composite[[b]])
+  })
 
   # keep rows idx
   keep_idx <- integer(0L)
@@ -511,6 +514,14 @@ lav_pt_subset_sm <- function(pt_1 = NULL,
       lavpta$vnames$eqs.x[[g]],
       lavpta$vnames$eqs.y[[g]]
     ))
+    # the indicators of the composites (<~) belong to the measurement
+    # part, unless they appear in a regression themselves
+    ov_cind <- lavpta$vnames$ov.cind[[g]]
+    if (length(ov_cind) > 0L) {
+      reg_g <- which(pt_1$op == "~" & pt_1$block == block_values[g])
+      ov_cind <- ov_cind[!ov_cind %in% c(pt_1$lhs[reg_g], pt_1$rhs[reg_g])]
+      eqs_names <- eqs_names[!eqs_names %in% ov_cind]
+    }
     lv_struc <- lv_names[[g]]
     lv_ind <- lavpta$vnames$lv.ind[[g]]
     if (length(lv_ind) > 0L) {
@@ -772,6 +783,25 @@ lav_pt_subset_sm <- function(pt_1 = NULL,
   } # conditional.x
 
   # if free.fixed.var, free up all 'fixed (to unity)' variances
+  # composites (<~): in the structural part, a composite is an observed
+  # variable, and its (residual) variance is a free parameter; in the full
+  # model, this variance is a function of the weights (user = 3: it is not
+  # a parameter of the full model)
+  comp_var_idx <- which(pt_1$op == "~~" & pt_1$lhs == pt_1$rhs &
+                        pt_1$free == 0L & pt_1$user == 0L &
+                        pt_1$lhs %in% unlist(lavpta$vnames$lv.composite))
+  if (length(comp_var_idx) > 0L) {
+    pt_1$free[comp_var_idx] <- max(pt_1$free) + seq_along(comp_var_idx)
+    pt_1$ustart[comp_var_idx] <- as.numeric(NA)
+    pt_1$user[comp_var_idx] <- 3L
+    if (!is.null(pt_1$lower)) {
+      pt_1$lower[comp_var_idx] <- -Inf
+    }
+    if (!is.null(pt_1$upper)) {
+      pt_1$upper[comp_var_idx] <- +Inf
+    }
+  }
+
   if (free_fixed_var) {
     fixed_var_idx <- which(pt_1$op == "~~" & pt_1$lhs == pt_1$rhs &
                        pt_1$free == 0 & pt_1$user == 0L & pt_1$ustart == 1)

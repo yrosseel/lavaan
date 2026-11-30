@@ -97,6 +97,18 @@ lav_sam_step1_local <- function(step1 = NULL, fit = NULL, y = NULL,
   if (length(unlist(lavpta$vnames$lv.ind)) > 0L) {
     lv_higherorder_flag <- TRUE
   }
+  # composites (<~): see lav_sam_comp_mm()
+  lv_composite_flag <- length(unlist(lavpta$vnames$lv.composite)) > 0L
+  if (lv_composite_flag && lv_interaction_flag) {
+    lav_msg_stop(gettext(
+      "SAM + lv interactions do not work (yet) if the model contains
+       composites (defined by the <~ operator)."))
+  }
+  if (lv_composite_flag && !sam_method %in% c("local", "fsr")) {
+    lav_msg_stop(gettextf(
+      "sam_method = \"%s\" is not available (yet) if the model contains
+       composites (defined by the <~ operator).", sam_method))
+  }
 
   if (lav_verbose()) {
     cat("Constructing the mapping matrix using the ",
@@ -161,7 +173,27 @@ lav_sam_step1_local <- function(step1 = NULL, fit = NULL, y = NULL,
   # handle dummy's + higher-order + rank-deficient
   lsam_analytic_flag <- rep(TRUE, nblocks)
   l_veta <- vector("list", length = nblocks)
+  comp_list <- vector("list", length = nblocks)
   for (b in seq_len(nblocks)) {
+    # composites: a composite is an exact (error-free) function of its
+    # indicators; replace the (empty) columns of LAMBDA by the implied
+    # loadings, and set the THETA (and NU) elements of the indicators of
+    # the composites to zero (as for the observed variables that are
+    # involved in the structural part)
+    if (lv_composite_flag) {
+      comp_list[[b]] <- lav_sam_comp_mm(
+        lavmodel = lavmodel_tmp, lavpta = lavpta, b = b,
+        mm_lambda = mm_lambda[[b]], mm_theta = mm_theta[[b]]
+      )
+      if (!is.null(comp_list[[b]])) {
+        mm_lambda[[b]] <- comp_list[[b]]$lambda
+        mm_theta[[b]] <- comp_list[[b]]$theta
+        if (fit@Model@meanstructure) {
+          mm_nu[[b]][comp_list[[b]]$ov_idx, 1] <- 0
+        }
+      }
+    }
+
     # new in 0.6-10: check if any indicators are also involved
     # in the structural part; if so, set THETA row/col to zero
     # and make sure LAMBDA element is correctly set
@@ -354,7 +386,21 @@ lav_sam_step1_local <- function(step1 = NULL, fit = NULL, y = NULL,
     if (length(lavpta$vidx$lv.interaction[[b]]) > 0L) {
       this_lambda <- this_lambda[, -lavpta$vidx$lv.interaction[[b]]]
     }
-    if (lsam_analytic_flag[b]) {
+    if (lsam_analytic_flag[b] && !is.null(comp_list[[b]])) {
+      # composites: the rows of the mapping matrix are the weights; the
+      # rows of the other variables only involve their own indicators
+      cmp <- comp_list[[b]]
+      mb <- matrix(0, ncol(this_lambda), nrow(this_lambda))
+      if (length(cmp$lv_idx) < ncol(this_lambda)) {
+        mb[-cmp$lv_idx, -cmp$ov_idx] <- lav_sam_mapping_mat(
+          mm_lambda = this_lambda[-cmp$ov_idx, -cmp$lv_idx, drop = FALSE],
+          mm_theta = mm_theta[[b]][-cmp$ov_idx, -cmp$ov_idx, drop = FALSE],
+          s = cov_1[-cmp$ov_idx, -cmp$ov_idx, drop = FALSE],
+          method = local_m_method
+        )
+      }
+      mb[cmp$lv_idx, ] <- t(cmp$wmat)
+    } else if (lsam_analytic_flag[b]) {
       mb <- lav_sam_mapping_mat(
         mm_lambda = this_lambda,
         mm_theta = mm_theta[[b]],
@@ -388,6 +434,16 @@ lav_sam_step1_local <- function(step1 = NULL, fit = NULL, y = NULL,
     if (length(dummy_ov_idx)) {
       mb[dummy_lv_idx, ] <- 0
       mb[cbind(dummy_lv_idx, dummy_ov_idx)] <- 1
+    }
+
+    # from here on, the composites are treated as the observed variables
+    # of the structural part (no measurement error, never rescaled)
+    if (!is.null(comp_list[[b]])) {
+      comp_lv_idx <- comp_list[[b]]$lv_idx
+      if (lv_higherorder_flag) {
+        comp_lv_idx <- match(lv_names_b[comp_lv_idx], lv_names1)
+      }
+      dummy_lv_idx <- c(dummy_lv_idx, comp_lv_idx)
     }
 
     # here, we remove the lv.interaction row(s) from Mb
@@ -834,6 +890,42 @@ lav_sam_step1_local <- function(step1 = NULL, fit = NULL, y = NULL,
 }
 
 
+# composites (<~) in the local SAM approach. A composite is an exact
+# function of its indicators (C = w'x), so that
+#  - its row in the mapping matrix M contains the weights (w'),
+#  - there is no measurement error to remove: the THETA elements of its
+#    indicators are set to zero (in the lavaan representation, they hold the
+#    (co)variances of the indicators of the composite: the T matrix),
+#  - the loadings that are implied for its indicators are T w (w'Tw)^-1
+#    (so that M %*% LAMBDA = I).
+# Returns NULL if block b has no composites; otherwise a list with the
+# indices of the composites (lv_idx, the columns of LAMBDA) and of their
+# indicators (ov_idx), the weights (wmat, a column per composite), and the
+# adapted LAMBDA and THETA matrices
+lav_sam_comp_mm <- function(lavmodel = NULL, lavpta = NULL, b = 1L,
+                            mm_lambda = NULL, mm_theta = NULL) {
+  lv_idx <- lavpta$vidx$lv.composite[[b]]
+  if (length(lv_idx) == 0L) {
+    return(NULL)
+  }
+  mm_in_block <- seq_len(lavmodel@nmat[b]) + cumsum(c(0, lavmodel@nmat))[b]
+  wmat_idx <- mm_in_block[names(lavmodel@GLIST)[mm_in_block] == "wmat"]
+  wmat <- lavmodel@GLIST[[wmat_idx]][, lv_idx, drop = FALSE]
+  ov_idx <- which(rowSums(wmat != 0) > 0L)
+  tmat <- mm_theta[ov_idx, ov_idx, drop = FALSE]
+  w_c <- wmat[ov_idx, , drop = FALSE]
+  wtw <- t(w_c) %*% tmat %*% w_c
+  lambda_c <- try(tmat %*% w_c %*% solve(wtw), silent = TRUE)
+  if (inherits(lambda_c, "try-error")) {
+    lambda_c <- tmat %*% w_c %*% MASS::ginv(wtw)
+  }
+  mm_lambda[ov_idx, lv_idx] <- lambda_c
+  mm_theta[ov_idx, ] <- 0
+  mm_theta[, ov_idx] <- 0
+  list(lv_idx = lv_idx, ov_idx = ov_idx, wmat = wmat,
+       lambda = mm_lambda, theta = mm_theta)
+}
+
 # the noniterative estimators (for the measurement blocks, see mm_args) with
 # an influence function of their own: the jacobian of the complete
 # estimation map over the sample moments (see lav_noniter_influence()); the
@@ -977,7 +1069,8 @@ lav_sam_meas_keep_idx <- function(pt_1, ov_names, lavmodel, lv_ind,
     dedup_key <- pt_1$free
   }
   dup <- duplicated(dedup_key)
-  lambda_idx <- which(pt_1$op == "=~" & pt_1$free > 0L & !dup)
+  # (including the weights of the composites)
+  lambda_idx <- which(pt_1$op %in% c("=~", "<~") & pt_1$free > 0L & !dup)
   theta_idx  <- which(pt_1$op == "~~" & pt_1$free > 0L & !dup &
                       pt_1$lhs %in% ov_names & pt_1$rhs %in% ov_names)
   nu_idx <- integer(0L)
@@ -1463,7 +1556,11 @@ lav_sam_step1_local_jac <- function(step1 = NULL, fit = NULL, p_only = FALSE,
       #     observed/ADF Gamma it is later sandwiched with in Gamma.eta =
       #     JAC . Gamma . JAC'. So local MUST use observed (do not "unify" this
       #     with the twostep.robust choice).
-      if (p_only && fit@Options$information[1] == "expected") {
+      # (a block with composites: always OBSERVED; the covariances of the
+      # indicators of the composites are fixed to their sample values, and
+      # the expected information does not give the influence of the weights)
+      if (p_only && fit@Options$information[1] == "expected" &&
+          !any(fit_mm_block@ParTable$op == "<~")) {
         mm_inv_observed <- lavTech(lav_sam_block_unbound(fit_mm_block),
                                    "inverted.information.expected")
       } else {
@@ -2186,7 +2283,11 @@ lav_sam_step1_local_jac_mg <- function(step1 = NULL, fit = NULL,
       # (p_only; Yuan & Chan asymptotic sandwich, honoring the information
       # option), OBSERVED for se = "local"/"ij" (infinitesimal jackknife =
       # empirical sandwich, coherent with the observed/ADF Gamma).
-      if (p_only && fit@Options$information[1] == "expected") {
+      # (a block with composites: always OBSERVED; the covariances of the
+      # indicators of the composites are fixed to their sample values, and
+      # the expected information does not give the influence of the weights)
+      if (p_only && fit@Options$information[1] == "expected" &&
+          !any(fit_mm_block@ParTable$op == "<~")) {
         mm_inv_observed <- lavTech(lav_sam_block_unbound(fit_mm_block),
                                    "inverted.information.expected")
       } else {
