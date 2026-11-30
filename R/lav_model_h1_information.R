@@ -352,7 +352,10 @@ lav_model_h1_info_ed <- function(what = "expected",
               correlation   = cor_reduced
             )
           } else {
+            # sample_cov is only used if the inverse is not available
+            # (sample.icov = FALSE, e.g., estimator IV)
             a1[[g]] <- lav_mvn_h1_info_expected(
+              sample_cov     = lavsamplestats@cov[[g]],
               sample_cov_inv = lavsamplestats@icov[[g]],
               x_idx          = lavsamplestats@x.idx[[g]],
               meanstructure  = lavmodel@meanstructure,
