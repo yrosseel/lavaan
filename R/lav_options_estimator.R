@@ -1018,7 +1018,12 @@ lav_options_est_js <- function(opt) {
   # test: only the Browne residual tests are meaningful for this estimator;
   # the default is the normal-theory version (as for the IV estimator).
   # With two-stage missing data: see lav_options_browne_two_stage()
-  if ((length(opt$test) == 1L && opt$test == "default") || two_stage) {
+  # test = "standard" (eg inherited from a parent sam() call, where the
+  # measurement blocks receive the resolved options of the joint model) is
+  # treated as the default: the browne test IS the standard test for this
+  # estimator (as for MGM)
+  if ((length(opt$test) == 1L &&
+       any(opt$test == c("default", "standard"))) || two_stage) {
     opt$test <- if (two_stage) {
       lav_options_browne_two_stage(opt)
     } else {

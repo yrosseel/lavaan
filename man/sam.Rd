@@ -68,13 +68,18 @@ sam(model = NULL, data = NULL, aux = NULL, cmd = "sem", se = "twostep",
      block is used for each latent variable.}
 \item{mm_args}{List. Optional arguments for the fitting
     function(s) of the measurement block(s) only. See \code{\link{lavOptions}}
-    for a complete list. The measurement blocks may also be estimated by the
-    noniterative MGM estimator (\code{mm.args = list(estimator = "MGM")};
+    for a complete list. The measurement blocks may also be estimated by a
+    noniterative estimator (\code{"IV"}, \code{"JS"}, \code{"JSA"} or
+    \code{"MGM"}; eg \code{mm_args = list(estimator = "MGM")}; MGM:
     continuous, single-level data only): the two-step corrected standard
     errors (for both \code{sam_method = "local"} and \code{"global"}) then
-    use the robust (Yuan-Chan) correction with the MGM influence matrix,
-    and \code{se = "twostep"} is silently upgraded to
-    \code{"twostep.robust"}; \code{se = "local"} is available as well.}
+    use the robust (Yuan-Chan) correction with the influence matrix of the
+    estimator (the jacobian of the estimates with respect to the sample
+    moments), and \code{se = "twostep"} is silently upgraded to
+    \code{"twostep.robust"}; \code{se = "local"} is available as well.
+    If a noniterative estimator is given as a common option
+    (eg \code{estimator = "IV"}), it is used for the measurement blocks
+    only (as if it was given in \code{mm_args}).}
 \item{struc_args}{List. Optional arguments for the fitting function of the
     structural part only. See \code{\link{lavOptions}} for a complete list.
     The values are processed as in \code{\link{lavaan}} (aliases such as

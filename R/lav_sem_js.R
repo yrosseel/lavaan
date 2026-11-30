@@ -269,93 +269,12 @@ lav_sem_js_vcov <- function(lavmodel = NULL, lavsamplestats = NULL,
                             lavoptions = NULL, lavpartable = NULL,
                             lavimplied = NULL,
                             lavh1 = NULL, lavdata = NULL, eqs = NULL) {
-  lavpta <- lav_pt_attributes(lavpartable)
-  lavpartable <- lav_pt_set_cache(lavpartable, lavpta)
-  aggregated <- identical(lavoptions$estimator, "JSA")
-
-  # directed versus undirected (free) parameters
-  undirected_idx <- which(lavpartable$free > 0L &
-    !duplicated(lavpartable$free) &
-    lavpartable$op == "~~")
-  directed_idx <- which(lavpartable$free > 0L &
-    !duplicated(lavpartable$free) &
-    lavpartable$op %in% c("=~", "~", "~1"))
-  free_directed_idx <- unique(lavpartable$free[directed_idx])
-  free_undirected_idx <- unique(lavpartable$free[undirected_idx])
-
-  if (is.null(eqs)) {
-    eqs <- lav_model_find_iv(lavmodel = lavmodel, lavpartable = lavpartable)
-  }
-
-  # Jacobian of the complete estimation map over the stacked moments:
-  # analytic (default) or numerical
-  js_jacobian <- tolower(lavoptions$estimator.args[["js_jacobian"]])
-  if (length(js_jacobian) == 0L) {
-    js_jacobian <- "analytic"
-  }
-  jac <- NULL
-  if (js_jacobian == "analytic") {
-    jac <- try(
-      lav_sem_js_jacobian(
-        lavmodel = lavmodel, lavsamplestats = lavsamplestats,
-        lavoptions = lavoptions, lavpartable = lavpartable,
-        lavh1 = lavh1, eqs = eqs
-      ),
-      silent = TRUE
-    )
-    # NULL = configuration not covered (silent, intended); "[JS]"-prefixed
-    # stops = data-dependent conditions the analytic path cannot handle
-    # (silent as well); anything else is an unexpected failure -- fall
-    # back to the numerical Jacobian, but say so
-    if (inherits(jac, "try-error")) {
-      msg <- conditionMessage(attr(jac, "condition"))
-      if (!grepl("[JS]", msg, fixed = TRUE)) {
-        lav_msg_warn(gettextf(
-          "[JS] analytic Jacobian failed (%s); falling back to the
-           numerical Jacobian.", msg))
-      }
-      jac <- NULL
-    }
-  }
-  if (is.null(jac)) {
-    vec0 <- lav_implied_to_vec(
-      implied = lavh1$implied, lavmodel = lavmodel, drop_list = TRUE
-    )
-    # the truncation multipliers of the barrier are frozen at their
-    # values at the estimates (the standard errors condition on them)
-    eqs_lam <- eqs
-    if (!any(vapply(unlist(eqs, recursive = FALSE), function(eq) {
-          !is.null(eq$js_lambda)
-        }, logical(1L)))) {
-      eqs_lam <- attr(lav_sem_js_estimate(
-        vec = NULL, eqs = eqs,
-        lavmodel = lavmodel, lavpartable = lavpartable,
-        lavsamplestats = lavsamplestats, lavh1 = lavh1,
-        lavoptions = lavoptions,
-        free_directed_idx = free_directed_idx,
-        free_undirected_idx = free_undirected_idx,
-        aggregated = aggregated
-      ), "eqs")
-    }
-    lambda_frozen <- lav_sem_js_lambda_frozen(eqs_lam)
-    # r = 2 Richardson extrapolation is accurate to ~1e-6 relative here
-    # and halves the number of map evaluations (the map itself is smooth)
-    jac <- numDeriv::jacobian(
-      func = function(v) {
-        as.numeric(lav_sem_js_estimate(
-          vec = v, eqs = eqs,
-          lavmodel = lavmodel, lavpartable = lavpartable,
-          lavsamplestats = lavsamplestats, lavh1 = lavh1,
-          lavoptions = lavoptions,
-          free_directed_idx = free_directed_idx,
-          free_undirected_idx = free_undirected_idx,
-          aggregated = aggregated,
-          lambda_frozen = lambda_frozen
-        ))
-      },
-      x = vec0, method.args = list(r = 2L)
-    )
-  }
+  # Jacobian of the complete estimation map over the stacked moments
+  jac <- lav_sem_js_jac(
+    lavmodel = lavmodel, lavsamplestats = lavsamplestats,
+    lavoptions = lavoptions, lavpartable = lavpartable,
+    lavh1 = lavh1, eqs = eqs
+  )
 
   # moment covariance: block-diagonal over the groups,
   # gamma_big = bdiag(Gamma_b / nobs_b)
@@ -452,6 +371,106 @@ lav_sem_js_vcov <- function(lavmodel = NULL, lavsamplestats = NULL,
   }
 
   vcov
+}
+
+# Jacobian of the complete JS/JSA estimation map over the stacked sample
+# moments (per block: mean if meanstructure, then vech(S)), in the compact
+# (nx.free) parameter space: analytic (js_jacobian = "analytic", the
+# default) or numerical. Used by the delta-method standard errors
+# (lav_sem_js_vcov) and by the sam() two-step corrections (see
+# lav_noniter_influence)
+lav_sem_js_jac <- function(lavmodel = NULL, lavsamplestats = NULL,
+                           lavoptions = NULL, lavpartable = NULL,
+                           lavh1 = NULL, eqs = NULL) {
+  lavpta <- lav_pt_attributes(lavpartable)
+  lavpartable <- lav_pt_set_cache(lavpartable, lavpta)
+  aggregated <- identical(lavoptions$estimator, "JSA")
+
+  # directed versus undirected (free) parameters
+  undirected_idx <- which(lavpartable$free > 0L &
+    !duplicated(lavpartable$free) &
+    lavpartable$op == "~~")
+  directed_idx <- which(lavpartable$free > 0L &
+    !duplicated(lavpartable$free) &
+    lavpartable$op %in% c("=~", "~", "~1"))
+  free_directed_idx <- unique(lavpartable$free[directed_idx])
+  free_undirected_idx <- unique(lavpartable$free[undirected_idx])
+
+  if (is.null(eqs)) {
+    eqs <- lav_model_find_iv(lavmodel = lavmodel, lavpartable = lavpartable)
+  }
+
+  # Jacobian of the complete estimation map over the stacked moments:
+  # analytic (default) or numerical
+  js_jacobian <- tolower(lavoptions$estimator.args[["js_jacobian"]])
+  if (length(js_jacobian) == 0L) {
+    js_jacobian <- "analytic"
+  }
+  jac <- NULL
+  if (js_jacobian == "analytic") {
+    jac <- try(
+      lav_sem_js_jacobian(
+        lavmodel = lavmodel, lavsamplestats = lavsamplestats,
+        lavoptions = lavoptions, lavpartable = lavpartable,
+        lavh1 = lavh1, eqs = eqs
+      ),
+      silent = TRUE
+    )
+    # NULL = configuration not covered (silent, intended); "[JS]"-prefixed
+    # stops = data-dependent conditions the analytic path cannot handle
+    # (silent as well); anything else is an unexpected failure -- fall
+    # back to the numerical Jacobian, but say so
+    if (inherits(jac, "try-error")) {
+      msg <- conditionMessage(attr(jac, "condition"))
+      if (!grepl("[JS]", msg, fixed = TRUE)) {
+        lav_msg_warn(gettextf(
+          "[JS] analytic Jacobian failed (%s); falling back to the
+           numerical Jacobian.", msg))
+      }
+      jac <- NULL
+    }
+  }
+  if (is.null(jac)) {
+    vec0 <- lav_implied_to_vec(
+      implied = lavh1$implied, lavmodel = lavmodel, drop_list = TRUE
+    )
+    # the truncation multipliers of the barrier are frozen at their
+    # values at the estimates (the standard errors condition on them)
+    eqs_lam <- eqs
+    if (!any(vapply(unlist(eqs, recursive = FALSE), function(eq) {
+          !is.null(eq$js_lambda)
+        }, logical(1L)))) {
+      eqs_lam <- attr(lav_sem_js_estimate(
+        vec = NULL, eqs = eqs,
+        lavmodel = lavmodel, lavpartable = lavpartable,
+        lavsamplestats = lavsamplestats, lavh1 = lavh1,
+        lavoptions = lavoptions,
+        free_directed_idx = free_directed_idx,
+        free_undirected_idx = free_undirected_idx,
+        aggregated = aggregated
+      ), "eqs")
+    }
+    lambda_frozen <- lav_sem_js_lambda_frozen(eqs_lam)
+    # r = 2 Richardson extrapolation is accurate to ~1e-6 relative here
+    # and halves the number of map evaluations (the map itself is smooth)
+    jac <- numDeriv::jacobian(
+      func = function(v) {
+        as.numeric(lav_sem_js_estimate(
+          vec = v, eqs = eqs,
+          lavmodel = lavmodel, lavpartable = lavpartable,
+          lavsamplestats = lavsamplestats, lavh1 = lavh1,
+          lavoptions = lavoptions,
+          free_directed_idx = free_directed_idx,
+          free_undirected_idx = free_undirected_idx,
+          aggregated = aggregated,
+          lambda_frozen = lambda_frozen
+        ))
+      },
+      x = vec0, method.args = list(r = 2L)
+    )
+  }
+
+  jac
 }
 
 

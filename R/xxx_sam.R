@@ -184,23 +184,35 @@ sam <- function(model = NULL,
   }
   # default is twostep
 
-  # measurement blocks estimated by MGM (mm.args = list(estimator = "MGM"))
+  # a noniterative estimator (IV, JS, JSA, MGM) given as a common option
+  # (estimator = "IV") is meant for the measurement blocks: the structural
+  # part is fitted with its own estimator (see struc_args). Move it to
+  # mm_args (unless mm_args has an estimator of its own), so that the joint
+  # model and the structural part keep their (iterative) defaults
+  if (!has_sam_object_flag && lav_sam_noniter_flag(dotdotdot[["estimator"]])) {
+    if (is.null(mm_args[["estimator"]])) {
+      mm_args[["estimator"]] <- dotdotdot[["estimator"]]
+    }
+    dotdotdot[["estimator"]] <- NULL
+  }
+
+  # measurement blocks estimated by a noniterative estimator
+  # (eg mm_args = list(estimator = "MGM"))
   mm_est <- mm_args[["estimator"]]
-  mgm_mm_flag <- is.character(mm_est) && length(mm_est) == 1L &&
-    tolower(mm_est) %in% c("mgm", "guttman", "gutman", "gutmann",
-                           "guttman1952")
-  if (mgm_mm_flag) {
+  mgm_mm_flag <- lav_sam_noniter_flag(mm_est, mgm_only = TRUE)
+  noniter_mm_flag <- lav_sam_noniter_flag(mm_est)
+  if (noniter_mm_flag) {
     # the classic two-step correction linearizes an ML step 1; for the
-    # (moment-based, noniterative) MGM estimator use the robust
-    # (Yuan & Chan) correction instead, which plugs in the MGM influence
-    # matrix P (cf. categorical data in lav_sam_step0())
+    # (moment-based) noniterative estimators use the robust (Yuan & Chan)
+    # correction instead, which plugs in the influence matrix P of the
+    # estimator (cf. categorical data in lav_sam_step0())
     if (se == "twostep") {
       se <- "twostep.robust"
     } else if (se == "twostep.huber.white") {
       # the casewise-score sandwich linearizes an ML step 1
-      lav_msg_warn(gettext(
-        "se = \"twostep.huber.white\" is not available with MGM measurement
-         blocks; using se = \"twostep.robust\" instead."))
+      lav_msg_warn(gettextf(
+        "se = \"twostep.huber.white\" is not available with %s measurement
+         blocks; using se = \"twostep.robust\" instead.", toupper(mm_est)))
       se <- "twostep.robust"
     }
   }
@@ -262,13 +274,12 @@ sam <- function(model = NULL,
     if (missing(cmd)) {
       cmd <- fit@internal$sam.cmd
     }
-    # re-evaluate the MGM flag: mm_args may have been restored from the
+    # re-evaluate the flags: mm_args may have been restored from the
     # stored object only just above
     mm_est <- mm_args[["estimator"]]
-    mgm_mm_flag <- is.character(mm_est) && length(mm_est) == 1L &&
-      tolower(mm_est) %in% c("mgm", "guttman", "gutman", "gutmann",
-                             "guttman1952")
-    if (mgm_mm_flag && se %in% c("twostep", "twostep.huber.white")) {
+    mgm_mm_flag <- lav_sam_noniter_flag(mm_est, mgm_only = TRUE)
+    noniter_mm_flag <- lav_sam_noniter_flag(mm_est)
+    if (noniter_mm_flag && se %in% c("twostep", "twostep.huber.white")) {
       se <- "twostep.robust"
       fit@Options$se <- se
     }
@@ -366,11 +377,12 @@ sam <- function(model = NULL,
       lav_msg_stop(gettext("se = \"bootstrap\" needs the raw data (data=
         argument)."))
     }
-    if (mgm_mm_flag && se == "twostep.robust" && !nacov_flag) {
-      lav_msg_stop(gettext("estimator MGM (in mm_args) needs either the raw
+    if (noniter_mm_flag && se == "twostep.robust" && !nacov_flag) {
+      lav_msg_stop(gettextf("estimator %s (in mm_args) needs either the raw
         data (data= argument) or the NACOV= argument for its (robust)
         standard errors if only summary statistics are provided;
-        alternatively, use se = \"naive\" or se = \"none\"."))
+        alternatively, use se = \"naive\" or se = \"none\".",
+        toupper(mm_est)))
     }
     if (se %in% c("local", "twostep.robust") && !nacov_flag) {
       lav_msg_stop(gettextf("se = \"%1$s\" needs either the raw data (data=

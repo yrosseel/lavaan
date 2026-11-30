@@ -106,8 +106,9 @@ lav_optim_noniter <- function(lavmodel = NULL, lavsamplestats = NULL,
       gettextf("unknown (noniterative) estimator: %s
                (returning starting values)", lavoptions$estimator)
     )
+    x <- NULL
   }
-  if (inherits(x, "try-error")) {
+  if (is.null(x) || inherits(x, "try-error")) {
     x <- x_old
   } else {
     ok_flag <- TRUE

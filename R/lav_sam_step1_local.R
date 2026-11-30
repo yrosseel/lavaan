@@ -834,6 +834,24 @@ lav_sam_step1_local <- function(step1 = NULL, fit = NULL, y = NULL,
 }
 
 
+# the noniterative estimators (for the measurement blocks, see mm_args) with
+# an influence function of their own: the jacobian of the complete
+# estimation map over the sample moments (see lav_noniter_influence()); the
+# information-based influence of the iterative estimators does not apply
+lav_sam_noniter_estimators <- c("MGM", "IV", "JS", "JSA")
+
+# is the estimator= value (as given by the user, in mm_args or as a common
+# option) one of these noniterative estimators? (mgm_only: MGM only)
+lav_sam_noniter_flag <- function(estimator = NULL, mgm_only = FALSE) {
+  if (!is.character(estimator) || length(estimator) != 1L) {
+    return(FALSE)
+  }
+  mgm <- c("mgm", "guttman", "gutman", "gutmann", "guttman1952")
+  other <- c("iv", "miiv", "miiv.2sls", "js", "jsa", "james.stein",
+             "james.stein.aggregated")
+  tolower(estimator) %in% (if (mgm_only) mgm else c(mgm, other))
+}
+
 # Memory-lean Gamma.eta for group g: JAC %*% Gamma %*% t(JAC) without ever
 # forming the p* x p* observed Gamma. Returns NULL when the (continuous, simple)
 # setting does not apply, so the caller falls back to the explicit Gamma.
@@ -1418,10 +1436,11 @@ lav_sam_step1_local_jac <- function(step1 = NULL, fit = NULL, p_only = FALSE,
         # DWLS/ULS: WLS.V holds the diagonal of the weight matrix
         mm_jac <- mm_e_inv %*% t(mm_wls_v * mm_delta_1)
       }
-    } else if (fit_mm_block@Options$estimator == "MGM") {
-      # influence of the (noniterative) MGM estimator: the (analytic)
+    } else if (fit_mm_block@Options$estimator %in%
+               lav_sam_noniter_estimators) {
+      # influence of the noniterative estimators (MGM, IV, JS, JSA): the
       # jacobian of the complete estimation map over the block moments
-      # (numeric fallback inside), rows already in the unconstrained
+      # (analytic if available, numeric otherwise), rows already in the unconstrained
       # order. There is no expected/observed information choice here: the
       # realized jacobian IS the influence, for both se = "twostep.robust"
       # (p_only) and se = "local"
@@ -2142,8 +2161,9 @@ lav_sam_step1_local_jac_mg <- function(step1 = NULL, fit = NULL,
       mm_e_inv  <- attr(tmp, "E.inv")
       mm_delta  <- attr(tmp, "Delta")
       mm_wls_v  <- attr(tmp, "WLS.V")
-    } else if (fit_mm_block@Options$estimator == "MGM") {
-      # influence of the (noniterative) MGM estimator: ONE stacked jacobian
+    } else if (fit_mm_block@Options$estimator %in%
+               lav_sam_noniter_estimators) {
+      # influence of the noniterative estimators: ONE stacked jacobian
       # of the complete estimation map over the statistics of all groups
       # (rows already in the unconstrained order; across-group equality
       # constraints show up as nonzero columns in the other groups' blocks),
@@ -2232,7 +2252,8 @@ lav_sam_step1_local_jac_mg <- function(step1 = NULL, fit = NULL,
           # DWLS/ULS: WLS.V holds the diagonal of the weight matrix
           mm_jac <- w_g * (mm_e_inv %*% t(wv * mm_delta[[g]]))
         }
-      } else if (fit_mm_block@Options$estimator == "MGM") {
+      } else if (fit_mm_block@Options$estimator %in%
+               lav_sam_noniter_estimators) {
         # slice group g's columns out of the stacked MGM influence
         mm_jac <- mm_jac_mgm[,
           (mm_stat_offset[g] + 1L):mm_stat_offset[g + 1L], drop = FALSE]

@@ -38,7 +38,8 @@ lav_noniter_estimate_from_vec <- function(vec = NULL,
                                           lavpartable = NULL,
                                           lavdata = NULL,
                                           lavh1 = NULL,
-                                          lavoptions = NULL) {
+                                          lavoptions = NULL,
+                                          eqs = NULL) {
   if (!is.null(vec)) {
     implied <- lav_vec_to_implied(vec, lavmodel = lavmodel)
     # stage 1 reads lavsamplestats@cov/@mean; the second stage (and the
@@ -63,6 +64,20 @@ lav_noniter_estimate_from_vec <- function(vec = NULL,
       lavmodel = lavmodel, lavsamplestats = lavsamplestats,
       lavpartable = lavpartable, lavdata = lavdata,
       lavh1 = lavh1, lavoptions = lavoptions
+    )
+  } else if (lavoptions$estimator == "IV") {
+    # the moment form of the estimator (the raw-data form gives the same
+    # estimates), without the diagnostics, and with the (pruned) equations
+    # of the fitted model (if given)
+    lavoptions$estimator.args$iv_samplestats <- TRUE
+    lavoptions$estimator.args$iv_sargan <- FALSE
+    lavoptions$estimator.args$iv_weak <- "none"
+    lavoptions$estimator.args$iv_vcov_stage1 <- "none"
+    lavoptions$estimator.args$iv_vcov_stage2 <- "none"
+    x <- lav_sem_miiv_internal(
+      lavmodel = lavmodel, lavsamplestats = lavsamplestats,
+      lavpartable = lavpartable, lavdata = lavdata,
+      lavh1 = lavh1, lavoptions = lavoptions, eqs = eqs
     )
   } else {
     lav_msg_stop(gettextf(
@@ -1756,11 +1771,20 @@ lav_noniter_se_rows <- function(object = NULL) {
 # sample moments (per block: mean if meanstructure, then vech(S) -- the
 # lav_implied_to_vec() layout), in the compact (nx.free) parameter space:
 # analytic for the MGM branches covered by lav_cfa_mgm_jacobian (which
-# returns NULL for the others), numerical otherwise
+# returns NULL for the others), numerical otherwise; JS/JSA: the Jacobian
+# that is used for the standard errors (see lav_sem_js_jac); IV: numerical
+# ('eqs': the (pruned) equations of the fitted model, IV and JS/JSA only)
 lav_noniter_jacobian <- function(lavmodel = NULL, lavsamplestats = NULL,
                                  lavoptions = NULL, lavpartable = NULL,
                                  lavdata = NULL, lavh1 = NULL,
-                                 implied0 = NULL) {
+                                 implied0 = NULL, eqs = NULL) {
+  if (lavoptions$estimator %in% c("JS", "JSA")) {
+    return(lav_sem_js_jac(
+      lavmodel = lavmodel, lavsamplestats = lavsamplestats,
+      lavoptions = lavoptions, lavpartable = lavpartable,
+      lavh1 = lavh1, eqs = eqs
+    ))
+  }
   if (is.null(implied0)) {
     implied0 <- lavh1$implied
     if (is.null(implied0$cov)) {
@@ -1804,7 +1828,7 @@ lav_noniter_jacobian <- function(lavmodel = NULL, lavsamplestats = NULL,
         lav_noniter_estimate_from_vec(
           vec = v, lavmodel = lavmodel, lavsamplestats = lavsamplestats,
           lavpartable = lavpartable, lavdata = lavdata,
-          lavh1 = lavh1, lavoptions = lavoptions
+          lavh1 = lavh1, lavoptions = lavoptions, eqs = eqs
         )
       },
       x = vec0, method.args = list(r = 2L)
@@ -1815,13 +1839,14 @@ lav_noniter_jacobian <- function(lavmodel = NULL, lavsamplestats = NULL,
 }
 
 # influence of the sample moments on the free parameters of a fitted
-# noniterative (MGM) object: the jacobian of the complete estimation map,
+# noniterative (MGM, IV, JS, JSA) object: the jacobian of the complete
+# estimation map,
 # with the rows expanded to the UNCONSTRAINED (nx.unco) parameter order
 # (one row per constrained member) -- the convention of the sam() step-1
 # machinery (cf. Delta and the augmented inverted information for ML
 # blocks). The columns are the stacked per-block sample moments (mean if
-# meanstructure, then vech(S), per block/group). Used to plug the MGM
-# measurement blocks into the sam() two-step corrections (the P matrix of
+# meanstructure, then vech(S), per block/group). Used to plug the
+# noniterative measurement blocks into the sam() two-step corrections (the P matrix of
 # the Yuan & Chan sandwich, and the JACa part of Gamma.eta); there is no
 # expected/observed information choice here: the realized jacobian IS the
 # influence, for both flavors
@@ -1830,7 +1855,8 @@ lav_noniter_influence <- function(object = NULL) {
   jac <- lav_noniter_jacobian(
     lavmodel = lavmodel, lavsamplestats = object@SampleStats,
     lavoptions = object@Options, lavpartable = object@ParTable,
-    lavdata = object@Data, lavh1 = object@h1
+    lavdata = object@Data, lavh1 = object@h1,
+    eqs = if (length(object@internal$eqs) > 0L) object@internal$eqs else NULL
   )
   # expand the compact (nx.free) rows to the unconstrained order
   if (lavmodel@ceq.simple.only && nrow(lavmodel@ceq.simple.K) > 0L) {
