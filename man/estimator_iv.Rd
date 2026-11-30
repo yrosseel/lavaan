@@ -97,6 +97,19 @@ identical to those of the delta parameterization. The standard errors are
 based on a numerical Jacobian of the complete estimator (and the covariance
 matrix of the parameters has no zero blocks). External instruments are not
 supported in combination with the theta parameterization.
+
+The covariance matrix of the parameters is assembled block by block (the
+directed parameters, per equation for the \code{"lm.vcov"} flavours; the
+variances and covariances; the thresholds). The covariances between these
+blocks (and between the equations) are based on the delta method (the
+Jacobians of the blocks over the sample statistics, combined with the
+covariance matrix of the sample statistics), rescaled to the standard errors
+of the blocks. They are needed for the standard errors of functions that
+combine parameters of different blocks or equations: the standardized
+solution, defined parameters (\code{:=}), and Wald tests. (They remain zero
+for external instruments with continuous data, for the raw-data engine
+without a moment Jacobian, and if \code{iv_vcov_stage1 = "none"}.)
+
 Simple equality constraints (e.g. equal factor loadings) and general linear
 equality constraints (e.g. \code{a == 2*b}) are honored. Multiple groups are
 supported, with standard errors (for continuous, two-stage-missing and

@@ -310,7 +310,48 @@ lav_sem_miiv_vcov_th <- function(lavmodel, lavsamplestats, lavh1,
     delta1 <- delta1[, free_directed_idx[dir_idx], drop = FALSE]
     jac <- jac - (h_m %*% delta1) %*% jac_k[dir_idx, , drop = FALSE]
   }
-  jac %*% gamma %*% t(jac)
+  out <- jac %*% gamma %*% t(jac)
+  attr(out, "jac") <- jac
+  out
+}
+
+# fill the cross-blocks of the covariance matrix of the IV estimator. The
+# blocks of 'vcov' (directed parameters -- per equation for the lm.vcov
+# flavours --, variances/covariances, thresholds) are computed separately,
+# and the covariances between them are left at zero. This is harmless for
+# the standard errors of the parameters themselves, but not for functions
+# that combine parameters of different blocks (standardized solutions,
+# defined parameters, Wald tests). 'v_full' is the delta-method covariance
+# matrix J Gamma J' of all the parameters (NA rows/columns if the Jacobian
+# of a parameter is not available). The elements of 'vcov' that are exactly
+# zero are replaced by the corresponding elements of 'v_full', rescaled so
+# that the correlations are those of 'v_full' and the variances those of
+# 'vcov' (the two differ for the lm.vcov flavours). All the other elements
+# are left untouched; only if the result is not positive semidefinite, the
+# complete (rescaled) 'v_full' is used instead (same standard errors).
+lav_sem_miiv_vcov_fill <- function(vcov, v_full) {
+  ok <- which(is.finite(diag(v_full)) & diag(v_full) > 0 & diag(vcov) > 0)
+  if (length(ok) < 2L) {
+    return(vcov)
+  }
+  v_ok <- v_full[ok, ok, drop = FALSE]
+  if (anyNA(v_ok)) {
+    return(vcov)
+  }
+  sc <- sqrt(diag(vcov)[ok] / diag(v_ok))
+  cand <- v_ok * tcrossprod(sc)
+  cur <- vcov[ok, ok, drop = FALSE]
+  zero_idx <- which(cur == 0)
+  if (length(zero_idx) == 0L) {
+    return(vcov)
+  }
+  cur[zero_idx] <- cand[zero_idx]
+  ev <- eigen(cur, symmetric = TRUE, only.values = TRUE)$values
+  if (min(ev) < -1e-08 * max(ev)) {
+    cur <- cand
+  }
+  vcov[ok, ok] <- cur
+  vcov
 }
 
 # categorical data: the free-parameter indices of the thresholds ('th'),
@@ -3286,6 +3327,17 @@ lav_sem_miiv_vcov <- function(lavmodel = NULL, lavsamplestats = NULL,
       jac_k <- rbind(jac_k, sc$jac)
     }
 
+    # the Jacobian of all the parameters over the (stacked) moments, used
+    # for the covariances between the blocks, see lav_sem_miiv_vcov_fill()
+    jac_all <- NULL
+    if (length(free_directed_idx) == 0L || !is.null(jac_k)) {
+      jac_all <- matrix(as.numeric(NA), lavmodel@nx.free,
+        if (is.null(jac_k)) ntot_moment else ncol(jac_k))
+      if (!is.null(jac_k)) {
+        jac_all[free_directed_idx, ] <- jac_k
+      }
+    }
+
     # directed covariance. Complete continuous data: restricted-2SLS
     # (block-diagonal for unconstrained groups, pooled across groups for
     # cross-group constraints). Two-stage missing data: the explicit
@@ -3484,11 +3536,15 @@ lav_sem_miiv_vcov <- function(lavmodel = NULL, lavsamplestats = NULL,
         tmp <- h2_aug %*% (diag(ntot_aug) - delta1_aug %*% jac_k)
         vcov[free_undirected_idx, free_undirected_idx] <-
           tmp %*% gamma_big %*% t(tmp)
+        jac_all[free_undirected_idx, ] <- tmp
       } else {
         if (length(free_directed_idx) > 0L) {
           tmp <- h2_full %*% (diag(ntot_moment) - delta1_full %*% jac_k)
         } else {
           tmp <- h2_full
+        }
+        if (!is.null(jac_all) && ncol(jac_all) == ncol(tmp)) {
+          jac_all[free_undirected_idx, ] <- tmp
         }
         if (use_explicit_gamma) {
           vcov[free_undirected_idx, free_undirected_idx] <-
@@ -3524,10 +3580,15 @@ lav_sem_miiv_vcov <- function(lavmodel = NULL, lavsamplestats = NULL,
           moff_aug[b] + cat_keep_b[[b]]
         }))
       }
-      vcov[free_m_idx$all, free_m_idx$all] <- lav_sem_miiv_vcov_th(
+      v_th <- lav_sem_miiv_vcov_th(
         lavmodel = lavmodel, lavsamplestats = lavsamplestats, lavh1 = lavh1,
         free_m_idx = free_m_idx$all, free_directed_idx = free_directed_idx,
         jac_k = jac_k, gamma = gamma_big, cols = cols)
+      if (!is.null(jac_all)) {
+        jac_all[free_m_idx$all, ] <- attr(v_th, "jac")
+      }
+      attr(v_th, "jac") <- NULL
+      vcov[free_m_idx$all, free_m_idx$all] <- v_th
     } else if (lavmodel@categorical && length(free_th_idx) > 0L) {
       delta_list_th <- lav_sem_miiv_delta(lavmodel)
       delta_full <- do.call("rbind", delta_list_th)
@@ -3543,6 +3604,9 @@ lav_sem_miiv_vcov <- function(lavmodel = NULL, lavsamplestats = NULL,
         }
         gamma_th <- gamma_big
       }
+      if (!is.null(jac_all) && ncol(jac_all) == nrow(delta_th)) {
+        jac_all[free_th_idx, ] <- t(delta_th)
+      }
       zero_idx <- which(rowSums(abs(delta_th)) == 0)
       if (length(zero_idx) > 0L) {
         delta_th <- delta_th[-zero_idx, , drop = FALSE]
@@ -3550,6 +3614,24 @@ lav_sem_miiv_vcov <- function(lavmodel = NULL, lavsamplestats = NULL,
       }
       vcov[free_th_idx, free_th_idx] <-
         t(delta_th) %*% gamma_th %*% delta_th
+    }
+
+    # the covariances between the blocks (not for external instruments with
+    # continuous data, where the blocks live in the augmented moment space)
+    if (!is.null(jac_all) &&
+        (lavmodel@categorical || length(unlist(lavdata@ov.names.aux)) == 0L)) {
+      ok <- which(!is.na(jac_all[, 1L]))
+      v_full <- matrix(as.numeric(NA), nrow(vcov), ncol(vcov))
+      if (!is.null(gamma_big) && ncol(jac_all) == ncol(gamma_big)) {
+        v_full[ok, ok] <- jac_all[ok, , drop = FALSE] %*% gamma_big %*%
+          t(jac_all[ok, , drop = FALSE])
+      } else if (!use_explicit_gamma && ncol(jac_all) == ntot_moment) {
+        v_full[ok, ok] <- lav_sem_miiv_k_gammant_kt_blocks(
+          k_mat = jac_all[ok, , drop = FALSE], cov_list = nt_cov_b,
+          md = md, moff = moff, meanstructure = lavmodel@meanstructure,
+          x_idx_list = x_idx_list, nobs = lavsamplestats@nobs)
+      }
+      vcov <- lav_sem_miiv_vcov_fill(vcov, v_full)
     }
 
     # ceq.simple: expand the compact vcov to the 'unco' space
@@ -3681,6 +3763,14 @@ lav_sem_miiv_vcov <- function(lavmodel = NULL, lavsamplestats = NULL,
       lavpartable = lavpartable, free_directed_idx = free_directed_idx)
     cat_keep <- lav_sem_miiv_aug_cat_keep_idx(
       lavmodel@nvar[[1]], ncol(augc$R), augc$th.idx)
+  }
+
+  # the Jacobian of all the parameters over the moments, used for the
+  # covariances between the blocks, see lav_sem_miiv_vcov_fill()
+  jac_all <- NULL
+  if (!is.null(jac_k)) {
+    jac_all <- matrix(as.numeric(NA), lavmodel@nx.free, ncol(jac_k))
+    jac_all[free_directed_idx, ] <- jac_k
   }
 
   # stage 1: directed effects
@@ -3873,6 +3963,12 @@ lav_sem_miiv_vcov <- function(lavmodel = NULL, lavsamplestats = NULL,
         }
       } else {
         tmp <- h2
+        if (is.null(jac_all)) {
+          jac_all <- matrix(as.numeric(NA), lavmodel@nx.free, ncol(tmp))
+        }
+      }
+      if (!is.null(jac_all) && ncol(jac_all) == ncol(tmp)) {
+        jac_all[free_undirected_idx, ] <- tmp
       }
       if (use_explicit_gamma) {
         tmp_gamma_tmpt <- tmp %*% gamma_big %*% t(tmp)
@@ -3890,6 +3986,9 @@ lav_sem_miiv_vcov <- function(lavmodel = NULL, lavsamplestats = NULL,
             gamma_th <- gamma_big
           } else {
             gamma_th <- gamma_big
+          }
+          if (!is.null(jac_all) && ncol(jac_all) == nrow(delta_th)) {
+            jac_all[free_th_idx, ] <- t(delta_th)
           }
           # FIXME: remove zero rows from delta
           zero_idx <- which(rowSums(abs(delta_th)) == 0)
@@ -4093,12 +4192,38 @@ lav_sem_miiv_vcov <- function(lavmodel = NULL, lavsamplestats = NULL,
       (length(free_directed_idx) == 0L || !is.null(jac_k))) {
     free_m_idx <- lav_sem_miiv_free_th_idx(lavpartable)
     if (lav_sem_miiv_th_joint(lavpartable)) {
-      vcov[free_m_idx$all, free_m_idx$all] <- lav_sem_miiv_vcov_th(
+      v_th <- lav_sem_miiv_vcov_th(
         lavmodel = lavmodel, lavsamplestats = lavsamplestats, lavh1 = lavh1,
         free_m_idx = free_m_idx$all, free_directed_idx = free_directed_idx,
         jac_k = jac_k, gamma = gamma_big, cols = cat_keep
+      )
+      if (!is.null(jac_all) && ncol(jac_all) == ncol(attr(v_th, "jac"))) {
+        jac_all[free_m_idx$all, ] <- attr(v_th, "jac")
+      }
+      attr(v_th, "jac") <- NULL
+      vcov[free_m_idx$all, free_m_idx$all] <- v_th / lavsamplestats@ntotal
+    }
+  }
+
+  # the covariances between the blocks (not for external instruments with
+  # continuous data, where the blocks live in the augmented moment space)
+  if (!is.null(jac_all) && iv_vcov_stage1 != "none" &&
+      (lavmodel@categorical || length(unlist(lavdata@ov.names.aux)) == 0L)) {
+    ok <- which(!is.na(jac_all[, 1L]))
+    v_full <- matrix(as.numeric(NA), nrow(vcov), ncol(vcov))
+    if (use_explicit_gamma) {
+      if (!is.null(gamma_big) && ncol(jac_all) == ncol(gamma_big)) {
+        v_full[ok, ok] <- (jac_all[ok, , drop = FALSE] %*% gamma_big %*%
+          t(jac_all[ok, , drop = FALSE])) / lavsamplestats@ntotal
+      }
+    } else {
+      x_idx <- if (lavmodel@fixed.x) lavsamplestats@x.idx[[1]] else integer(0L)
+      v_full[ok, ok] <- lav_mat_k_gammant_kt(
+        m_k = jac_all[ok, , drop = FALSE], s = cov_g,
+        meanstructure = lavmodel@meanstructure, x_idx = x_idx
       ) / lavsamplestats@ntotal
     }
+    vcov <- lav_sem_miiv_vcov_fill(vcov, v_full)
   }
 
   # the rest of lavaan expects the vcov of a ceq.simple.only model to be in the
