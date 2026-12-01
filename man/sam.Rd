@@ -6,7 +6,7 @@
 Fit a Structural Equation Model (SEM) using the Structural After Measurement
 (SAM) approach.}
 \usage{
-sam(model = NULL, data = NULL, aux = NULL, cmd = "sem", se = "twostep",
+sam(model = NULL, data = NULL, aux = NULL, cmd = "sem", se = "default",
     mm_list = NULL, mm_args = list(bounds = "wide.zerovar"), 
     struc_args = list(estimator = "ML"), 
     sam_method = "local", ..., 
@@ -35,9 +35,25 @@ sam(model = NULL, data = NULL, aux = NULL, cmd = "sem", se = "twostep",
     choices are \code{"sem"}, \code{"cfa"} or \code{"lavaan"}, determining how
     we deal with default options.}
 \item{se}{Character. The type of standard errors that are used in the
-    final (structural) model. If \code{"twostep"} (the default), the
+    final (structural) model. If \code{"default"}, the standard errors
+    of the local approach (\code{se = "local"}) are used whenever they are
+    available: the structural model is fitted to the latent moments, and a
+    sandwich-type estimator is used with the covariance matrix of these
+    latent moments (which reflects the estimation uncertainty of the
+    first (measurement) stage) in the meat; they do not rely on normality,
+    and they remain valid if the measurement model is misspecified.
+    If they are not available, a fall back is used:
+    \code{se = "local.nt"} (the normal-theory variant of
+    \code{se = "local"}) if only summary statistics are provided (and no
+    \code{NACOV=} argument), and \code{se = "twostep"} if
+    \code{sam_method = "global"}, or in a setting where the covariance
+    matrix of the latent moments is not available (yet) (eg two-level models
+    with multiple groups, missing or categorical data). (In earlier versions,
+    the default was \code{se = "twostep"}.)
+    If \code{"twostep"}, the
     standard errors take the estimation uncertainty of the first (measurement)
-    stage into account. If \code{"standard"}, this uncertainty is ignored,
+    stage into account by means of the classic two-step correction, which
+    is based on the information matrix of the joint model. If \code{"standard"}, this uncertainty is ignored,
     and we treat the measurement information as known. If \code{"none"},
     no standard errors are computed. The experimental
     \code{"twostep.huber.white"} variant computes the two-step correction
@@ -380,7 +396,7 @@ sam(model = NULL, data = NULL, aux = NULL, cmd = "sem", se = "twostep",
     their sample-based values.
 
     When \code{conditional_x = TRUE} is combined with a local
-    \code{sam.method}, the default \code{se = "twostep"} is automatically
+    \code{sam.method}, \code{se = "twostep"} is automatically
     replaced by \code{se = "twostep.robust"}: the classic two-step formula is
     built on the joint information matrix, which does not describe the local
     step-2 estimator in this setting (it underestimates the sampling

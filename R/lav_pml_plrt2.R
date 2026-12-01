@@ -231,7 +231,13 @@ lav_pml_plrt2 <- function(lavobject = NULL, lavmodel = NULL, lavdata = NULL,
   # the adjusted_df is a negative number, we should then
   # print a warning like: "The adjusted df is computed to be a negative number
   # and for this the first and second moment adjusted PLRT is not computed." .
-  pvalue <- 1 - pchisq(fsa_plrt_sem, df = adjusted_df)
+  # (no p-value in that case: pchisq() would produce a NaN, with a warning)
+  if (is.finite(adjusted_df) && adjusted_df > 0 &&
+      is.finite(fsa_plrt_sem) && fsa_plrt_sem >= 0) {
+    pvalue <- 1 - pchisq(fsa_plrt_sem, df = adjusted_df)
+  } else {
+    pvalue <- as.numeric(NA)
+  }
 
   list(
     PLRTH0Sat = plrth0sat, PLRTH0Sat.group = plrth0sat_group,

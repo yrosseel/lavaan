@@ -68,7 +68,10 @@ lav_sam_step0 <- function(cmd = "sem", model = NULL, data = NULL,
   }
 
   if (se %in% c("local", "ij", "twostep.robust")) {
-    dotdotdot0$sample.icov <- TRUE
+    # (not needed for se = "local", which should also work if N < nvar)
+    if (se != "local") {
+      dotdotdot0$sample.icov <- TRUE
+    }
     # keep the moments of the exogenous covariates in the sample statistics
     # (their sampling variability is part of Gamma) -- but not when
     # conditional.x = TRUE, where the x-moments are fixed by design and
@@ -285,4 +288,41 @@ lav_sam_step0_se <- function(fit = NULL, se = "twostep",
     se <- "twostep.robust"
   }
   se
+}
+
+# are the standard errors of the local approach (se = "local") available
+# in this setting? used to resolve the default se= argument of sam(); the
+# conditions mirror the checks in lav_sam_gamma_eta_2l() and
+# lav_sam_gamma_eta_pml()
+lav_sam_se_local_flag <- function(fit = NULL, local_options = list()) {
+  lavdata <- fit@Data
+  lv_int_flag <- length(unlist(fit@pta$vnames$lv.interaction)) > 0L
+  missing_flag <- any(vapply(lavdata@X, anyNA, logical(1L)))
+
+  # two-level data
+  if (lavdata@nlevels > 1L) {
+    if (lavdata@ngroups > 1L || fit@Model@categorical || lv_int_flag ||
+        missing_flag) {
+      return(FALSE)
+    }
+    tl_method <- local_options[["twolevel_method"]]
+    if (!is.null(tl_method) && tl_method != "h1") {
+      return(FALSE)
+    }
+  }
+
+  # PML
+  if (identical(fit@Options$estimator.orig, "PML")) {
+    ov_types <- lavdata@ov$type[match(unlist(lavdata@ov.names),
+                                      lavdata@ov$name)]
+    if (lavdata@ngroups > 1L || lavdata@nlevels > 1L ||
+        fit@Model@conditional.x || missing_flag ||
+        length(lavdata@sampling.weights) > 0L ||
+        fit@Model@eq.constraints || fit@Model@ceq.simple.only ||
+        !all(ov_types == "ordered")) {
+      return(FALSE)
+    }
+  }
+
+  TRUE
 }

@@ -338,11 +338,23 @@ lav_pml_plrt <- function(lavobject = NULL, lavmodel = NULL, lavdata = NULL,
   plrth0sat_group <- 2 * (h0_fx_group - sat_fx_group)
   asym_mean_plrth0sat <- e_tzz - e_tww
   # catch zero value for asym_mean_PLRTH0Sat
+  # (a saturated model, eg a single factor with three indicators: the two
+  #  quadratic forms coincide, and the mean is zero up to rounding errors;
+  #  the adjusted df is then a tiny (perhaps negative) number, and pchisq()
+  #  would produce a NaN (with a warning))
   if (asym_mean_plrth0sat == 0) {
     asym_var_plrth0sat <- 0
     scaling_factor <- as.numeric(NA)
     fsa_plrt_sem <- as.numeric(NA)
     adjusted_df <- as.integer(NA)
+    pvalue <- as.numeric(NA)
+  } else if (!anyNA(c(e_tzz, e_tww)) &&
+             abs(asym_mean_plrth0sat) <
+               sqrt(.Machine$double.eps) * max(1, abs(e_tzz), abs(e_tww))) {
+    asym_var_plrth0sat <- 0
+    scaling_factor <- as.numeric(NA)
+    fsa_plrt_sem <- 0
+    adjusted_df <- 0
     pvalue <- as.numeric(NA)
   } else if (any(is.na(c(var_tzz, var_tww, cov_tzztww)))) {
     asym_var_plrth0sat <- as.numeric(NA)
@@ -360,7 +372,9 @@ lav_pml_plrt <- function(lavobject = NULL, lavmodel = NULL, lavdata = NULL,
     # sample sizes) the adjusted_df is a negative number, we should then
     # print a warning like: "The adjusted df is computed to be a negative number
     # and for this the first and second moment adjusted PLRT is not computed."
-    if (scaling_factor > 0) {
+    # (no p-value if the adjusted df is negative: pchisq() would produce a
+    #  NaN, with a warning)
+    if (scaling_factor > 0 && adjusted_df > 0) {
       pvalue <- 1 - pchisq(fsa_plrt_sem, df = adjusted_df)
     } else {
       pvalue <- as.numeric(NA)

@@ -11,7 +11,7 @@ sam <- function(model = NULL,
                 data = NULL,
                 aux = NULL,
                 cmd = "sem",
-                se = "twostep",
+                se = "default",
                 mm_list = NULL,
                 mm_args = list(bounds = "wide.zerovar"),
                 struc_args = list(estimator = "ML"),
@@ -128,8 +128,27 @@ sam <- function(model = NULL,
   }
 
   # check se= argument
-  if (!missing(se)) {
-    se <- tolower(se)
+  # (keep track of a missing se argument *before* we touch it)
+  se_missing <- missing(se)
+  # se = "default": the standard errors of the local approach (se = "local")
+  # whenever they are available; if not, a fall back is used:
+  # - se = "local.nt" if only summary statistics are provided (no raw data,
+  #   no NACOV)
+  # - se = "twostep" if sam_method = "global", or in a setting where
+  #   Gamma.eta is not available (yet); see lav_sam_se_local_flag()
+  se <- tolower(se)
+  se_default_flag <- (se == "default")
+  if (se_default_flag && !has_sam_object_flag) {
+    if (sam_method == "global") {
+      se <- "twostep"
+    } else if (is.null(data) && is.null(dotdotdot$NACOV) &&
+               is.null(dotdotdot$nacov)) {
+      se <- "local.nt"
+    } else {
+      se <- "local"
+    }
+  }
+  if (!se_missing && !se_default_flag) {
     # aliases
     if (se %in% c("two-step", "two_step", "two.step")) {
       se <- "twostep"
@@ -160,8 +179,8 @@ sam <- function(model = NULL,
       lav_msg_stop(gettextf(
         "invalid se= argument (%1$s) for sam(); valid options are %2$s.",
         se,
-        lav_msg_view(c("twostep", "twostep.robust", "twostep.huber.white",
-                       "local", "local.nt",
+        lav_msg_view(c("default", "local", "local.nt",
+                       "twostep", "twostep.robust", "twostep.huber.white",
                        "naive", "standard", "bootstrap", "none"),
                      log_sep = "or")))
     }
@@ -173,7 +192,6 @@ sam <- function(model = NULL,
       }
     }
   }
-  # default is twostep
 
   # a noniterative estimator (IV, JS, JSA, MGM) given as a common option
   # (estimator = "IV") is meant for the measurement blocks: the structural
@@ -254,9 +272,27 @@ sam <- function(model = NULL,
     if (missing(global_options)) {
       global_options <- fit@internal$sam.global.options
     }
-    if (missing(se)) {
+    if (se_missing) {
       se <- fit@Options$se
-    } else {
+      # if the stored se was the (resolved) default, resolve it again:
+      # the setting may have changed (eg another sam_method)
+      se_default_flag <- isTRUE(fit@internal$sam_se_default)
+    }
+    if (!se_missing || se_default_flag) {
+      if (se_default_flag) {
+        if (sam_method == "global") {
+          se <- "twostep"
+        } else if (fit@Data@data.type == "moment" &&
+                   !(length(fit@SampleStats@NACOV) > 0L &&
+                     !is.null(fit@SampleStats@NACOV[[1]]))) {
+          se <- "local.nt"
+        } else if (lav_sam_se_local_flag(fit = fit,
+                     local_options = local_options)) {
+          se <- "local"
+        } else {
+          se <- "twostep"
+        }
+      }
       # a new se= argument: apply the same setting-specific adaptations as
       # a fresh call (eg categorical data: twostep -> twostep.robust)
       se <- lav_sam_step0_se(fit = fit, se = se, sam_method = sam_method)
@@ -293,6 +329,21 @@ sam <- function(model = NULL,
     )
     # lav_sam_step0() may have adapted the se= argument to the setting
     se <- fit@Options$se
+
+    # default se: fall back to se = "twostep" if the local standard errors
+    # are not available in this setting; the model is processed again,
+    # because the initial processing depends on the se= argument
+    if (se_default_flag && se %in% c("local", "local.nt") &&
+        fit@Data@data.type != "none" &&
+        length(unlist(fit@pta$vnames$lv.interaction)) == 0L &&
+        (!lav_sam_se_local_flag(fit = fit, local_options = local_options) ||
+         (se == "local.nt" && fit@Model@categorical))) {
+      fit <- lav_sam_step0(
+        cmd = cmd, model = model, data = data, se = "twostep",
+        sam_method = sam_method, dotdotdot = dotdotdot
+      )
+      se <- fit@Options$se
+    }
 
     # two-level models: (level-1) sampling weights are not supported (yet)
     if (fit@Data@nlevels > 1L && !is.null(fit@Data@Lp[[1]]$unit_weights)) {
@@ -718,6 +769,13 @@ sam <- function(model = NULL,
     }, error = function(e) e)
     if (inherits(ge_try, "error")) {
       step1$Gamma.eta.rows <- NULL
+      if (gamma_eta_required && se_default_flag && !lv_interaction_flag) {
+        # default se: fall back to the two-step standard errors
+        gamma_eta_required <- FALSE
+        se <- lav_sam_step0_se(fit = fit, se = "twostep",
+                               sam_method = sam_method)
+        fit@Options$se <- se
+      }
       if (gamma_eta_required) {
         # the local / local.nt SEs cannot be computed without Gamma.eta
         lav_msg_stop(gettextf(
@@ -957,6 +1015,9 @@ sam <- function(model = NULL,
       local_options = local_options,
       global_options = global_options
     )
+    # was the se= argument the default? (if so, it is resolved again if
+    # sam() is called with this object, and no se= argument)
+    sam_1$sam_se_default <- se_default_flag
   }
 
   ##############################################
