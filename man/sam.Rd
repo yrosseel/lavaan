@@ -67,7 +67,13 @@ sam(model = NULL, data = NULL, aux = NULL, cmd = "sem", se = "default",
     \code{se = "twostep"} is automatically replaced by
     \code{se = "twostep.robust"}, and the standard errors (also for
     \code{se = "local"} and \code{se = "bootstrap"}, which resamples whole
-    clusters) account for the clustering. For two-level models,
+    clusters) account for the clustering. If
+    \code{sam_method = "fsr"} (naive factor score regression),
+    \code{se = "twostep"} is also replaced by \code{se = "twostep.robust"}
+    (if the raw data are available): the classic two-step correction is
+    based on the information matrix of the joint model, which does not
+    describe the (attenuated) naive estimator, and the resulting standard
+    errors are too large. For two-level models,
     \code{se = "local"} is available for the single-group continuous
     complete-data setting; it uses the cluster-sandwich covariance of the
     saturated (h1) estimates, and also enables the corrected structural

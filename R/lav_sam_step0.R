@@ -67,6 +67,19 @@ lav_sam_step0 <- function(cmd = "sem", model = NULL, data = NULL,
     se <- "twostep.robust"
   }
 
+  # naive factor score regression (sam_method = "fsr"): the classic twostep
+  # correction is based on the information matrix of the joint model, which
+  # describes the (consistent) local/global estimator, but not the naive
+  # FSR estimator (which is attenuated, and less variable): the classic
+  # standard errors are too large (25 to 30 percent in a simulation); switch
+  # to the robust variant, which uses the actual influence of step 1
+  # (needs the raw data, or a NACOV)
+  if (se == "twostep" && sam_method == "fsr" && !multilevel_flag &&
+      (!is.null(data) || !is.null(dotdotdot$NACOV) ||
+       !is.null(dotdotdot$nacov))) {
+    se <- "twostep.robust"
+  }
+
   if (se %in% c("local", "ij", "twostep.robust")) {
     # (not needed for se = "local", which should also work if N < nvar)
     if (se != "local") {
@@ -226,6 +239,16 @@ lav_sam_step0_se <- function(fit = NULL, se = "twostep",
   # before the model is processed; repeated here for the re-entry case)
   if (se == "twostep" && fit@Data@nlevels == 1L &&
       length(fit@Data@cluster) > 0L) {
+    se <- "twostep.robust"
+  }
+
+  # naive factor score regression: the classic twostep correction does not
+  # describe the naive FSR estimator (see lav_sam_step0(); repeated here
+  # for the re-entry case)
+  if (se == "twostep" && sam_method == "fsr" && fit@Data@nlevels == 1L &&
+      (fit@Data@data.type != "moment" ||
+       (length(fit@SampleStats@NACOV) > 0L &&
+        !is.null(fit@SampleStats@NACOV[[1]])))) {
     se <- "twostep.robust"
   }
 
