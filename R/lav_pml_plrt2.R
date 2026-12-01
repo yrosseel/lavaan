@@ -226,16 +226,21 @@ lav_pml_plrt2 <- function(lavobject = NULL, lavmodel = NULL, lavdata = NULL,
   fsa_plrt_sem <- (asym_mean_plrth0sat / (asym_var_plrth0sat / 2)) * plrth0sat
   adjusted_df <- (asym_mean_plrth0sat * asym_mean_plrth0sat) /
     (asym_var_plrth0sat / 2)
-  # In some very few cases (simulations show very few cases
-  #                         in small sample sizes)
-  # the adjusted_df is a negative number, we should then
-  # print a warning like: "The adjusted df is computed to be a negative number
-  # and for this the first and second moment adjusted PLRT is not computed." .
-  # (no p-value in that case: pchisq() would produce a NaN, with a warning)
+  # In some cases (small samples, misspecified models), the estimated
+  # variance (and therefore the adjusted df), or the scaling factor, is
+  # negative: the adjusted test statistic is then not defined
   if (is.finite(adjusted_df) && adjusted_df > 0 &&
-      is.finite(fsa_plrt_sem) && fsa_plrt_sem >= 0) {
+      is.finite(scaling_factor) && scaling_factor > 0) {
     pvalue <- 1 - pchisq(fsa_plrt_sem, df = adjusted_df)
   } else {
+    lav_msg_warn(gettext(
+      "the adjusted pairwise likelihood ratio test statistic could not be
+       computed: the adjusted degrees of freedom (or the scaling factor)
+       are negative; this may happen in small samples, or if the model
+       does not fit the data."))
+    scaling_factor <- as.numeric(NA)
+    fsa_plrt_sem <- as.numeric(NA)
+    adjusted_df <- as.numeric(NA)
     pvalue <- as.numeric(NA)
   }
 
