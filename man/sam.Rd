@@ -188,22 +188,24 @@ sam(model = NULL, data = NULL, aux = NULL, cmd = "sem", se = "default",
      standard error of the coefficient) to center the intervals, and
      widening the intervals by this estimate would make the intervals of
      all the other coefficients very conservative. When a truncation engaged,
-     \code{summary()} prints a note with the truncated multiplier(s)
-     and (where available) two diagnostics for the regression
-     coefficients, also expressed in standard error units: a
+     \code{summary()} prints a note with the truncated multiplier(s).
+     Two diagnostics for the regression coefficients are computed (where
+     available), also expressed in standard error units: a
      delta-method approximation of the maximal shrinkage bias, and the
-     maximal (exact) shift away from the estimates that the historical
+     maximal (exact) shift away from the estimates that the classic
      rule would have produced; the per-coefficient values are
      stored in the fitted object
      (\code{object@internal$sam_trunc$bias} and \code{$move}). As long
      as neither of them exceeds half a standard error, the
      truncation is of little practical consequence, and the note is
-     merely informative. This is the typical situation when the
+     a single (merely informative) line. This is the typical situation when the
      truncation engages because a latent outcome is (almost) perfectly
      predicted (a residual variance close to zero, or equivalently a
      very high correlation between a latent predictor and its outcome),
      as opposed to (almost) collinear latent predictors, where the
-     truncation can change the estimates substantially. (To reproduce
+     truncation can change the estimates substantially. Only in the
+     latter case, the note also warns that the structural estimates may
+     be biased, and it shows the maximal approximate shrinkage bias. (To reproduce
      the results of older versions of lavaan, use
      \code{lambda1_floor = "classic"} and
      \code{lambda2_floor = "classic"}.)
@@ -253,7 +255,7 @@ sam(model = NULL, data = NULL, aux = NULL, cmd = "sem", se = "default",
      the factor) are replaced by \code{se = "local"} with a note;
      \code{se = "bootstrap"} recomputes the correction in every bootstrap
      sample. The summary lists the corrected and uncorrected correlations
-     (for pairs where the correction is at least 0.03). Note that the
+     (for pairs where the correction is at least 0.05). Note that the
      correction targets the latent correlations, and hence the
      standardized structural coefficients (exactly so for a saturated
      two-factor regression, as a first-order approximation otherwise);
@@ -346,7 +348,7 @@ sam(model = NULL, data = NULL, aux = NULL, cmd = "sem", se = "default",
     complete and single-level, the measurement blocks are estimated by ML
     without equality constraints, and the ML mapping is used. The
     \code{summary()} lists the latent correlations whose predicted bias is
-    at least 0.03 in absolute value; the full results are available through
+    at least 0.05 in absolute value; the full results are available through
     \code{lavInspect(fit, "sam_attenuation")}. By default the estimates
     are not corrected; the local option \code{bias_correction = "plugin"}
     applies the analytic plug-in correction (the attenuation factor is

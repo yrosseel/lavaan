@@ -2616,7 +2616,7 @@ lav_sam_attenuation <- function(step1 = NULL, fit = NULL,
 # summary() note: the latent correlations whose predicted small-sample bias
 # is at least 'threshold' in absolute value, largest first
 lav_sam_attenuation_print <- function(x = NULL, ngroups = 1L,
-                                      group_label = NULL, threshold = 0.03) {
+                                      group_label = NULL, threshold = 0.05) {
   corrected <- isTRUE(attr(x, "corrected"))
   rows <- character(0L)
   shrunk <- character(0L)
@@ -2698,11 +2698,8 @@ lav_sam_attenuation_print <- function(x = NULL, ngroups = 1L,
   cat("\n")
   cat("  Note: the following latent correlations are expected to be",
       "attenuated\n")
-  cat("  (small-sample bias of the blockwise step 1; see ?sam):\n")
+  cat("  (small-sample bias; see ?sam):\n")
   cat(rows, sep = "\n")
-  cat("  More indicators per factor, or merging measurement blocks",
-      "(mm_list),\n")
-  cat("  reduce this bias; it vanishes with increasing sample size.\n")
   invisible(NULL)
 }
 

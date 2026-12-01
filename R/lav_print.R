@@ -1400,13 +1400,13 @@ lav_summary_print <- function(x, ..., nd = 3L) {
       # predicted small-sample attenuation of the latent correlations
       # (blockwise step 1, one factor per measurement block; see
       # lav_sam_attenuation()): only the pairs whose predicted bias is at
-      # least 0.03 in absolute value are listed; the full matrices are
+      # least 0.05 in absolute value are listed; the full matrices are
       # stored in object@internal$sam_attenuation
       sam_atten <- y$sam$sam_attenuation
       if (!is.null(sam_atten)) {
         lav_sam_attenuation_print(sam_atten, ngroups = ngroups,
                                   group_label = group_label,
-                                  threshold = 0.03)
+                                  threshold = 0.05)
       }
 
       # engaged lambda truncation: the structural estimates are shrunken
@@ -1420,63 +1420,70 @@ lav_summary_print <- function(x, ..., nd = 3L) {
                         collapse = " ")
         # the note is proportional (see lav_sam_trunc_bias_se()): if both
         # the approximate shrinkage bias and the exact shift away from the
-        # historical-rule estimates are at most half a standard error, the
-        # truncation is of little practical consequence -> a neutral,
-        # informative note; larger, or unknown -> the full warning
-        fmt <- function(v, v_se) {
-          if (is.null(v) || !is.finite(v)) {
-            return(NULL)
-          }
-          out <- if (v < 5e-4) "< 0.001" else sprintf("%.3f", v)
-          if (!is.null(v_se) && is.finite(v_se)) {
-            out <- paste0(out, sprintf(" (at most %.2f SE)", v_se))
-          }
-          out
-        }
-        bias_max <- sam_trunc$bias_max
-        if (is.null(bias_max) && !is.null(sam_trunc$bias)) {
-          # summary object without the bias_max entry
-          bias_max <- max(abs(sam_trunc$bias))
-        }
-        bias_txt <- fmt(bias_max, sam_trunc$bias_se_max)
-        move_txt <- fmt(sam_trunc$move_max, sam_trunc$move_se_max)
+        # estimates of the classic rule are at most half a standard error,
+        # the truncation is of little practical consequence -> a single
+        # line; only if they are larger, the consequences are spelled out;
+        # the details (per coefficient) are stored in
+        # object@internal$sam_trunc ($bias, $move)
         is_minor <- function(v_se) {
           !is.null(v_se) && is.finite(v_se) && v_se <= 0.5
         }
+        is_known <- function(v_se) {
+          !is.null(v_se) && is.finite(v_se)
+        }
         minor_flag <- is_minor(sam_trunc$bias_se_max) &&
           is_minor(sam_trunc$move_se_max)
+        known_flag <- is_known(sam_trunc$bias_se_max) ||
+          is_known(sam_trunc$move_se_max)
         cat("\n")
-        if (minor_flag) {
-          cat("  Note: the lambda truncation engaged (lambda.star = ",
-              ls_txt, "), with little\n", sep = "")
-          cat("  practical consequence for the regression coefficients:\n")
-        } else {
-          cat("  Note: the lambda truncation engaged (lambda.star = ",
-              ls_txt, "):\n", sep = "")
-          cat("  the structural estimates are biased (typically",
+        cat("  Note: the lambda truncation engaged (lambda.star = ",
+            ls_txt, ")\n", sep = "")
+        if (!minor_flag && known_flag) {
+          cat("  The structural estimates may be biased (typically",
               "attenuated), and large\n")
           cat("  coefficients may have undercovering confidence",
-              "intervals.\n")
-        }
-        if (!is.null(bias_txt)) {
-          cat("    max. approximate shrinkage bias : ", bias_txt, "\n",
-              sep = "")
-        }
-        if (!is.null(move_txt)) {
-          cat("    max. shift from historical rule : ", move_txt, "\n",
-              sep = "")
+              "intervals (see ?sam).\n")
+          bias_max <- sam_trunc$bias_max
+          if (is.null(bias_max) && !is.null(sam_trunc$bias)) {
+            # summary object without the bias_max entry
+            bias_max <- max(abs(sam_trunc$bias))
+          }
+          if (!is.null(bias_max) && is.finite(bias_max)) {
+            bias_txt <- if (bias_max < 5e-4) {
+              "< 0.001"
+            } else {
+              sprintf("%.3f", bias_max)
+            }
+            if (is_known(sam_trunc$bias_se_max)) {
+              bias_txt <- paste0(bias_txt, sprintf(" (at most %.2f SE)",
+                                                   sam_trunc$bias_se_max))
+            }
+            cat("    max. approximate shrinkage bias  : ", bias_txt, "\n",
+                sep = "")
+          }
+          # shift away from the estimates of the classic truncation rule
+          # (local options lambda1_floor/lambda2_floor = "classic")
+          move_max <- sam_trunc$move_max
+          if (!is.null(move_max) && is.finite(move_max)) {
+            move_txt <- if (move_max < 5e-4) {
+              "< 0.001"
+            } else {
+              sprintf("%.3f", move_max)
+            }
+            if (is_known(sam_trunc$move_se_max)) {
+              move_txt <- paste0(move_txt, sprintf(" (at most %.2f SE)",
+                                                   sam_trunc$move_se_max))
+            }
+            cat("    max. shift from \"classic\" floors : ", move_txt, "\n",
+                sep = "")
+          }
         }
         # information.meat.hc requested but not applied (see
         # lav_sam_step2_se()): the local standard errors are already
         # conservative under an engaged truncation
         if (isTRUE(sam_trunc$hc_gated)) {
-          cat("  The small-sample correction information_meat_hc = \"",
-              sam_trunc$hc_requested, "\" was not applied\n", sep = "")
-          cat("  to the structural standard errors (HC0 used): under an",
-              "engaged lambda\n")
-          cat("  truncation the local standard errors are already",
-              "conservative, and the\n")
-          cat("  correction would stack on top of that.\n")
+          cat("  (information_meat_hc = \"", sam_trunc$hc_requested,
+              "\" was not applied: HC0 was used; see ?sam)\n", sep = "")
         }
       }
 
