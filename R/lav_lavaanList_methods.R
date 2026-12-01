@@ -31,10 +31,16 @@ setMethod(
            print = TRUE,
            nd = 3L,
            simulate_args = list(est_bias = TRUE,
+                                rel_bias = TRUE,
+                                rmse     = TRUE,
                                 se_bias  = TRUE,
                                 se_bias_med = TRUE,
                                 prop_sig = TRUE,
                                 coverage = TRUE,
+                                mcse     = TRUE,
+                                standardized = TRUE,
+                                test     = TRUE,
+                                fit_measures = TRUE,
                                 level    = 0.95,
                                 trim     = 0),
            ...) {
@@ -93,13 +99,7 @@ lav_lavaanlist_not_used <- function(object, print = TRUE) {
 lav_lavaanlist_summary <- function(object,
                                    header = TRUE,
                                    estimates = TRUE,
-                                   simulate_args = list(est_bias = TRUE,
-                                                        se_bias  = TRUE,
-                                                        se_bias_med = TRUE,
-                                                        prop_sig = TRUE,
-                                                        coverage = TRUE,
-                                                        level    = 0.95,
-                                                        trim     = 0),
+                                   simulate_args = list(),
                                    zstat = TRUE,
                                    pvalue = TRUE,
                                    print = TRUE,
@@ -138,37 +138,18 @@ lav_lavaanlist_summary <- function(object,
 
     # scenario 1: simulation
     if (!is.null(object@meta$lavSimulate)) {
-
-      # default behavior
-      sim_args <- list(est_bias = TRUE,
-                       se_bias  = TRUE,
-                       se_bias_med = TRUE,
-                       prop_sig = TRUE,
-                       coverage = TRUE,
-                       level    = 0.95,
-                       trim     = 0)
-      # (the dotted names (est.bias, se.bias, ...) are still accepted)
-      simulate_args <- lav_args_canonical(as.list(simulate_args),
-                                          names(sim_args))
-      sim_args <- modifyList(sim_args, simulate_args)
-      #if (!sim_args$est_bias) {
-      #  sim_args$se_bias <- FALSE
-      #}
-      if (!sim_args$se_bias) {
-        sim_args$prop_sig <- FALSE
-      }
+      sim_args <- lav_lavaanlist_simulate_args(simulate_args)
 
       est_true <- object@meta$est_true
       if (is.null(est_true)) {
         # older objects
         est_true <- object@meta$est.true
       }
-      if (length(est_true) != length(pe$lhs)) {
+      nel <- length(pe$lhs)
+      if (length(est_true) != nel) {
         # should not happen
-        est_true <- rep(as.numeric(NA), length(pe$lhs))
+        est_true <- rep(as.numeric(NA), nel)
       }
-      pe$est_true <- est_true
-      nel <- length(pe$est_true)
 
       # where do the 'true' values come from?
       out$est_true_info <- object@meta$est_true_info
@@ -176,152 +157,75 @@ lav_lavaanlist_summary <- function(object,
         lav_lavaanlist_est_true_note(object@meta$est_true_info)
       }
 
-      # always compute EST
+      # test statistics
+      if (sim_args$test) {
+        out$test <- lav_lavaanlist_simulate_test(object, print = print,
+                                                 nd = nd)
+      }
+      # fit measures
+      if (sim_args$fit_measures) {
+        out$fit_measures <- lav_lavaanlist_simulate_fit(object,
+          print = print, nd = nd)
+      }
+
+      # standardized estimates: keep the (empty) table
+      pe_std <- pe
+
+      # unstandardized estimates
       est <- lav_lavaanlist_pt(object, what = "est", type = "all")
+      se <- lav_lavaanlist_pt(object, what = "se", type = "all")
+      pe <- lav_lavaanlist_simulate_pe(pe, est = est, se = se,
+        est_true = est_true, sim_args = sim_args)
 
-      # sometimes compute SE
-      if (sim_args$se_bias || sim_args$prop_sig || sim_args$coverage) {
-        se <- lav_lavaanlist_pt(object, what = "se", type = "all")
-      }
-
-      # est_bias?
-      if (sim_args$est_bias) {
-        ave_1 <- apply(est, 1L, mean, na.rm = TRUE, trim = sim_args$trim)
-
-        # remove things like equality constraints
-        if (length(ave_1) > nel) {
-          ave_1 <- ave_1[seq_len(nel)]
+      # (possibly asymmetric) confidence intervals, based on the bootstrap
+      # or the Monte Carlo method; only available if the per-dataset
+      # ci.lower/ci.upper were stored (see lavaanList). These intervals
+      # are computed at the 95% level (see lavaanList).
+      has_asym_ci <-
+        "ci.lower" %in% names(object@ParTableList[[1]]) &&
+        "ci.upper" %in% names(object@ParTableList[[1]])
+      if (sim_args$coverage && has_asym_ci) {
+        if (!isTRUE(all.equal(sim_args$level, 0.95))) {
+          lav_msg_note(gettext(
+            "the bootstrap/Monte Carlo confidence intervals were stored at
+             the 95% level; the requested `level' only affects the
+             symmetric (SE-based) intervals."))
         }
-        ave_1[!is.finite(ave_1)] <- as.numeric(NA)
-        pe$est_ave <- ave_1
-        pe$est_bias <- pe$est_ave - pe$est_true
-
-        # FIXME: should we also add bias^2 and MSE?
-        # and what about relative bias?
-      }
-
-
-      # SE?
-      if (sim_args$se_bias) {
-        se_obs_1 <- apply(est, 1L, lav_sample_trimmed_sd, na_rm = TRUE,
-                        trim = sim_args$trim)
-        if (length(se_obs_1) > nel) {
-          se_obs_1 <- se_obs_1[seq_len(nel)]
-        }
-        se_obs_1[!is.finite(se_obs_1)] <- as.numeric(NA)
-        pe$se_obs <- se_obs_1
-        se_ave <- apply(se, 1L, mean, na.rm = TRUE, trim = sim_args$trim)
-        if (length(se_ave) > nel) {
-          se_ave <- se_ave[seq_len(nel)]
-        }
-        se_ave[!is.finite(se_ave)] <- as.numeric(NA)
-        pe$se_ave <- se_ave
-        se_obs <- se_obs_1
-        se_obs[se_obs < .Machine$double.eps ^ (1 / 3)] <- as.numeric(NA)
-        pe$se_bias <- pe$se_ave / se_obs # use ratio!
-        pe$se_bias[!is.finite(pe$se_bias)] <- as.numeric(NA)
-
-        # robust (median-based) SE summary. The SE sampling distribution of
-        # (non)linear defined parameters can be heavy-tailed (eg ratios with
-        # near-zero denominators), so the mean-based se_ave/se_bias may be
-        # dominated by a few outliers; the median is robust. Use the original
-        # (untrimmed) 'se' here, before the prop_sig block alters it below.
-        if (sim_args$se_bias_med) {
-          se_med <- apply(se, 1L, median, na.rm = TRUE)
-          if (length(se_med) > nel) {
-            se_med <- se_med[seq_len(nel)]
-          }
-          se_med[!is.finite(se_med)] <- as.numeric(NA)
-          pe$se_med <- se_med
-          pe$se_bias_med <- pe$se_med / se_obs # use ratio!
-          pe$se_bias_med[!is.finite(pe$se_bias_med)] <- as.numeric(NA)
-        }
-      }
-
-      if (sim_args$prop_sig) {
-        se[se < sqrt(.Machine$double.eps)] <- as.numeric(NA)
-        wald_1 <- est / se
-        wald <- apply(wald_1, 1L, mean, na.rm = TRUE,
-                      trim = sim_args$trim)
-        wald[!is.finite(wald)] <- as.numeric(NA)
-        pe$wald <- wald
-        pval <- 2 * (1 - pnorm(abs(wald_1)))
-        propsig <- apply(pval, 1L, function(x) {
-                        x_ok <- x[is.finite(x)]
-                        nx <- length(x_ok)
-                        sum(x_ok < (1 - sim_args$level)) / nx
-                       })
-        propsig[!is.finite(propsig)] <- as.numeric(NA)
-        pe$prop_sig <- propsig
-      }
-
-      if (sim_args$coverage) {
-        # 1. symmetric (Wald-type) confidence intervals, based on the
-        #    standard error: est +/- z * se
-        # next three lines based on confint.lm
-        a <- (1 - sim_args$level) / 2
-        a <- c(a, 1 - a)
-        fac <- qnorm(a)
-        ci_lower_1 <- est + fac[1] * se
-        ci_upper_1 <- est + fac[2] * se
-        ci_lower <- apply(ci_lower_1, 1L, mean, na.rm = TRUE,
-                          trim = sim_args$trim)
-        ci_upper <- apply(ci_upper_1, 1L, mean, na.rm = TRUE,
-                          trim = sim_args$trim)
-        ci_lower[!is.finite(ci_lower)] <- as.numeric(NA)
-        ci_upper[!is.finite(ci_upper)] <- as.numeric(NA)
-        pe$ci_lower <- ci_lower
-        pe$ci_upper <- ci_upper
+        ci_lower_a1 <- lav_lavaanlist_pt(object, what = "ci.lower",
+                                         type = "all")
+        ci_upper_a1 <- lav_lavaanlist_pt(object, what = "ci.upper",
+                                         type = "all")
+        ci_lower_a1 <- ci_lower_a1[seq_len(nel), , drop = FALSE]
+        ci_upper_a1 <- ci_upper_a1[seq_len(nel), , drop = FALSE]
+        # average bounds
+        ci_lower_a <- apply(ci_lower_a1, 1L, mean, na.rm = TRUE,
+                            trim = sim_args$trim)
+        ci_upper_a <- apply(ci_upper_a1, 1L, mean, na.rm = TRUE,
+                            trim = sim_args$trim)
+        ci_lower_a[!is.finite(ci_lower_a)] <- as.numeric(NA)
+        ci_upper_a[!is.finite(ci_upper_a)] <- as.numeric(NA)
         # columnwise comparison
-        inside_flag <- (ci_lower_1 <= pe$est_true) & (ci_upper_1 >= pe$est_true)
-        coverage <- apply(inside_flag, 1L, mean, na.rm = TRUE)
-        coverage[!is.finite(coverage)] <- as.numeric(NA)
-        pe$coverage <- coverage
-
-        # 2. (possibly asymmetric) confidence intervals, based on the
-        #    bootstrap or the Monte Carlo method; only available if the
-        #    per-dataset ci.lower/ci.upper were stored (see lavaanList).
-        #    These intervals are computed at the 95% level (see lavaanList).
-        has_asym_ci <-
-          "ci.lower" %in% names(object@ParTableList[[1]]) &&
-          "ci.upper" %in% names(object@ParTableList[[1]])
-        if (has_asym_ci) {
-          if (!isTRUE(all.equal(sim_args$level, 0.95))) {
-            lav_msg_note(gettext(
-              "the bootstrap/Monte Carlo confidence intervals were stored at
-               the 95% level; the requested `level' only affects the
-               symmetric (SE-based) intervals."))
-          }
-          ci_lower_a1 <- lav_lavaanlist_pt(object, what = "ci.lower",
-                                                 type = "all")
-          ci_upper_a1 <- lav_lavaanlist_pt(object, what = "ci.upper",
-                                                 type = "all")
-          # average bounds
-          ci_lower_a <- apply(ci_lower_a1, 1L, mean, na.rm = TRUE,
-                              trim = sim_args$trim)
-          ci_upper_a <- apply(ci_upper_a1, 1L, mean, na.rm = TRUE,
-                              trim = sim_args$trim)
-          if (length(ci_lower_a) > nel) ci_lower_a <- ci_lower_a[seq_len(nel)]
-          if (length(ci_upper_a) > nel) ci_upper_a <- ci_upper_a[seq_len(nel)]
-          ci_lower_a[!is.finite(ci_lower_a)] <- as.numeric(NA)
-          ci_upper_a[!is.finite(ci_upper_a)] <- as.numeric(NA)
-          # columnwise comparison
-          ci_lower_a1 <- ci_lower_a1[seq_len(nel), , drop = FALSE]
-          ci_upper_a1 <- ci_upper_a1[seq_len(nel), , drop = FALSE]
-          inside_a <- (ci_lower_a1 <= pe$est_true) &
-                      (ci_upper_a1 >= pe$est_true)
-          coverage_a <- apply(inside_a, 1L, mean, na.rm = TRUE)
-          coverage_a[!is.finite(coverage_a)] <- as.numeric(NA)
-          # use a method-specific suffix (.boot or .mc) for the columns
-          ci_sfx <- if (identical(object@Options$se, "bootstrap")) {
-            "boot"
-          } else {
-            "mc"
-          }
-          pe[[paste0("ci_lower_", ci_sfx)]] <- ci_lower_a
-          pe[[paste0("ci_upper_", ci_sfx)]] <- ci_upper_a
-          pe[[paste0("coverage_", ci_sfx)]] <- coverage_a
+        inside_a <- (ci_lower_a1 <= est_true) & (ci_upper_a1 >= est_true)
+        coverage_a <- apply(inside_a, 1L, mean, na.rm = TRUE)
+        coverage_a[!is.finite(coverage_a)] <- as.numeric(NA)
+        # use a method-specific suffix (_boot or _mc) for the columns
+        ci_sfx <- if (identical(object@Options$se, "bootstrap")) {
+          "boot"
+        } else {
+          "mc"
         }
+        pe[[paste0("ci_lower_", ci_sfx)]] <- ci_lower_a
+        pe[[paste0("ci_upper_", ci_sfx)]] <- ci_upper_a
+        pe[[paste0("coverage_", ci_sfx)]] <- coverage_a
+      }
+
+      # standardized estimates (only if lavSimulate(, standardized = TRUE))
+      std <- object@meta$std
+      if (sim_args$standardized && !is.null(std) &&
+          NROW(std$est) == nel && length(std$est_true) == nel) {
+        out$pe_std <- lav_lavaanlist_simulate_pe(pe_std, est = std$est,
+          se = std$se, est_true = std$est_true, sim_args = sim_args)
+        out$std_type <- std$type
       }
 
       # if sam(), should we keep or remove the step1 values?
@@ -395,9 +299,288 @@ lav_lavaanlist_summary <- function(object,
       # print pe?
       print(pe, nd = nd)
     }
+
+    # standardized estimates (simulation only)
+    if (!is.null(out$pe_std)) {
+      rm_idx <- which(out$pe_std$op %in% c("==", "<", ">"))
+      if (length(rm_idx) > 0L) {
+        out$pe_std <- out$pe_std[-rm_idx, ]
+      }
+      if (print) {
+        cat(gettextf("Standardized estimates (%s):", out$std_type), "\n")
+        print(out$pe_std, nd = nd)
+      }
+    }
   } else {
     cat("available slots (per dataset) are:\n")
     print(object@meta$store.slots)
+  }
+
+  invisible(out)
+}
+
+# lavSimulate(): the simulate_args= argument of summary(); the dotted names
+# (est.bias, se.bias, ...) are still accepted
+lav_lavaanlist_simulate_args <- function(simulate_args = list()) {
+  sim_args <- list(est_bias = TRUE,
+                   rel_bias = TRUE,
+                   rmse     = TRUE,
+                   se_bias  = TRUE,
+                   se_bias_med = TRUE,
+                   prop_sig = TRUE,
+                   coverage = TRUE,
+                   mcse     = TRUE,
+                   standardized = TRUE,
+                   test     = TRUE,
+                   fit_measures = TRUE,
+                   level    = 0.95,
+                   trim     = 0)
+  simulate_args <- lav_args_canonical(as.list(simulate_args),
+                                      names(sim_args))
+  unknown <- setdiff(names(simulate_args), names(sim_args))
+  if (length(unknown) > 0L) {
+    lav_msg_warn(gettextf("Unknown element(s) in simulate_args: %s.",
+                          lav_msg_view(unknown, "none")))
+  }
+  sim_args <- modifyList(sim_args, simulate_args)
+  if (!sim_args$se_bias) {
+    sim_args$prop_sig <- FALSE
+  }
+  sim_args
+}
+
+# lavSimulate(): add the simulation summaries to the table of parameters
+# - est, se: a matrix (parameters x datasets)
+# - est_true: the 'true' values
+#
+# columns:
+# - est_true, est_ave, est_bias (= est_ave - est_true)
+# - rel_bias: est_bias/est_true (NA if est_true is zero)
+# - est_bias_mcse: the Monte Carlo standard error of est_ave (and est_bias)
+# - rmse: the root mean squared error
+# - se_obs: the standard deviation of the estimates
+# - se_ave, se_med: the average (median) of the standard errors
+# - se_bias, se_bias_med: the ratios se_ave/se_obs and se_med/se_obs
+# - se_bias_mcse: the Monte Carlo standard error of se_bias
+# - wald, prop_sig: average Wald statistic, proportion significant
+# - ci_lower, ci_upper, coverage: the (average) bounds of the confidence
+#   intervals, and their coverage
+# - coverage_mcse: the Monte Carlo standard error of the coverage
+lav_lavaanlist_simulate_pe <- function(pe, est = NULL, se = NULL,
+                                       est_true = NULL, sim_args = list()) {
+  nel <- length(pe$lhs)
+  trim <- sim_args$trim
+  est <- est[seq_len(nel), , drop = FALSE]
+  se <- se[seq_len(nel), , drop = FALSE]
+  na_fix <- function(x) {
+    x[!is.finite(x)] <- as.numeric(NA)
+    x
+  }
+  # number of (usable) datasets, per parameter
+  nrep <- rowSums(is.finite(est))
+
+  pe$est_true <- est_true
+
+  # the standard deviation of the estimates
+  se_obs <- na_fix(apply(est, 1L, lav_sample_trimmed_sd, na_rm = TRUE,
+                         trim = trim))
+
+  # est_bias?
+  if (sim_args$est_bias) {
+    pe$est_ave <- na_fix(apply(est, 1L, mean, na.rm = TRUE, trim = trim))
+    pe$est_bias <- pe$est_ave - pe$est_true
+    if (sim_args$rel_bias) {
+      rel_bias <- pe$est_bias / pe$est_true
+      rel_bias[abs(pe$est_true) < sqrt(.Machine$double.eps)] <-
+        as.numeric(NA)
+      pe$rel_bias <- na_fix(rel_bias)
+    }
+    if (sim_args$mcse) {
+      pe$est_bias_mcse <- na_fix(se_obs / sqrt(nrep))
+    }
+  }
+
+  # root mean squared error
+  if (sim_args$rmse) {
+    pe$rmse <- na_fix(sqrt(apply((est - est_true)^2, 1L, mean, na.rm = TRUE,
+                                 trim = trim)))
+  }
+
+  # SE?
+  if (sim_args$se_bias) {
+    pe$se_obs <- se_obs
+    pe$se_ave <- na_fix(apply(se, 1L, mean, na.rm = TRUE, trim = trim))
+    se_obs_nz <- se_obs
+    se_obs_nz[se_obs_nz < .Machine$double.eps^(1 / 3)] <- as.numeric(NA)
+    pe$se_bias <- na_fix(pe$se_ave / se_obs_nz) # use ratio!
+    if (sim_args$mcse) {
+      # delta method, for the ratio of the average standard error and the
+      # standard deviation of the estimates (assuming normality for the
+      # latter)
+      se_var <- apply(se, 1L, stats::var, na.rm = TRUE)
+      pe$se_bias_mcse <- na_fix(pe$se_bias *
+        sqrt(se_var / (nrep * pe$se_ave^2) + 1 / (2 * (nrep - 1))))
+    }
+
+    # robust (median-based) SE summary. The SE sampling distribution of
+    # (non)linear defined parameters can be heavy-tailed (eg ratios with
+    # near-zero denominators), so the mean-based se_ave/se_bias may be
+    # dominated by a few outliers; the median is robust.
+    if (sim_args$se_bias_med) {
+      pe$se_med <- na_fix(apply(se, 1L, stats::median, na.rm = TRUE))
+      pe$se_bias_med <- na_fix(pe$se_med / se_obs_nz) # use ratio!
+    }
+  }
+
+  # from here on: a standard error of zero (a fixed parameter) is NA
+  se[se < sqrt(.Machine$double.eps)] <- as.numeric(NA)
+
+  if (sim_args$prop_sig) {
+    wald_1 <- est / se
+    pe$wald <- na_fix(apply(wald_1, 1L, mean, na.rm = TRUE, trim = trim))
+    pval <- 2 * (1 - pnorm(abs(wald_1)))
+    pe$prop_sig <- na_fix(apply(pval, 1L, function(x) {
+      x_ok <- x[is.finite(x)]
+      sum(x_ok < (1 - sim_args$level)) / length(x_ok)
+    }))
+  }
+
+  if (sim_args$coverage) {
+    # symmetric (Wald-type) confidence intervals, based on the standard
+    # error: est +/- z * se
+    a <- (1 - sim_args$level) / 2
+    fac <- qnorm(c(a, 1 - a))
+    ci_lower_1 <- est + fac[1] * se
+    ci_upper_1 <- est + fac[2] * se
+    pe$ci_lower <- na_fix(apply(ci_lower_1, 1L, mean, na.rm = TRUE,
+                                trim = trim))
+    pe$ci_upper <- na_fix(apply(ci_upper_1, 1L, mean, na.rm = TRUE,
+                                trim = trim))
+    # columnwise comparison
+    inside_flag <- (ci_lower_1 <= est_true) & (ci_upper_1 >= est_true)
+    pe$coverage <- na_fix(apply(inside_flag, 1L, mean, na.rm = TRUE))
+    if (sim_args$mcse) {
+      ncov <- rowSums(!is.na(inside_flag))
+      pe$coverage_mcse <- na_fix(sqrt(pe$coverage * (1 - pe$coverage) / ncov))
+    }
+  }
+
+  pe
+}
+
+# lavSimulate(): the test statistics (if they were stored): the average and
+# the variance of the test statistic, and the rejection rates
+lav_lavaanlist_simulate_test <- function(object, print = TRUE, nd = 3L) {
+  test_list <- object@testList
+  ok <- which(!vapply(test_list, is.null, logical(1L)))
+  if (length(ok) == 0L) {
+    return(invisible(NULL))
+  }
+  test_names <- unique(unlist(lapply(test_list[ok], names)))
+  test_names <- test_names[!test_names %in% c("none", "")]
+  if (length(test_names) == 0L) {
+    return(invisible(NULL))
+  }
+  get_num <- function(test_name, what) {
+    vapply(test_list[ok], function(x) {
+      val <- x[[test_name]][[what]]
+      if (is.numeric(val) && length(val) == 1L) {
+        as.numeric(val)
+      } else {
+        as.numeric(NA)
+      }
+    }, numeric(1L))
+  }
+  out <- lapply(test_names, function(test_name) {
+    stat <- get_num(test_name, "stat")
+    df <- get_num(test_name, "df")
+    pvalue <- get_num(test_name, "pvalue")
+    data.frame(test = test_name, nrep = sum(is.finite(stat)),
+      df = mean(df, na.rm = TRUE),
+      stat_ave = mean(stat, na.rm = TRUE),
+      stat_var = stats::var(stat, na.rm = TRUE),
+      reject_10 = mean(pvalue < 0.10, na.rm = TRUE),
+      reject_05 = mean(pvalue < 0.05, na.rm = TRUE),
+      reject_01 = mean(pvalue < 0.01, na.rm = TRUE),
+      stringsAsFactors = FALSE)
+  })
+  out <- do.call("rbind", out)
+  # no p-values (eg the standard test statistic of DWLS): NA
+  for (j in seq_along(out)) {
+    if (is.numeric(out[[j]])) {
+      out[[j]][!is.finite(out[[j]])] <- as.numeric(NA)
+    }
+  }
+  # no degrees of freedom: nothing to show
+  out <- out[is.finite(out$df) & out$df > 0, , drop = FALSE]
+  if (nrow(out) == 0L) {
+    return(invisible(NULL))
+  }
+  rownames(out) <- NULL
+
+  if (print) {
+    info <- object@meta$est_true_info
+    txt <- gettext("Test statistics (the average and the variance of the
+                    test statistic, and the proportion of datasets where
+                    the model is rejected at the 0.10, 0.05 and 0.01
+                    level):")
+    if (identical(info$source, "population")) {
+      if (isTRUE(info$misspecified)) {
+        txt <- paste(txt, gettext("The analysis model does not hold in the
+          population: the rejection rates reflect the power of the test."))
+      } else {
+        txt <- paste(txt, gettext("The analysis model holds in the
+          population: the rejection rates should be close to the nominal
+          levels."))
+      }
+    }
+    cat(strwrap(gsub("[[:space:]]+", " ", txt), width = 78L), sep = "\n")
+    cat("\n")
+    tmp <- out
+    num <- vapply(tmp, is.numeric, logical(1L)) & names(tmp) != "nrep"
+    tmp[num] <- lapply(tmp[num], function(x) formatC(x, digits = nd,
+                                                     format = "f"))
+    print(tmp, row.names = FALSE)
+    cat("\n")
+  }
+
+  invisible(out)
+}
+
+# lavSimulate(): the fit measures (if they were requested)
+lav_lavaanlist_simulate_fit <- function(object, print = TRUE, nd = 3L) {
+  fit <- object@meta$fit_measures
+  if (is.null(fit) || NCOL(fit) == 0L) {
+    return(invisible(NULL))
+  }
+  qfun <- function(x, prob) {
+    x <- x[is.finite(x)]
+    if (length(x) == 0L) {
+      return(as.numeric(NA))
+    }
+    as.numeric(stats::quantile(x, probs = prob))
+  }
+  out <- data.frame(measure = colnames(fit),
+    nrep = colSums(is.finite(fit)),
+    ave = apply(fit, 2L, function(x) mean(x[is.finite(x)])),
+    sd = apply(fit, 2L, function(x) stats::sd(x[is.finite(x)])),
+    q05 = apply(fit, 2L, qfun, prob = 0.05),
+    q50 = apply(fit, 2L, qfun, prob = 0.50),
+    q95 = apply(fit, 2L, qfun, prob = 0.95),
+    stringsAsFactors = FALSE)
+  rownames(out) <- NULL
+
+  if (print) {
+    txt <- gettext("Fit measures (average, standard deviation, and the 5th,
+                    50th and 95th percentile):")
+    cat(strwrap(gsub("[[:space:]]+", " ", txt), width = 78L), sep = "\n")
+    cat("\n")
+    tmp <- out
+    num <- vapply(tmp, is.numeric, logical(1L)) & names(tmp) != "nrep"
+    tmp[num] <- lapply(tmp[num], function(x) formatC(x, digits = nd,
+                                                     format = "f"))
+    print(tmp, row.names = FALSE)
+    cat("\n")
   }
 
   invisible(out)

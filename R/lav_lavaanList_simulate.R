@@ -16,6 +16,14 @@
 # - data_function, data_function_args: the data generating function (default:
 #                lavSimulateData()), and its arguments
 #
+# - fit_measures: the fit measures that are computed for each dataset
+#                (NULL: no fit measures)
+# - standardized: if TRUE (or "std.all", "std.lv", "std.nox"), the
+#                standardized estimates (and their standard errors) are
+#                computed for each dataset too, together with their 'true'
+#                values
+# - store_slots: the test statistics are stored by default
+#
 # where do the 'true' values (the est_true column in the summary) come from?
 #
 # 1) est_true = a numeric vector; either
@@ -72,7 +80,9 @@ lavSimulate <- function(model = NULL, # analysis model
                         ndat = 1000L,
                         cmd = "sem",
                         ...,
-                        store_slots = c("partable"),
+                        fit_measures = c("cfi", "tli", "rmsea", "srmr"),
+                        standardized = FALSE,
+                        store_slots = c("partable", "test"),
                         fun = NULL,
                         show_progress = FALSE,
                         store_failed = FALSE,
@@ -104,6 +114,28 @@ lavSimulate <- function(model = NULL, # analysis model
     lav_msg_stop(gettext("The est_true= argument should be a numeric vector."))
   }
 
+  # standardized estimates?
+  std_type <- NULL
+  if (isTRUE(standardized)) {
+    std_type <- "std.all"
+  } else if (is.character(standardized) && length(standardized) == 1L) {
+    std_type <- gsub("_", ".", tolower(standardized), fixed = TRUE)
+    if (!std_type %in% c("std.all", "std.lv", "std.nox")) {
+      lav_msg_stop(gettext("The standardized= argument should be TRUE, FALSE,
+        or one of \"std.all\", \"std.lv\" or \"std.nox\"."))
+    }
+  } else if (!isFALSE(standardized) && !is.null(standardized)) {
+    lav_msg_stop(gettext("The standardized= argument should be TRUE, FALSE,
+      or one of \"std.all\", \"std.lv\" or \"std.nox\"."))
+  }
+  # fit measures?
+  if (isFALSE(fit_measures) || length(fit_measures) == 0L) {
+    fit_measures <- NULL
+  } else if (!is.character(fit_measures)) {
+    lav_msg_stop(gettext("The fit_measures= argument should be a character
+      vector (the names of the fit measures), or NULL."))
+  }
+
   # the arguments of the data generating function: snake_case names
   if (length(data_function_args) > 0L && !is.null(names(data_function_args))) {
     names(data_function_args) <- lav_snake_case(names(data_function_args))
@@ -133,7 +165,7 @@ lavSimulate <- function(model = NULL, # analysis model
   pop <- lav_simulate_est_true(model = model, cmd = cmd,
     dotdotdot = dotdotdot, data_function = data_function,
     data_function_args = data_function_args, est_true = est_true,
-    est_true_nobs = est_true_nobs, ndat = ndat)
+    est_true_nobs = est_true_nobs, ndat = ndat, std_type = std_type)
   est_true <- pop$est_true
   est_true_info <- pop$info
   fit_pop <- pop$fit
@@ -256,6 +288,26 @@ lavSimulate <- function(model = NULL, # analysis model
   # no warnings during/after the simulations
   # add 'warn = FALSE' to args
 
+  # fit measures and/or standardized estimates: they are computed for each
+  # dataset, together with the (optional) function of the user
+  user_fun <- fun
+  sim_fun_flag <- !is.null(fit_measures) || !is.null(std_type)
+  if (sim_fun_flag) {
+    fun <- function(x) {
+      res <- list(fun = NULL, fit = NULL, std = NULL)
+      if (!is.null(user_fun)) {
+        res$fun <- user_fun(x)
+      }
+      if (!is.null(fit_measures)) {
+        res$fit <- lav_simulate_fit_measures(x, fit_measures = fit_measures)
+      }
+      if (!is.null(std_type)) {
+        res$std <- lav_simulate_std(x, type = std_type, se = TRUE)
+      }
+      res
+    }
+  }
+
   # generate simulations
   fit <- do.call("lavaanList", args = c(list(
     model = model,
@@ -272,6 +324,48 @@ lavSimulate <- function(model = NULL, # analysis model
   # flag this is a simulation
   fit@meta$lavSimulate <- TRUE
 
+  # unpack the fit measures and the standardized estimates
+  if (sim_fun_flag) {
+    fun_list <- fit@funList
+    npar <- length(fit@ParTable$lhs)
+    if (!is.null(fit_measures)) {
+      fit_mat <- t(vapply(fun_list, function(x) {
+        if (is.null(x$fit)) {
+          rep(as.numeric(NA), length(fit_measures))
+        } else {
+          x$fit
+        }
+      }, numeric(length(fit_measures))))
+      if (length(fit_measures) == 1L) {
+        fit_mat <- t(fit_mat)
+      }
+      colnames(fit_mat) <- fit_measures
+      fit@meta$fit_measures <- fit_mat
+    }
+    if (!is.null(std_type)) {
+      get_std <- function(what) {
+        vapply(fun_list, function(x) {
+          if (is.null(x$std) || length(x$std[[what]]) != npar) {
+            rep(as.numeric(NA), npar)
+          } else {
+            x$std[[what]]
+          }
+        }, numeric(npar))
+      }
+      est_true_std <- pop$est_true_std
+      if (length(est_true_std) != npar) {
+        est_true_std <- rep(as.numeric(NA), npar)
+      }
+      fit@meta$std <- list(type = std_type, est = get_std("est"),
+                           se = get_std("se"), est_true = est_true_std)
+    }
+    if (is.null(user_fun)) {
+      fit@funList <- list()
+    } else {
+      fit@funList <- lapply(fun_list, "[[", "fun")
+    }
+  }
+
   # store 'true' parameters in meta$est_true
   fit@meta$est_true <- est_true
 
@@ -279,6 +373,62 @@ lavSimulate <- function(model = NULL, # analysis model
   fit@meta$est_true_info <- est_true_info
 
   fit
+}
+
+# the fit measures of a single fitted model (a numeric vector, in the order
+# of 'fit_measures'; NA if a fit measure is not available)
+lav_simulate_fit_measures <- function(object, fit_measures = NULL) {
+  out <- rep(as.numeric(NA), length(fit_measures))
+  fm <- try(suppressMessages(suppressWarnings(
+    fitMeasures(object, fit_measures))), silent = TRUE)
+  if (is.numeric(fm)) {
+    idx <- match(lav_keyword_canonical(fit_measures),
+                 lav_keyword_canonical(names(fm)))
+    if (anyNA(idx) && length(fm) == length(fit_measures)) {
+      idx <- seq_along(fit_measures)
+    }
+    out[!is.na(idx)] <- as.numeric(fm)[idx[!is.na(idx)]]
+  }
+  out
+}
+
+# the standardized estimates (and their standard errors) of a single fitted
+# model, one value for each row of the parameter table; NULL if it fails
+lav_simulate_std <- function(object, type = "std.all", se = TRUE) {
+  ss <- try(suppressMessages(suppressWarnings(standardizedSolution(object,
+    type = type, se = se, zstat = FALSE, pvalue = FALSE, ci = FALSE,
+    remove_eq = FALSE, remove_ineq = FALSE, remove_def = FALSE,
+    remove_aux = FALSE))), silent = TRUE)
+  if (!is.data.frame(ss) || nrow(ss) != length(object@ParTable$lhs)) {
+    return(NULL)
+  }
+  out <- list(est = as.numeric(ss$est.std), se = NULL)
+  if (se && !is.null(ss$se)) {
+    out$se <- as.numeric(ss$se)
+  }
+  out
+}
+
+# the standardized 'true' values, given the 'true' values (est) of the
+# parameters of a fitted model: plug in these values in the model matrices,
+# and standardize; NULL if it fails
+lav_simulate_std_from_est <- function(object, est = NULL, type = "std.all") {
+  pt <- object@ParTable
+  if (anyNA(est) || length(est) != length(pt$lhs)) {
+    return(NULL)
+  }
+  out <- try({
+    free_idx <- which(pt$free > 0L & !duplicated(pt$free))
+    x <- est[free_idx][order(pt$free[free_idx])]
+    object@Model <- lav_model_set_parameters(object@Model, x = x)
+    object@ParTable$est <- est
+    object@implied <- lav_model_implied(object@Model)
+    lav_simulate_std(object, type = type, se = FALSE)$est
+  }, silent = TRUE)
+  if (!is.numeric(out) || length(out) != length(pt$lhs)) {
+    return(NULL)
+  }
+  out
 }
 
 # is the data generating function one of the lavaan generators?
@@ -502,11 +652,12 @@ lav_simulate_est_true <- function(model = NULL, cmd = "sem",
                                   data_function_args = list(),
                                   est_true = NULL,
                                   est_true_nobs = 1e6L,
-                                  ndat = 1000L) {
+                                  ndat = 1000L,
+                                  std_type = NULL) {
   out <- lav_simulate_est_true_auto(model = model, cmd = cmd,
     dotdotdot = dotdotdot, data_function = data_function,
     data_function_args = data_function_args, est_true = est_true,
-    est_true_nobs = est_true_nobs, ndat = ndat)
+    est_true_nobs = est_true_nobs, ndat = ndat, std_type = std_type)
 
   # values provided by the user (for some parameters only)
   user <- out$user
@@ -519,6 +670,14 @@ lav_simulate_est_true <- function(model = NULL, cmd = "sem",
       out$fit@ParTable$est <- out$est_true
       out$fit@ParTable$start <- out$est_true
     }
+    # the standardized 'true' values must be computed again
+    if (!is.null(std_type)) {
+      out$est_true_std <- NULL
+      if (!is.null(out$fit)) {
+        out$est_true_std <- lav_simulate_std_from_est(out$fit,
+          est = out$est_true, type = std_type)
+      }
+    }
   }
 
   out
@@ -530,9 +689,10 @@ lav_simulate_est_true_auto <- function(model = NULL, cmd = "sem",
                                        data_function_args = list(),
                                        est_true = NULL,
                                        est_true_nobs = 1e6L,
-                                       ndat = 1000L) {
-  out <- list(est_true = NULL, fit = NULL, moments = NULL, user = NULL,
-              info = list(source = "none"))
+                                       ndat = 1000L,
+                                       std_type = NULL) {
+  out <- list(est_true = NULL, est_true_std = NULL, fit = NULL,
+              moments = NULL, user = NULL, info = list(source = "none"))
 
   # do not disturb the stream of random numbers: the replications are the
   # same, whether est_true= is provided or not
@@ -621,6 +781,10 @@ lav_simulate_est_true_auto <- function(model = NULL, cmd = "sem",
         out$fit@ParTable$start <- out$est_true
       }
       out$info <- list(source = "user")
+      if (!is.null(std_type)) {
+        out$est_true_std <- lav_simulate_std_from_est(fit_ref,
+          est = out$est_true, type = std_type)
+      }
       return(out)
     }
   }
@@ -761,7 +925,8 @@ lav_simulate_est_true_auto <- function(model = NULL, cmd = "sem",
     mc <- lav_simulate_est_true_mc(model = model, cmd = cmd,
       dotdotdot = dotdotdot, data_function = data_function,
       data_function_args = data_function_args, probe = probe,
-      pt_ref = pt_ref, est_true_nobs = est_true_nobs, ndat = ndat)
+      pt_ref = pt_ref, est_true_nobs = est_true_nobs, ndat = ndat,
+      std_type = std_type)
     if (is.character(mc)) {
       lav_msg_warn(gettextf(
         "The 'true' parameter values could not be determined automatically;
@@ -771,6 +936,7 @@ lav_simulate_est_true_auto <- function(model = NULL, cmd = "sem",
       return(out)
     }
     out$est_true <- mc$est_true
+    out$est_true_std <- mc$est_true_std
     # (for the options, and the starting values)
     out$fit <- fit_ref
     if (!anyNA(mc$est_true)) {
@@ -802,6 +968,10 @@ lav_simulate_est_true_auto <- function(model = NULL, cmd = "sem",
 
   out$fit <- fit_pop
   out$moments <- moments
+  if (!is.null(std_type)) {
+    out$est_true_std <- lav_simulate_std(fit_pop, type = std_type,
+                                         se = FALSE)$est
+  }
   if (sam_flag) {
     pop_estimator <- lavoptions$estimator <- "SAM"
   }
@@ -824,7 +994,8 @@ lav_simulate_est_true_mc <- function(model = NULL, cmd = "sem",
                                      probe = NULL,
                                      pt_ref = NULL,
                                      est_true_nobs = 1e6L,
-                                     ndat = 1000L) {
+                                     ndat = 1000L,
+                                     std_type = NULL) {
   nobs_one <- NROW(probe)
   if (!is.numeric(est_true_nobs) || length(est_true_nobs) != 1L ||
       !is.finite(est_true_nobs) || est_true_nobs < nobs_one) {
@@ -894,14 +1065,24 @@ lav_simulate_est_true_mc <- function(model = NULL, cmd = "sem",
   #    dataset may contain more categories (thresholds) than a single dataset)
   pt_big <- fit_big@ParTable
   key <- function(pt) paste(pt$lhs, pt$op, pt$rhs, pt$block)
+  est_std <- NULL
+  if (!is.null(std_type)) {
+    est_std <- lav_simulate_std(fit_big, type = std_type, se = FALSE)$est
+  }
   if (identical(key(pt_big), key(pt_ref))) {
-    est_true <- pt_big$est
+    idx <- seq_along(pt_big$lhs)
   } else if (anyDuplicated(key(pt_big)) || anyDuplicated(key(pt_ref))) {
     return(gettext("the parameter table of the analysis model is different
                     for the large dataset"))
   } else {
-    est_true <- pt_big$est[match(key(pt_ref), key(pt_big))]
+    idx <- match(key(pt_ref), key(pt_big))
+  }
+  est_true <- pt_big$est[idx]
+  est_true_std <- NULL
+  if (!is.null(est_std)) {
+    est_true_std <- est_std[idx]
   }
 
-  list(est_true = est_true, nobs = NROW(big_data))
+  list(est_true = est_true, est_true_std = est_true_std,
+       nobs = NROW(big_data))
 }

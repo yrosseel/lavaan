@@ -55,9 +55,10 @@ about the data.}
       are returned, including constrained and fixed parameters.}
 	\item{summary}{\code{signature(object = "lavaanList", header = TRUE,
          estimates = TRUE, print = TRUE, nd = 3L,
-         simulate_args = list(est_bias = TRUE, se_bias = TRUE,
-         se_bias_med = TRUE, prop_sig = TRUE, coverage = TRUE,
-         level = 0.95, trim = 0))}:
+         simulate_args = list(est_bias = TRUE, rel_bias = TRUE,
+         rmse = TRUE, se_bias = TRUE, se_bias_med = TRUE, prop_sig = TRUE,
+         coverage = TRUE, mcse = TRUE, standardized = TRUE, test = TRUE,
+         fit_measures = TRUE, level = 0.95, trim = 0))}:
       Print a summary of the collection of fitted models.
       If \code{header = TRUE}, the header section is
       printed.
@@ -79,6 +80,22 @@ about the data.}
       The median is a robust alternative to the mean-based \code{se_ave}/\code{se_bias},
       which can be dominated by a few outliers for nonlinear defined parameters
       (e.g. ratios with near-zero denominators in some replications).
+      If \code{rel_bias = TRUE}, the relative bias (\code{est_bias/est_true})
+      is added; if \code{rmse = TRUE}, the root mean squared error is added.
+      If \code{mcse = TRUE}, the Monte Carlo standard errors of the bias
+      (\code{est_bias_mcse}), of the ratio \code{se_bias}
+      (\code{se_bias_mcse}) and of the coverage (\code{coverage_mcse}) are
+      added.
+      If \code{test = TRUE}, and the test statistics were stored, the
+      average and the variance of each test statistic are shown, together
+      with the proportion of datasets where the model is rejected at the
+      0.10, 0.05 and 0.01 level.
+      If \code{fit_measures = TRUE}, and fit measures were computed for each
+      dataset, their average, standard deviation and the 5th, 50th and 95th
+      percentile are shown.
+      If \code{standardized = TRUE}, and the standardized estimates were
+      computed for each dataset, a second table with the same columns is
+      shown for the standardized estimates.
       The dotted spelling (\code{simulate.args}, \code{est.bias}, ...) is
       still accepted.
       If some datasets could not be used (no convergence, an error, or
