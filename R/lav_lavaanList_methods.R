@@ -118,8 +118,19 @@ lav_lavaanlist_summary <- function(object,
         sim_args$prop.sig <- FALSE
       }
 
-      pe$est.true <- object@meta$est.true
+      est_true <- object@meta$est.true
+      if (length(est_true) != length(pe$lhs)) {
+        # should not happen
+        est_true <- rep(as.numeric(NA), length(pe$lhs))
+      }
+      pe$est.true <- est_true
       nel <- length(pe$est.true)
+
+      # where do the 'true' values come from?
+      out$est_true_info <- object@meta$est_true_info
+      if (print) {
+        lav_lavaanlist_est_true_note(object@meta$est_true_info)
+      }
 
       # always compute EST
       est <- lav_lavaanlist_pt(object, what = "est", type = "all")
@@ -346,6 +357,47 @@ lav_lavaanlist_summary <- function(object,
   }
 
   invisible(out)
+}
+
+# lavSimulate(): a short note about the origin of the 'true' values
+lav_lavaanlist_est_true_note <- function(info = NULL) {
+  if (is.null(info) || is.null(info$source)) {
+    return(invisible(NULL))
+  }
+  if (info$source == "user") {
+    txt <- gettext("True values: provided by the user (est_true).")
+  } else if (info$source == "population" && !isTRUE(info$misspecified)) {
+    txt <- gettext("True values: analysis model fitted to the population
+                    moments.")
+  } else if (info$source == "population") {
+    txt <- gettextf("True values: analysis model fitted to the population
+                     moments (estimator %s). The analysis model does not
+                     hold in the population (largest residual = %s): these
+                     are pseudo-true values.", info$estimator,
+                     formatC(info$max_resid, digits = 3L, format = "f"))
+    if (is.finite(info$rmsea)) {
+      txt <- paste(txt, gettextf("Population RMSEA = %s.",
+        formatC(info$rmsea, digits = 3L, format = "f")))
+    }
+    if (!identical(info$estimator, info$estimator_analysis)) {
+      txt <- paste(txt, gettextf("The pseudo-true values of estimator %s
+        may be different.", info$estimator_analysis))
+    }
+  } else if (info$source == "montecarlo") {
+    txt <- gettextf("True values: analysis model fitted to a large simulated
+                     dataset (%1$s observations); they are not exact: their
+                     standard errors are about %2$s times the values in the
+                     se.obs column.",
+                     format(info$nobs, scientific = FALSE),
+                     formatC(sqrt(info$nobs_one / info$nobs), digits = 3L,
+                             format = "f"))
+  } else {
+    txt <- gettext("True values: not available.")
+  }
+  txt <- gsub("[[:space:]]+", " ", txt)
+  cat(strwrap(txt, width = 78L), sep = "\n")
+  cat("\n")
+  invisible(txt)
 }
 
 setMethod(
