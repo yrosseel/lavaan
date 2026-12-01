@@ -1279,6 +1279,11 @@ lav_sam_struc_fit_object <- function(fit_pa = NULL, step1 = NULL) {
   have_gamma <- !is.null(step1$Gamma.eta) &&
     length(step1$Gamma.eta) > 0L && !is.null(step1$Gamma.eta[[1]])
   df_struc <- if (length(fit_pa@test) > 0L) fit_pa@test[[1]]$df else 0L
+  if (is.null(df_struc) || is.na(df_struc)) {
+    # no test (eg a structural part without any free parameters: a single
+    # higher-order factor with std.lv = TRUE)
+    df_struc <- 0L
+  }
   has_baseline <- !is.null(fit_pa@baseline) &&
     !is.null(fit_pa@baseline$partable)
 

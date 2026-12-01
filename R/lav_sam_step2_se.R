@@ -340,6 +340,48 @@ lav_sam_step2_se_lv_var <- function(joint = NULL) {
   se_out
 }
 
+# map the free parameters of the structural model (FIT.PA) to their position
+# in step2.free.idx (= the parameter order of the joint model)
+#
+# returns NULL if there are no constraints in FIT.PA (the order is then
+# irrelevant), or if no clean one-to-one mapping could be established;
+# otherwise a list with
+# - perm: for each (kept) free parameter of FIT.PA, in FIT.PA order, its
+#         position in step2.free.idx
+# - rm_idx: the free parameters (columns of con.jac) of FIT.PA that have no
+#           counterpart in step2.free.idx
+lav_sam_step2_se_perm <- function(fit_pa = NULL, step2 = NULL,
+                                  pts_free = NULL, pt_free = NULL,
+                                  step2_free_idx = NULL) {
+  if (nrow(fit_pa@Model@con.jac) > 0L) {
+    ncols <- ncol(fit_pa@Model@con.jac)
+  } else if (fit_pa@Model@ceq.simple.only) {
+    ncols <- fit_pa@Model@nx.unco
+  } else {
+    return(NULL)
+  }
+  pts_idx <- step2$pts.idx
+  pt_idx <- step2$pt.idx
+  if (is.null(pts_idx) || length(pts_idx) != length(pt_idx) ||
+      is.null(pt_free)) {
+    return(NULL)
+  }
+  col_pos <- rep(NA_integer_, ncols)
+  fitpa_col <- pts_free[pts_idx]
+  joint_pos <- match(pt_free[pt_idx], step2_free_idx)
+  ok_idx <- which(fitpa_col > 0L & fitpa_col <= ncols & !is.na(pt_idx) &
+    pt_free[pt_idx] > 0L & !is.na(joint_pos))
+  col_pos[fitpa_col[ok_idx]] <- joint_pos[ok_idx]
+  rm_idx <- which(is.na(col_pos))
+  perm <- col_pos[!is.na(col_pos)]
+  # a one-to-one mapping?
+  if (length(perm) != length(step2_free_idx) ||
+      !identical(sort(perm), seq_along(step2_free_idx))) {
+    return(NULL)
+  }
+  list(perm = perm, rm_idx = rm_idx)
+}
+
 lav_sam_step2_se <- function(fit = NULL, joint = NULL,
                              step1 = NULL, step2 = NULL,
                              local_options = list()) {
@@ -422,6 +464,88 @@ lav_sam_step2_se <- function(fit = NULL, joint = NULL,
     }
   }
 
+  # parameters that are free in FIT.PA, but fixed in the JOINT model (eg
+  # std.lv = TRUE: the residual variances of the endogenous latent variables
+  # are freed in the structural model, because only their total variance is
+  # equal to one): in the joint model, they are fixed to their estimated
+  # value, but they are step 2 parameters, and they are a function of the
+  # data; if we treat them as known constants, the two-step standard errors
+  # of the other structural parameters are not correct (the classic ones
+  # were too large, the robust ones too small). Therefore, we free them in a
+  # local copy of the joint model (they are appended to the free parameters,
+  # so the numbering of the other parameters does not change), we use the
+  # extended set of step 2 parameters in all the computations below, and we
+  # only keep the rows/cols of the original step 2 parameters at the end
+  # (the freed parameters have no place in the vcov of the joint model).
+  pt_free_joint <- step1$PT.free
+  step1_free_idx_orig <- step1_free_idx
+  twostep_nt_flag <- FALSE
+  n_step2_orig <- length(step2_free_idx)
+  if (lavoptions$se %in% c("standard", "twostep", "twostep.robust",
+                           "twostep.huber.white") &&
+      !tsrobust_condx_flag && !is.null(step2$pts.idx) &&
+      length(step2$pts.idx) == length(step2$pt.idx) &&
+      !is.null(pt_free_joint)) {
+    freed_idx <- step2$pt.idx[fit_pa@ParTable$free[step2$pts.idx] > 0L &
+      !fit_pa@ParTable$op[step2$pts.idx] %in% c(":=", "==", "<", ">")]
+    freed_idx <- freed_idx[!is.na(freed_idx)]
+    # only the (residual) variances of the regular latent variables
+    lv_names <- setdiff(unlist(fit@pta$vnames$lv.regular),
+                        unlist(fit@pta$vnames$lv.composite))
+    freed_idx <- unique(freed_idx[step2$PT$free[freed_idx] == 0L &
+      step2$PT$op[freed_idx] == "~~" &
+      step2$PT$lhs[freed_idx] == step2$PT$rhs[freed_idx] &
+      step2$PT$lhs[freed_idx] %in% lv_names])
+    if (length(freed_idx) > 0L) {
+      pt_2 <- step2$PT
+      pt_2$free[freed_idx] <- max(pt_2$free) + seq_along(freed_idx)
+      if (!is.null(pt_2$lower)) {
+        pt_2$lower[freed_idx] <- -Inf
+      }
+      if (!is.null(pt_2$upper)) {
+        pt_2$upper[freed_idx] <- +Inf
+      }
+      joint_2 <- try(lav_sam_step3_joint(fit = fit, pt_1 = pt_2,
+                                         sam_method = "local"), silent = TRUE)
+      if (!inherits(joint_2, "try-error")) {
+        joint_2@Options$optim.method <- joint@Options$optim.method
+        joint_2@Model@estimator <- joint@Model@estimator
+        joint_2@Options$estimator <- joint@Options$estimator
+        if (length(joint@Cache) > 0L) {
+          joint_2@Cache <- joint@Cache
+        }
+        joint <- joint_2
+        # the (unconstrained) numbering of the free parameters in the new
+        # joint model; with simple equality constraints, this numbering
+        # follows the rows of the parameter table, and the numbers of the
+        # original parameters shift
+        # (lavaan() renumbers the free parameters)
+        new_free <- joint@ParTable$free
+        if (joint@Model@ceq.simple.only) {
+          new_free[new_free > 0L] <- seq_len(sum(new_free > 0L))
+        }
+        old_rows <- which(pt_free_joint > 0L)
+        old2new <- integer(max(pt_free_joint))
+        old2new[pt_free_joint[old_rows]] <- new_free[old_rows]
+        step1_free_idx <- old2new[step1_free_idx]
+        step2_free_idx <- c(old2new[step2_free_idx], new_free[freed_idx])
+        pt_free_joint <- new_free
+        # the classic two-step correction (se = "twostep") assumes that the
+        # step 2 score and the step 1 estimates are uncorrelated; this no
+        # longer holds here: the step 1 estimates are scaled by the (total)
+        # variance of the latent variables, which is a function of the
+        # step 2 parameters. Therefore, we use the general (stacked)
+        # formula of the robust branch, but with the normal-theory Gamma
+        # (evaluated at the model-implied moments): this is the
+        # normal-theory two-step correction, including the cross-term
+        twostep_nt_flag <- lavoptions$se == "twostep" &&
+          !joint@Model@categorical && !joint@Model@conditional.x &&
+          nlevels == 1L && joint@Model@estimator == "ML" &&
+          !joint@SampleStats@missing.flag
+      }
+    }
+  }
+
   if (lavoptions$se %in% c("standard", "twostep", "twostep.robust",
                            "twostep.huber.white")) {
     info <- lavInspect(joint, "information")
@@ -484,14 +608,44 @@ lav_sam_step2_se <- function(fit = NULL, joint = NULL,
         aug_rm_idx <- union(step2_rm_idx, (n_expected + 1):n_jac_cols)
       }
     }
-    i_22_inv <-
-      lav_model_info_augment_invert(
+    # the rows/cols of I.22 follow the parameter order of the JOINT model,
+    # but the constraints (con.jac, ceq.simple.K) of FIT.PA follow the
+    # parameter order of the structural model; they differ if (for example)
+    # the user-specified latent covariances precede the latent variances in
+    # the joint model, and the constraints were then imposed on the wrong
+    # parameters. Map each free parameter of FIT.PA to its position in
+    # step2_free_idx: I.22 is permuted to the FIT.PA order before the
+    # (augmented) inversion, and the result is permuted back. FIT.PA
+    # parameters without a counterpart in step2_free_idx are removed.
+    fitpa_perm <- lav_sam_step2_se_perm(
+      fit_pa = fit_pa, step2 = step2, pts_free = pts_free,
+      pt_free = pt_free_joint, step2_free_idx = step2_free_idx
+    )
+    if (!is.null(fitpa_perm)) {
+      aug_rm_idx <- fitpa_perm$rm_idx
+      i_22_inv <- lav_model_info_augment_invert(
         lavmodel = fit_pa@Model,
-        information = i_22,
+        information = i_22[fitpa_perm$perm, fitpa_perm$perm, drop = FALSE],
         inverted = TRUE,
-        use_ginv = FALSE, # if interaction, SEs end up smaller than naive...
+        use_ginv = FALSE,
         rm_idx = aug_rm_idx
       )
+      if (!inherits(i_22_inv, "try-error")) {
+        tmp_inv <- i_22_inv
+        tmp_inv[fitpa_perm$perm, fitpa_perm$perm] <- i_22_inv
+        dimnames(tmp_inv) <- dimnames(i_22)
+        i_22_inv <- tmp_inv
+      }
+    } else {
+      i_22_inv <-
+        lav_model_info_augment_invert(
+          lavmodel = fit_pa@Model,
+          information = i_22,
+          inverted = TRUE,
+          use_ginv = FALSE, # if interaction, SEs end up smaller than naive...
+          rm_idx = aug_rm_idx
+        )
+    }
     if (inherits(i_22_inv, "try-error")) {
       # hm, not good
       if (lavoptions$se != "naive") {
@@ -511,6 +665,10 @@ lav_sam_step2_se <- function(fit = NULL, joint = NULL,
   # se = "standard"
   if (lavoptions$se == "standard") {
     vcov_1 <- 1 / n * i_22_inv
+    if (length(step2_free_idx) > n_step2_orig) {
+      orig_idx <- seq_len(n_step2_orig)
+      vcov_1 <- vcov_1[orig_idx, orig_idx, drop = FALSE]
+    }
     out$VCOV <- vcov_1
 
   # se = "naive" or "local": grab VCOV directly from FIT.PA
@@ -603,14 +761,37 @@ lav_sam_step2_se <- function(fit = NULL, joint = NULL,
                                   "twostep.huber.white")) {
 
     robust <- (lavoptions$se == "twostep.robust")
+    gamma_nt <- NULL
+    if (twostep_nt_flag) {
+      gamma_nt <- try(lapply(seq_len(joint@Data@ngroups), function(g) {
+        lav_samp_gamma_nt(
+          m_cov = joint@implied$cov[[g]], m_mean = joint@implied$mean[[g]],
+          x_idx = joint@SampleStats@x.idx[[g]],
+          fixed_x = joint@Model@fixed.x, conditional_x = FALSE,
+          meanstructure = joint@Model@meanstructure, slopestructure = FALSE
+        )
+      }), silent = TRUE)
+      p <- try(lav_sam_step1_local_jac(step1 = step1, fit = fit,
+                                       p_only = TRUE), silent = TRUE)
+      if (!inherits(gamma_nt, "try-error") && !inherits(p, "try-error") &&
+          !anyNA(match(step1_free_idx_orig, attr(p, "free.idx")))) {
+        robust <- TRUE
+        p_row_idx <- match(step1_free_idx_orig, attr(p, "free.idx"))
+        joint@SampleStats@NACOV <- gamma_nt
+      } else {
+        twostep_nt_flag <- FALSE
+      }
+    }
     huber_white <- (lavoptions$se == "twostep.huber.white")
     hw_v <- NULL
     hc_adj <- NULL # information.meat.hc adjustment (twostep.huber.white)
     if (huber_white) {
       # casewise-score V pieces; on failure fall back to plain twostep
+      step1_hw <- step1
+      step1_hw$PT.free <- pt_free_joint
       hw_v <- tryCatch(
         lav_sam_step2_se_hw_v(
-          joint = joint, step1 = step1,
+          joint = joint, step1 = step1_hw,
           step2_free_idx = step2_free_idx, ntot = n
         ),
         error = function(e) e
@@ -636,14 +817,14 @@ lav_sam_step2_se <- function(fit = NULL, joint = NULL,
       robust <- FALSE
       lavoptions$se <- "twostep"
     }
-    if (robust) {
+    if (robust && !twostep_nt_flag) {
       # get P (the influence of the step 1 / measurement parameters on the
       # sample statistics) and align its rows with step1.free.idx (the rows of
       # P are in ascending free-parameter order). Single group: one matrix;
       # multigroup: the columns are the stacked statistics of all groups, with
       # attr 'stat.offset' giving the per-group column boundaries.
       p <- lav_sam_step1_local_jac(step1 = step1, fit = fit, p_only = TRUE)
-      p_row_idx <- match(step1_free_idx, attr(p, "free.idx"))
+      p_row_idx <- match(step1_free_idx_orig, attr(p, "free.idx"))
       if (anyNA(p_row_idx)) {
         # P cannot be aligned with the step 1 free parameters: the robust
         # correction is not available -> fall back to (non-robust) twostep
@@ -691,6 +872,10 @@ lav_sam_step2_se <- function(fit = NULL, joint = NULL,
           free_map = free_map, ntot = nrow(if_rows)
         )
         hc_adj <- lav_hc_crossprod_diff(if_rows, w) / (n * n)
+        if (length(step2_free_idx) > n_step2_orig) {
+          hc_adj <- hc_adj[seq_len(n_step2_orig), seq_len(n_step2_orig),
+                           drop = FALSE]
+        }
       } else if (hc == "HC1") {
         hc_adj <- (lav_hc1_factor(
           n = n, npar = lav_hc_npar_struc(fit_pa@ParTable)) - 1) * (v2 + v1)
@@ -724,16 +909,20 @@ lav_sam_step2_se <- function(fit = NULL, joint = NULL,
         }
         joint@SampleStats@NACOV <- gamma_joint
       }
-      tmp <- lav_model_nvcov_robust_sem(
+      # Delta, WLS.V and the meat of the joint model; we do not need the
+      # inverse of the joint information here (and it may not exist: if
+      # parameters were freed in the joint model (see above), the joint
+      # model as a whole is no longer identified)
+      tmp <- lav_model_info(
         lavmodel = joint@Model, lavsamplestats = joint@SampleStats,
-        lavcache = joint@cache, lavdata = joint@Data,
-        lavimplied = joint@implied, lavh1 = joint@h1,
-        lavoptions = joint@Options, use_ginv = FALSE,
-        attr_delta = TRUE, attr_t_dvgvd = TRUE, attr_e_inv = TRUE,
-        attr_wls_v = TRUE)
+        lavdata = joint@Data, lavimplied = joint@implied,
+        lavh1 = joint@h1, lavoptions = joint@Options,
+        extra = TRUE, augmented = FALSE, inverted = FALSE, use_ginv = FALSE)
       delta <- attr(tmp, "Delta")
       wls_v <- attr(tmp, "WLS.V")
-      t_dvgvd <- attr(tmp, "tDVGVD")
+      t_dvgvd <- lav_model_meat_robust_sem(
+        lavmodel = joint@Model, lavsamplestats = joint@SampleStats,
+        lavoptions = joint@Options, delta = delta, wls_v = wls_v)
 
       v22 <- t_dvgvd[step2_free_idx, step2_free_idx, drop = FALSE] # ok
 
@@ -754,7 +943,11 @@ lav_sam_step2_se <- function(fit = NULL, joint = NULL,
       # measurement constraints (Case B): the cross-group coupling is encoded
       # in the per-group columns of P. For a single group f_g = 1 and the loop
       # reduces to the original (unweighted) single-group expressions.
-      gamma <- lavTech(joint, "gamma")
+      if (twostep_nt_flag) {
+        gamma <- gamma_nt
+      } else {
+        gamma <- lavTech(joint, "gamma")
+      }
       ngroups <- joint@Data@ngroups
       ntot <- joint@SampleStats@ntotal
       v11 <- matrix(0, nrow(p), nrow(p))
@@ -777,6 +970,16 @@ lav_sam_step2_se <- function(fit = NULL, joint = NULL,
       v2 <- 1 / n * (a_inv %*% v22 %*% a_inv)
       v1 <- 1 / n * (a_inv %*%
         (m_b %*% v12 + v21 %*% t(m_b) + m_b %*% v11 %*% t(m_b)) %*% a_inv)
+    }
+
+    # only keep the original step 2 parameters (see above)
+    if (length(step2_free_idx) > n_step2_orig) {
+      orig_idx <- seq_len(n_step2_orig)
+      v2 <- v2[orig_idx, orig_idx, drop = FALSE]
+      v1 <- v1[orig_idx, orig_idx, drop = FALSE]
+      if (!is.null(hc_adj) && nrow(hc_adj) > n_step2_orig) {
+        hc_adj <- hc_adj[orig_idx, orig_idx, drop = FALSE]
+      }
     }
 
     # V for second step
