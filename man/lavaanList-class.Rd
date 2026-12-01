@@ -105,5 +105,6 @@ about the data.}
   }
 }
 \seealso{
-\code{\link{cfaList}}, \code{\link{semList}}, \code{\link{lavaanList}}
+\code{\link{cfaList}}, \code{\link{semList}}, \code{\link{lavaanList}},
+\code{\link{lavSimulate}}
 }

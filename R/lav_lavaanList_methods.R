@@ -124,6 +124,24 @@ lav_lavaanlist_summary <- function(object,
     output <- "data.frame"
   }
 
+  # simulation: the origin of the 'true' values, the test statistics and the
+  # fit measures (also if estimates = FALSE)
+  if (!is.null(object@meta$lavSimulate)) {
+    sim_args <- lav_lavaanlist_simulate_args(simulate_args)
+    out$est_true_info <- object@meta$est_true_info
+    if (print) {
+      lav_lavaanlist_est_true_note(object@meta$est_true_info)
+    }
+    if (sim_args$test) {
+      out$test <- lav_lavaanlist_simulate_test(object, print = print,
+                                               nd = nd)
+    }
+    if (sim_args$fit_measures) {
+      out$fit_measures <- lav_lavaanlist_simulate_fit(object,
+        print = print, nd = nd)
+    }
+  }
+
   if (estimates && "partable" %in% object@meta$store.slots) {
     pe <- lavParameterEstimates(object,
       se = FALSE,
@@ -138,8 +156,6 @@ lav_lavaanlist_summary <- function(object,
 
     # scenario 1: simulation
     if (!is.null(object@meta$lavSimulate)) {
-      sim_args <- lav_lavaanlist_simulate_args(simulate_args)
-
       est_true <- object@meta$est_true
       if (is.null(est_true)) {
         # older objects
@@ -149,23 +165,6 @@ lav_lavaanlist_summary <- function(object,
       if (length(est_true) != nel) {
         # should not happen
         est_true <- rep(as.numeric(NA), nel)
-      }
-
-      # where do the 'true' values come from?
-      out$est_true_info <- object@meta$est_true_info
-      if (print) {
-        lav_lavaanlist_est_true_note(object@meta$est_true_info)
-      }
-
-      # test statistics
-      if (sim_args$test) {
-        out$test <- lav_lavaanlist_simulate_test(object, print = print,
-                                                 nd = nd)
-      }
-      # fit measures
-      if (sim_args$fit_measures) {
-        out$fit_measures <- lav_lavaanlist_simulate_fit(object,
-          print = print, nd = nd)
       }
 
       # standardized estimates: keep the (empty) table
@@ -311,7 +310,8 @@ lav_lavaanlist_summary <- function(object,
         print(out$pe_std, nd = nd)
       }
     }
-  } else {
+  } else if (estimates && print) {
+    # no parameter tables
     cat("available slots (per dataset) are:\n")
     print(object@meta$store.slots)
   }
