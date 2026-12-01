@@ -538,10 +538,11 @@ lav_sam_step2_se <- function(fit = NULL, joint = NULL,
         # formula of the robust branch, but with the normal-theory Gamma
         # (evaluated at the model-implied moments): this is the
         # normal-theory two-step correction, including the cross-term
+        # (missing = "ml": the normal-theory Gamma is the inverse of the
+        # information matrix of the saturated (h1) model)
         twostep_nt_flag <- lavoptions$se == "twostep" &&
           !joint@Model@categorical && !joint@Model@conditional.x &&
-          nlevels == 1L && joint@Model@estimator == "ML" &&
-          !joint@SampleStats@missing.flag
+          nlevels == 1L && joint@Model@estimator == "ML"
       }
     }
   }
@@ -763,7 +764,20 @@ lav_sam_step2_se <- function(fit = NULL, joint = NULL,
     robust <- (lavoptions$se == "twostep.robust")
     gamma_nt <- NULL
     if (twostep_nt_flag) {
-      gamma_nt <- try(lapply(seq_len(joint@Data@ngroups), function(g) {
+      gamma_nt <- try(if (joint@SampleStats@missing.flag) {
+        tmp <- lav_model_info(
+          lavmodel = joint@Model, lavsamplestats = joint@SampleStats,
+          lavdata = joint@Data, lavimplied = joint@implied,
+          lavh1 = joint@h1, lavoptions = joint@Options,
+          extra = TRUE, augmented = FALSE, inverted = FALSE,
+          use_ginv = FALSE)
+        lapply(attr(tmp, "WLS.V"), function(w) {
+          if (!is.matrix(w)) {
+            w <- diag(w, nrow = length(w))
+          }
+          solve(w)
+        })
+      } else lapply(seq_len(joint@Data@ngroups), function(g) {
         lav_samp_gamma_nt(
           m_cov = joint@implied$cov[[g]], m_mean = joint@implied$mean[[g]],
           x_idx = joint@SampleStats@x.idx[[g]],

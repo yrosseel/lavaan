@@ -37,6 +37,7 @@ lav_sam_step2 <- function(step1 = NULL, fit = NULL,
   lavpta <- fit@pta
   nlevels <- lavpta$nlevels
   pt_1 <- step1$PT
+  struc_extra_idx <- integer(0L)
 
   # Gamma available?
   gamma_flag <- (sam_method %in% c("local", "fsr", "cfsr") &&
@@ -271,6 +272,8 @@ lav_sam_step2 <- function(step1 = NULL, fit = NULL,
         pt_1$lhs == pt_1$rhs)
       rm_idx <- which(reg_idx %in% var_idx)
       if (length(rm_idx) > 0L) {
+        # they still belong to the structural part (for the output)
+        struc_extra_idx <- reg_idx[rm_idx]
         reg_idx <- reg_idx[-rm_idx]
       }
     }
@@ -444,6 +447,13 @@ lav_sam_step2 <- function(step1 = NULL, fit = NULL,
   # add 'step' column in PT
   pt_1$step <- rep(1L, length(pt_1$lhs))
   pt_1$step[seq_along(pt_1$lhs) %in% reg_idx] <- 2L
+  # global: the variances of the exogenous latent variables that were removed
+  # from reg_idx are part of the structural model; if they are fixed (eg
+  # std.lv = TRUE), show them in the output (as the local approach does);
+  # if they are free, they are step 1 parameters
+  if (length(struc_extra_idx) > 0L) {
+    pt_1$step[struc_extra_idx[pt_1$free[struc_extra_idx] == 0L]] <- 2L
+  }
 
   step2 <- list(
     FIT.PA = fit_pa, PT = pt_1, reg.idx = reg_idx,
