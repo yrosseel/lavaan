@@ -55,8 +55,8 @@ about the data.}
       are returned, including constrained and fixed parameters.}
 	\item{summary}{\code{signature(object = "lavaanList", header = TRUE,
          estimates = TRUE, print = TRUE, nd = 3L,
-         simulate.args = list(est.bias = TRUE, se.bias = TRUE,
-         se.bias.med = TRUE, prop.sig = TRUE, coverage = TRUE,
+         simulate_args = list(est_bias = TRUE, se_bias = TRUE,
+         se_bias_med = TRUE, prop_sig = TRUE, coverage = TRUE,
          level = 0.95, trim = 0))}:
       Print a summary of the collection of fitted models.
       If \code{header = TRUE}, the header section is
@@ -66,19 +66,24 @@ about the data.}
       The argument \code{nd} determines the number of digits after the
       decimal point to be printed (currently only in the parameter estimates
       section.)
-      The argument \code{simulate.args} is only used if the meta slot
+      The argument \code{simulate_args} is only used if the meta slot
       indicates that the parameter tables are obtained in the context of
       a simulation. The options switch on/off the columns that are printed,
       and the \code{trim} option determines the amount of trimming that is
       used when taking the average (or standard deviation) across all
       replications.
-      If \code{se.bias.med = TRUE} (the default, only relevant when
-      \code{se.bias = TRUE}), two additional columns are printed: \code{se.med}
+      If \code{se_bias_med = TRUE} (the default, only relevant when
+      \code{se_bias = TRUE}), two additional columns are printed: \code{se_med}
       (the median, rather than the mean, of the computed standard errors across
-      replications) and \code{se.bias.med} (the ratio \code{se.med/se.obs}).
-      The median is a robust alternative to the mean-based \code{se.ave}/\code{se.bias},
+      replications) and \code{se_bias_med} (the ratio \code{se_med/se_obs}).
+      The median is a robust alternative to the mean-based \code{se_ave}/\code{se_bias},
       which can be dominated by a few outliers for nonlinear defined parameters
       (e.g. ratios with near-zero denominators in some replications).
+      The dotted spelling (\code{simulate.args}, \code{est.bias}, ...) is
+      still accepted.
+      If some datasets could not be used (no convergence, an error, or
+      empty response categories for an ordered variable), the header shows
+      how many, and why.
     }
   }
 }

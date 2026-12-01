@@ -6,10 +6,24 @@
 #                   by fitting the analysis model to the population moments;
 #                   add pop_model= argument
 #
-# where do the 'true' values (the est.true column in the summary) come from?
+# the main arguments:
+# - model      : the analysis model
+# - pop_model  : the population model (syntax, parameter table, or a fitted
+#                lavaan object); a shortcut for
+#                data_function_args = list(model = )
+# - sample_nobs: the sample size (per group) of each dataset; a shortcut for
+#                data_function_args = list(sample_nobs = )
+# - data_function, data_function_args: the data generating function (default:
+#                lavSimulateData()), and its arguments
 #
-# 1) est_true = a numeric vector (one value per row of the parameter table):
-#    used as is
+# where do the 'true' values (the est_true column in the summary) come from?
+#
+# 1) est_true = a numeric vector; either
+#    - without names: one value per row of the parameter table (of the
+#      analysis model, as fitted to a generated dataset); used as is
+#    - with names: the names are either the labels of the parameters, or
+#      their names as shown by coef() (eg "f1=~y2"); only these values are
+#      replaced, all the other values are determined automatically
 # 2) est_true = NULL (the default): the analysis model is fitted (once) to
 #    the *population* moments (covariance matrix, means, thresholds); the
 #    resulting estimates are the 'true' values, expressed in the
@@ -41,18 +55,19 @@
 #    analysis model is fitted (once) to a single large simulated dataset
 #    (about est_true_nobs observations): for the lavaan generators, the
 #    sample size is increased; for other data generating functions, many
-#    datasets are stacked (at most max(200, ndat) datasets); these 'true'
+#    datasets are stacked (at most max(1000, ndat) datasets); these 'true'
 #    values are not exact: their standard errors are about
 #    sqrt(sample size/est_true_nobs) times the standard errors of the
 #    estimates
 #
 #    if this fails too, a warning is shown, and the 'true' values are NA
 
-lavSimulate <- function(model = NULL, # user model
-                        data_function = lav_data_simulate_old,
+lavSimulate <- function(model = NULL, # analysis model
+                        pop_model = NULL, # population model
+                        sample_nobs = NULL,
+                        data_function = lavSimulateData,
                         data_function_args = list(),
                         est_true = NULL,
-                        pop_model = NULL,
                         est_true_nobs = 1e6L,
                         ndat = 1000L,
                         cmd = "sem",
@@ -69,12 +84,30 @@ lavSimulate <- function(model = NULL, # user model
   dotdotdot <- list(...)
   lav_adapt_func(environment(), dotdotdot, FALSE)
 
-  # dotdotdot for fit.pop
-  dotdotdot_pop <- dotdotdot
-  dotdotdot_pop$verbose <- FALSE
-  dotdotdot_pop$debug <- FALSE
-  dotdotdot_pop$data <- NULL
-  dotdotdot_pop$sample_cov <- NULL
+  # check the arguments
+  if (is.null(model)) {
+    lav_msg_stop(gettext(
+      "The analysis model is missing: please provide the model= argument."))
+  }
+  if (!is.function(data_function)) {
+    lav_msg_stop(gettext("The data_function= argument should be a function."))
+  }
+  if (!is.list(data_function_args)) {
+    lav_msg_stop(gettext("The data_function_args= argument should be a list."))
+  }
+  if (!is.numeric(ndat) || length(ndat) != 1L || !is.finite(ndat) ||
+      ndat < 1L) {
+    lav_msg_stop(gettext(
+      "The ndat= argument should be a single (positive) number."))
+  }
+  if (!is.null(est_true) && !is.numeric(est_true)) {
+    lav_msg_stop(gettext("The est_true= argument should be a numeric vector."))
+  }
+
+  # the arguments of the data generating function: snake_case names
+  if (length(data_function_args) > 0L && !is.null(names(data_function_args))) {
+    names(data_function_args) <- lav_snake_case(names(data_function_args))
+  }
 
   # pop_model= is a shortcut for data_function_args = list(model = )
   if (!is.null(pop_model)) {
@@ -83,35 +116,28 @@ lavSimulate <- function(model = NULL, # user model
     }
     data_function_args$model <- pop_model
   }
-
-  est_true_info <- list(source = "user")
-  if (is.null(est_true)) {
-    # 'fit' the analysis model to the population moments
-    pop <- lav_simulate_est_true(model = model, cmd = cmd,
-      dotdotdot = dotdotdot, data_function = data_function,
-      data_function_args = data_function_args,
-      est_true_nobs = est_true_nobs, ndat = ndat)
-    est_true <- pop$est_true
-    est_true_info <- pop$info
-    fit_pop <- pop$fit
-    pop_moments <- pop$moments
-  } else {
-    pop_moments <- NULL
-    # 'fit' model without data, check 'true' parameters
-    fit_pop <- do.call(cmd,
-      args = c(list(model = model), dotdotdot_pop)
-    )
-
-    # check est.true= argument
-    if (!is.numeric(est_true) ||
-        length(fit_pop@ParTable$lhs) != length(est_true)) {
-      lav_msg_stop(gettextf(
-        "est_true should be a numeric vector with %s elements (one for each
-         row of the parameter table).", length(fit_pop@ParTable$lhs)))
-    }
-    fit_pop@ParTable$est <- est_true
-    fit_pop@ParTable$start <- est_true
+  # sample_nobs= is a shortcut for data_function_args = list(sample_nobs = )
+  if (!is.null(sample_nobs)) {
+    data_function_args$sample_nobs <- sample_nobs
   }
+  # the lavaan generators need a population model
+  if (lav_simulate_is_lavaan_generator(data_function) &&
+      is.null(data_function_args$model)) {
+    lav_msg_stop(gettext(
+      "The population model is missing: please provide the pop_model=
+       argument (or a data generating function that does not need a
+       population model, via the data_function= argument)."))
+  }
+
+  # the 'true' values
+  pop <- lav_simulate_est_true(model = model, cmd = cmd,
+    dotdotdot = dotdotdot, data_function = data_function,
+    data_function_args = data_function_args, est_true = est_true,
+    est_true_nobs = est_true_nobs, ndat = ndat)
+  est_true <- pop$est_true
+  est_true_info <- pop$info
+  fit_pop <- pop$fit
+  pop_moments <- pop$moments
 
   # per default, use 'true' values as starting values
   if (is.null(dotdotdot$start) && !is.null(fit_pop) && !anyNA(est_true)) {
@@ -196,7 +222,7 @@ lavSimulate <- function(model = NULL, # user model
       # it so that its (co)variances match the population exogenous moments
       # exactly; otherwise this single realization would differ from the
       # population by O(1/sqrt(n)), and the conditional 'true' values would
-      # not match est.true (which is defined at the population level).
+      # not match est_true (which is defined at the population level).
       x_raw <- as.matrix(d_one[, ov_x, drop = FALSE])
       sx_pop <- s_pop[xi, xi, drop = FALSE]
       w_x <- solve(chol(stats::cov(x_raw))) %*% chol(sx_pop)
@@ -246,8 +272,8 @@ lavSimulate <- function(model = NULL, # user model
   # flag this is a simulation
   fit@meta$lavSimulate <- TRUE
 
-  # store 'true' parameters in meta$est.true
-  fit@meta$est.true <- est_true
+  # store 'true' parameters in meta$est_true
+  fit@meta$est_true <- est_true
 
   # where do they come from?
   fit@meta$est_true_info <- est_true_info
@@ -255,14 +281,76 @@ lavSimulate <- function(model = NULL, # user model
   fit
 }
 
+# is the data generating function one of the lavaan generators?
+lav_simulate_is_lavaan_generator <- function(data_function = NULL) {
+  known <- list(lav_data_simulate_old, lav_data_simulate, lavSimulateData,
+                simulateData)
+  any(vapply(known, identical, logical(1L), data_function))
+}
+
 # does the data generating function accept a 'return_fit' argument?
 lav_simulate_has_return_fit <- function(data_function = NULL) {
   if ("return_fit" %in% names(formals(data_function))) {
     return(TRUE)
   }
-  known <- list(lav_data_simulate_old, lav_data_simulate, lavSimulateData,
-                simulateData)
-  any(vapply(known, identical, logical(1L), data_function))
+  lav_simulate_is_lavaan_generator(data_function)
+}
+
+# the est_true= argument, as provided by the user: either a value for each
+# row of the parameter table (no names), or a value for some parameters only
+# (with names: the labels of the parameters, or their names as in coef())
+#
+# returns a list: full (logical), idx (rows of the parameter table), values
+lav_simulate_est_true_user <- function(est_true = NULL, partable = NULL) {
+  npar <- length(partable$lhs)
+  if (is.null(names(est_true))) {
+    if (length(est_true) != npar) {
+      lav_msg_stop(gettextf(
+        "est_true= has %1$s elements, but the parameter table of the analysis
+         model has %2$s rows. Either provide a value for each row, or use a
+         named vector to provide the values of some parameters only (the
+         names are the labels of the parameters, or their names as shown by
+         coef()).", length(est_true), npar))
+    }
+    return(list(full = TRUE, idx = seq_len(npar),
+                values = as.numeric(est_true)))
+  }
+
+  # named vector
+  user_names <- gsub("[[:space:]]+", "", names(est_true))
+  pt_label <- partable$label
+  if (is.null(pt_label)) {
+    pt_label <- character(npar)
+  }
+  pt_name <- lav_pt_labels(partable, type = "user")
+  pt_default <- paste(partable$lhs, partable$op, partable$rhs, sep = "")
+  ngroups <- lav_pt_ngroups(partable)
+  idx <- integer(0L)
+  values <- numeric(0L)
+  unknown <- character(0L)
+  for (i in seq_along(user_names)) {
+    this <- which(pt_label == user_names[i] & nzchar(pt_label))
+    if (length(this) == 0L) {
+      this <- which(pt_name == user_names[i])
+    }
+    if (length(this) == 0L && ngroups == 1L) {
+      this <- which(pt_default == user_names[i])
+    }
+    if (length(this) == 0L) {
+      unknown <- c(unknown, names(est_true)[i])
+    } else {
+      idx <- c(idx, this)
+      values <- c(values, rep(as.numeric(est_true[i]), length(this)))
+    }
+  }
+  if (length(unknown) > 0L) {
+    lav_msg_stop(gettextf(
+      "est_true= contains names that do not match a parameter of the
+       analysis model: %s. Use the labels of the parameters, or their names
+       as shown by coef().", lav_msg_view(unknown, "none")))
+  }
+
+  list(full = FALSE, idx = idx, values = values)
 }
 
 # remove elements from a list of arguments (both spellings: sample.cov and
@@ -412,9 +500,38 @@ lav_simulate_est_true <- function(model = NULL, cmd = "sem",
                                   dotdotdot = list(),
                                   data_function = NULL,
                                   data_function_args = list(),
+                                  est_true = NULL,
                                   est_true_nobs = 1e6L,
                                   ndat = 1000L) {
-  out <- list(est_true = NULL, fit = NULL, moments = NULL,
+  out <- lav_simulate_est_true_auto(model = model, cmd = cmd,
+    dotdotdot = dotdotdot, data_function = data_function,
+    data_function_args = data_function_args, est_true = est_true,
+    est_true_nobs = est_true_nobs, ndat = ndat)
+
+  # values provided by the user (for some parameters only)
+  user <- out$user
+  if (!is.null(user) && !user$full) {
+    out$est_true[user$idx] <- user$values
+    out$info$nuser <- length(unique(user$idx))
+    if (!is.null(out$fit) &&
+        length(out$fit@ParTable$lhs) == length(out$est_true) &&
+        !anyNA(out$est_true)) {
+      out$fit@ParTable$est <- out$est_true
+      out$fit@ParTable$start <- out$est_true
+    }
+  }
+
+  out
+}
+
+lav_simulate_est_true_auto <- function(model = NULL, cmd = "sem",
+                                       dotdotdot = list(),
+                                       data_function = NULL,
+                                       data_function_args = list(),
+                                       est_true = NULL,
+                                       est_true_nobs = 1e6L,
+                                       ndat = 1000L) {
+  out <- list(est_true = NULL, fit = NULL, moments = NULL, user = NULL,
               info = list(source = "none"))
 
   # do not disturb the stream of random numbers: the replications are the
@@ -428,9 +545,6 @@ lav_simulate_est_true <- function(model = NULL, cmd = "sem",
   }
 
   # 1. generate a single dataset
-  if (!is.function(data_function)) {
-    lav_msg_stop(gettext("data_function should be a function."))
-  }
   probe_args <- data_function_args
   if (lav_simulate_has_return_fit(data_function)) {
     probe_args$return_fit <- TRUE
@@ -445,6 +559,10 @@ lav_simulate_est_true <- function(model = NULL, cmd = "sem",
     ordered_center <- data_function_args$ordered_center
     if (is.null(ordered_center)) {
       ordered_center <- formals(data_function)$ordered_center
+    }
+    if (is.null(ordered_center) &&
+        identical(data_function, lav_data_simulate_old)) {
+      ordered_center <- FALSE
     }
     if (!is.logical(ordered_center)) {
       ordered_center <- TRUE
@@ -477,14 +595,35 @@ lav_simulate_est_true <- function(model = NULL, cmd = "sem",
   fit_ref <- try(suppressWarnings(do.call(cmd, args = c(list(model = model,
     data = probe, se = "none", test = "none"), ref_args))), silent = TRUE)
   if (!inherits(fit_ref, "lavaan")) {
-    # no parameter table: lavaanList() will fail too
-    return(out)
+    msg <- gettext("unknown error")
+    if (inherits(fit_ref, "try-error")) {
+      msg <- conditionMessage(attr(fit_ref, "condition"))
+    }
+    lav_msg_stop(gettextf(
+      "The analysis model could not be fitted to a generated dataset (the
+       columns of this dataset are: %1$s). The error message was: %2$s",
+      lav_msg_view(colnames(probe), "none"), msg))
   }
   pt_ref <- fit_ref@ParTable
   lavdata <- fit_ref@Data
   lavoptions <- fit_ref@Options
   ngroups <- lavdata@ngroups
   out$est_true <- rep(as.numeric(NA), length(pt_ref$lhs))
+
+  # values provided by the user?
+  if (!is.null(est_true)) {
+    out$user <- lav_simulate_est_true_user(est_true, partable = pt_ref)
+    if (out$user$full) {
+      out$est_true <- out$user$values
+      out$fit <- fit_ref
+      if (!anyNA(out$est_true)) {
+        out$fit@ParTable$est <- out$est_true
+        out$fit@ParTable$start <- out$est_true
+      }
+      out$info <- list(source = "user")
+      return(out)
+    }
+  }
 
   # 4. can we fit the analysis model to the population moments?
   ov_ord <- lavdata@ov$name[lavdata@ov$type == "ordered"]
@@ -703,6 +842,7 @@ lav_simulate_est_true_mc <- function(model = NULL, cmd = "sem",
     if (is.na(nobs_idx)) {
       sample_nobs <- formals(lav_data_simulate)$sample_nobs
       big_args$sample_nobs <- sample_nobs * nrep
+      names(big_args) <- gsub(".", "_", names(big_args), fixed = TRUE)
     } else {
       big_args[[nobs_idx]] <- big_args[[nobs_idx]] * nrep
     }
@@ -712,7 +852,10 @@ lav_simulate_est_true_mc <- function(model = NULL, cmd = "sem",
     }
   } else {
     # stack many datasets
-    nrep <- min(nrep, max(200L, as.integer(ndat)))
+    # (at least 1000 datasets, if needed: the standard errors of the 'true'
+    # values are then at most 0.032 times the standard errors of the
+    # estimates)
+    nrep <- min(nrep, max(1000L, as.integer(ndat)))
     cluster <- dotdotdot$cluster
     data_list <- vector("list", nrep)
     data_list[[1L]] <- as.data.frame(probe)

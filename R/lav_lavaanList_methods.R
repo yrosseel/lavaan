@@ -30,15 +30,22 @@ setMethod(
            estimates = TRUE,
            print = TRUE,
            nd = 3L,
-           simulate.args = list(est.bias = TRUE,                     # nolint
-                                se.bias  = TRUE,
-                                se.bias.med = TRUE,
-                                prop.sig = TRUE,
+           simulate_args = list(est_bias = TRUE,
+                                se_bias  = TRUE,
+                                se_bias_med = TRUE,
+                                prop_sig = TRUE,
                                 coverage = TRUE,
                                 level    = 0.95,
                                 trim     = 0),
            ...) {
     dotdotdot <- list(...)
+    # the old (dotted) name of the simulate_args= argument
+    if (!is.null(dotdotdot[["simulate.args"]])) {
+      if (missing(simulate_args)) {
+        simulate_args <- dotdotdot[["simulate.args"]]
+      }
+      dotdotdot[["simulate.args"]] <- NULL
+    }
     if (length(dotdotdot) > 0L) {
       for (j in seq_along(dotdotdot)) {
         lav_msg_warn(gettextf(
@@ -49,18 +56,47 @@ setMethod(
     }
     lav_lavaanlist_summary(object,
       header = header, estimates = estimates,
-      print = print, nd = nd, simulate_args = simulate.args
+      print = print, nd = nd, simulate_args = simulate_args
     )
   }
 )
 
+# the datasets that were not used, and why
+lav_lavaanlist_not_used <- function(object, print = TRUE) {
+  ok <- object@meta$ok
+  status <- object@meta$status
+  if (is.null(ok) || all(ok)) {
+    return(invisible(NULL))
+  }
+  if (is.null(status) || length(status) != length(ok)) {
+    # older objects
+    status <- ifelse(ok, "ok", "unknown")
+  }
+  tab <- table(status[!ok])
+  labels <- c("empty category" = gettext("empty response categories"),
+              "no convergence" = gettext("no convergence"),
+              "error" = gettext("error"),
+              "unknown" = gettext("no convergence, or an error"))
+  parts <- paste0(labels[names(tab)], ": ", as.integer(tab))
+  txt <- gettextf("Datasets not used: %1$s (%2$s). The summaries below are
+                   based on the remaining %3$s datasets.", sum(!ok),
+                   paste(parts, collapse = "; "), sum(ok))
+  txt <- gsub("[[:space:]]+", " ", txt)
+  if (print) {
+    cat(strwrap(txt, width = 78L), sep = "\n")
+  }
+  out <- as.integer(tab)
+  names(out) <- names(tab)
+  invisible(out)
+}
+
 lav_lavaanlist_summary <- function(object,
                                    header = TRUE,
                                    estimates = TRUE,
-                                   simulate_args = list(est.bias = TRUE,
-                                                        se.bias  = TRUE,
-                                                        se.bias.med = TRUE,
-                                                        prop.sig = TRUE,
+                                   simulate_args = list(est_bias = TRUE,
+                                                        se_bias  = TRUE,
+                                                        se_bias_med = TRUE,
+                                                        prop_sig = TRUE,
                                                         coverage = TRUE,
                                                         level    = 0.95,
                                                         trim     = 0),
@@ -75,6 +111,7 @@ lav_lavaanlist_summary <- function(object,
 
   if (header) {
     out$header <- lav_lavaanlist_short_summary(object, print = print)
+    out$not_used <- lav_lavaanlist_not_used(object, print = print)
 
     # if(print) {
     #    # show only basic information
@@ -103,28 +140,35 @@ lav_lavaanlist_summary <- function(object,
     if (!is.null(object@meta$lavSimulate)) {
 
       # default behavior
-      sim_args <- list(est.bias = TRUE,
-                       se.bias  = TRUE,
-                       se.bias.med = TRUE,
-                       prop.sig = TRUE,
+      sim_args <- list(est_bias = TRUE,
+                       se_bias  = TRUE,
+                       se_bias_med = TRUE,
+                       prop_sig = TRUE,
                        coverage = TRUE,
                        level    = 0.95,
                        trim     = 0)
+      # (the dotted names (est.bias, se.bias, ...) are still accepted)
+      simulate_args <- lav_args_canonical(as.list(simulate_args),
+                                          names(sim_args))
       sim_args <- modifyList(sim_args, simulate_args)
-      #if (!sim.args$est.bias) {
-      #  sim.args$se.bias <- FALSE
+      #if (!sim_args$est_bias) {
+      #  sim_args$se_bias <- FALSE
       #}
-      if (!sim_args$se.bias) {
-        sim_args$prop.sig <- FALSE
+      if (!sim_args$se_bias) {
+        sim_args$prop_sig <- FALSE
       }
 
-      est_true <- object@meta$est.true
+      est_true <- object@meta$est_true
+      if (is.null(est_true)) {
+        # older objects
+        est_true <- object@meta$est.true
+      }
       if (length(est_true) != length(pe$lhs)) {
         # should not happen
         est_true <- rep(as.numeric(NA), length(pe$lhs))
       }
-      pe$est.true <- est_true
-      nel <- length(pe$est.true)
+      pe$est_true <- est_true
+      nel <- length(pe$est_true)
 
       # where do the 'true' values come from?
       out$est_true_info <- object@meta$est_true_info
@@ -136,12 +180,12 @@ lav_lavaanlist_summary <- function(object,
       est <- lav_lavaanlist_pt(object, what = "est", type = "all")
 
       # sometimes compute SE
-      if (sim_args$se.bias || sim_args$prop.sig || sim_args$coverage) {
+      if (sim_args$se_bias || sim_args$prop_sig || sim_args$coverage) {
         se <- lav_lavaanlist_pt(object, what = "se", type = "all")
       }
 
-      # est.bias?
-      if (sim_args$est.bias) {
+      # est_bias?
+      if (sim_args$est_bias) {
         ave_1 <- apply(est, 1L, mean, na.rm = TRUE, trim = sim_args$trim)
 
         # remove things like equality constraints
@@ -149,8 +193,8 @@ lav_lavaanlist_summary <- function(object,
           ave_1 <- ave_1[seq_len(nel)]
         }
         ave_1[!is.finite(ave_1)] <- as.numeric(NA)
-        pe$est.ave <- ave_1
-        pe$est.bias <- pe$est.ave - pe$est.true
+        pe$est_ave <- ave_1
+        pe$est_bias <- pe$est_ave - pe$est_true
 
         # FIXME: should we also add bias^2 and MSE?
         # and what about relative bias?
@@ -158,43 +202,43 @@ lav_lavaanlist_summary <- function(object,
 
 
       # SE?
-      if (sim_args$se.bias) {
+      if (sim_args$se_bias) {
         se_obs_1 <- apply(est, 1L, lav_sample_trimmed_sd, na_rm = TRUE,
                         trim = sim_args$trim)
         if (length(se_obs_1) > nel) {
           se_obs_1 <- se_obs_1[seq_len(nel)]
         }
         se_obs_1[!is.finite(se_obs_1)] <- as.numeric(NA)
-        pe$se.obs <- se_obs_1
+        pe$se_obs <- se_obs_1
         se_ave <- apply(se, 1L, mean, na.rm = TRUE, trim = sim_args$trim)
         if (length(se_ave) > nel) {
           se_ave <- se_ave[seq_len(nel)]
         }
         se_ave[!is.finite(se_ave)] <- as.numeric(NA)
-        pe$se.ave <- se_ave
+        pe$se_ave <- se_ave
         se_obs <- se_obs_1
         se_obs[se_obs < .Machine$double.eps ^ (1 / 3)] <- as.numeric(NA)
-        pe$se.bias <- pe$se.ave / se_obs # use ratio!
-        pe$se.bias[!is.finite(pe$se.bias)] <- as.numeric(NA)
+        pe$se_bias <- pe$se_ave / se_obs # use ratio!
+        pe$se_bias[!is.finite(pe$se_bias)] <- as.numeric(NA)
 
         # robust (median-based) SE summary. The SE sampling distribution of
         # (non)linear defined parameters can be heavy-tailed (eg ratios with
-        # near-zero denominators), so the mean-based se.ave/se.bias may be
+        # near-zero denominators), so the mean-based se_ave/se_bias may be
         # dominated by a few outliers; the median is robust. Use the original
-        # (untrimmed) 'se' here, before the prop.sig block alters it below.
-        if (sim_args$se.bias.med) {
+        # (untrimmed) 'se' here, before the prop_sig block alters it below.
+        if (sim_args$se_bias_med) {
           se_med <- apply(se, 1L, median, na.rm = TRUE)
           if (length(se_med) > nel) {
             se_med <- se_med[seq_len(nel)]
           }
           se_med[!is.finite(se_med)] <- as.numeric(NA)
-          pe$se.med <- se_med
-          pe$se.bias.med <- pe$se.med / se_obs # use ratio!
-          pe$se.bias.med[!is.finite(pe$se.bias.med)] <- as.numeric(NA)
+          pe$se_med <- se_med
+          pe$se_bias_med <- pe$se_med / se_obs # use ratio!
+          pe$se_bias_med[!is.finite(pe$se_bias_med)] <- as.numeric(NA)
         }
       }
 
-      if (sim_args$prop.sig) {
+      if (sim_args$prop_sig) {
         se[se < sqrt(.Machine$double.eps)] <- as.numeric(NA)
         wald_1 <- est / se
         wald <- apply(wald_1, 1L, mean, na.rm = TRUE,
@@ -208,7 +252,7 @@ lav_lavaanlist_summary <- function(object,
                         sum(x_ok < (1 - sim_args$level)) / nx
                        })
         propsig[!is.finite(propsig)] <- as.numeric(NA)
-        pe$prop.sig <- propsig
+        pe$prop_sig <- propsig
       }
 
       if (sim_args$coverage) {
@@ -226,10 +270,10 @@ lav_lavaanlist_summary <- function(object,
                           trim = sim_args$trim)
         ci_lower[!is.finite(ci_lower)] <- as.numeric(NA)
         ci_upper[!is.finite(ci_upper)] <- as.numeric(NA)
-        pe$ci.lower <- ci_lower
-        pe$ci.upper <- ci_upper
+        pe$ci_lower <- ci_lower
+        pe$ci_upper <- ci_upper
         # columnwise comparison
-        inside_flag <- (ci_lower_1 <= pe$est.true) & (ci_upper_1 >= pe$est.true)
+        inside_flag <- (ci_lower_1 <= pe$est_true) & (ci_upper_1 >= pe$est_true)
         coverage <- apply(inside_flag, 1L, mean, na.rm = TRUE)
         coverage[!is.finite(coverage)] <- as.numeric(NA)
         pe$coverage <- coverage
@@ -264,8 +308,8 @@ lav_lavaanlist_summary <- function(object,
           # columnwise comparison
           ci_lower_a1 <- ci_lower_a1[seq_len(nel), , drop = FALSE]
           ci_upper_a1 <- ci_upper_a1[seq_len(nel), , drop = FALSE]
-          inside_a <- (ci_lower_a1 <= pe$est.true) &
-                      (ci_upper_a1 >= pe$est.true)
+          inside_a <- (ci_lower_a1 <= pe$est_true) &
+                      (ci_upper_a1 >= pe$est_true)
           coverage_a <- apply(inside_a, 1L, mean, na.rm = TRUE)
           coverage_a[!is.finite(coverage_a)] <- as.numeric(NA)
           # use a method-specific suffix (.boot or .mc) for the columns
@@ -274,9 +318,9 @@ lav_lavaanlist_summary <- function(object,
           } else {
             "mc"
           }
-          pe[[paste0("ci.lower.", ci_sfx)]] <- ci_lower_a
-          pe[[paste0("ci.upper.", ci_sfx)]] <- ci_upper_a
-          pe[[paste0("coverage.", ci_sfx)]] <- coverage_a
+          pe[[paste0("ci_lower_", ci_sfx)]] <- ci_lower_a
+          pe[[paste0("ci_upper_", ci_sfx)]] <- ci_upper_a
+          pe[[paste0("coverage_", ci_sfx)]] <- coverage_a
         }
       }
 
@@ -387,12 +431,16 @@ lav_lavaanlist_est_true_note <- function(info = NULL) {
     txt <- gettextf("True values: analysis model fitted to a large simulated
                      dataset (%1$s observations); they are not exact: their
                      standard errors are about %2$s times the values in the
-                     se.obs column.",
+                     se_obs column.",
                      format(info$nobs, scientific = FALSE),
                      formatC(sqrt(info$nobs_one / info$nobs), digits = 3L,
                              format = "f"))
   } else {
     txt <- gettext("True values: not available.")
+  }
+  if (isTRUE(info$nuser > 0L)) {
+    txt <- paste(txt, gettextf("The values of %s parameter(s) were provided
+                                by the user (est_true).", info$nuser))
   }
   txt <- gsub("[[:space:]]+", " ", txt)
   cat(strwrap(txt, width = 78L), sep = "\n")

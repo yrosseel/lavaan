@@ -261,8 +261,15 @@ lavaanList <- function(model = NULL, # model                    # nolint
       }
     } # data.ok.flag
 
+    # status: ok, or why this dataset was not used
+    status <- "error"
+    if (!data_ok_flag) {
+      status <- "empty category"
+    } else if (inherits(lavobject, "lavaan")) {
+      status <- "no convergence"
+    }
     res <- list(
-      ok = FALSE, timing = NULL, ParTable = NULL,
+      ok = FALSE, status = status, timing = NULL, ParTable = NULL,
       Data = NULL, SampleStats = NULL, vcov = NULL,
       test = NULL, optim = NULL, implied = NULL,
       baseline = NULL, baseline.ok = FALSE, fun = NULL
@@ -271,6 +278,7 @@ lavaanList <- function(model = NULL, # model                    # nolint
     if (data_ok_flag && inherits(lavobject, "lavaan") &&
       lavInspect(lavobject, "converged")) {
       res$ok <- TRUE
+      res$status <- "ok"
 
       if (show_progress) {
         cat(
@@ -486,6 +494,9 @@ lavaanList <- function(model = NULL, # model                    # nolint
       store.slots = store_slots
     )
   }
+
+  # status of each dataset (ok, empty category, no convergence, error)
+  meta$status <- as.character(sapply(res, "[[", "status"))
 
   # extract store_slots slots
   if ("timing" %in% store_slots) {
