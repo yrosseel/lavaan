@@ -585,30 +585,12 @@ lav_sam_step2_se <- function(fit = NULL, joint = NULL,
   # new in 0.6-16 (otherwise, eq constraints in struc part are ignored)
   if (lavoptions$se %in% c("standard", "twostep", "twostep.robust",
                            "twostep.huber.white")) {
-    # Fix for EFA/ESEM: when rotation is used, FIT.PA@Model@con.jac includes
-    # columns for rotation identification constraints that are not part of
-    # step2.free.idx. These extra columns cause a dimension mismatch in
-    # lav_model_info_augment_invert(). Remove them via rm.idx. NOTE: this
-    # adjustment is only relevant for the augmented-inverse path below; it must
-    # NOT be added to step2_rm_idx itself, because the naive/local path reads
-    # the FIT.PA vcov directly and would then drop legitimate parameters (this
-    # used to break multigroup models with across-group equality constraints,
-    # where con.jac legitimately has more columns than step2.free.idx).
+    # 'extra' FIT.PA parameters that are not free in the JOINT model must be
+    # removed from the constraints of FIT.PA; note that this adjustment is
+    # only relevant for the augmented-inverse path below; it must NOT be
+    # added to step2_rm_idx itself, because the naive/local path reads the
+    # FIT.PA vcov directly
     aug_rm_idx <- step2_rm_idx
-    if (nrow(fit_pa@Model@con.jac) > 0L) {
-      n_jac_cols <- ncol(fit_pa@Model@con.jac)
-      n_step2 <- length(step2_free_idx)
-      # 'extra' FIT.PA parameters that are not free in the JOINT model are
-      # already in step2_rm_idx; only columns BEYOND n_step2 + those extras
-      # are rotation-identification columns that must be removed in
-      # addition. (Comparing n_jac_cols against n_step2 alone wrongly
-      # trimmed legitimate constraint columns whenever FIT.PA had extra
-      # parameters, eg multigroup group.equal = "regressions".)
-      n_expected <- n_step2 + length(step2_rm_idx)
-      if (n_jac_cols > n_expected) {
-        aug_rm_idx <- union(step2_rm_idx, (n_expected + 1):n_jac_cols)
-      }
-    }
     # the rows/cols of I.22 follow the parameter order of the JOINT model,
     # but the constraints (con.jac, ceq.simple.K) of FIT.PA follow the
     # parameter order of the structural model; they differ if (for example)
@@ -617,7 +599,9 @@ lav_sam_step2_se <- function(fit = NULL, joint = NULL,
     # parameters. Map each free parameter of FIT.PA to its position in
     # step2_free_idx: I.22 is permuted to the FIT.PA order before the
     # (augmented) inversion, and the result is permuted back. FIT.PA
-    # parameters without a counterpart in step2_free_idx are removed.
+    # parameters without a counterpart in step2_free_idx are removed (this
+    # includes the 'extra' parameters, and any other column of con.jac that
+    # is not a step 2 parameter of the joint model).
     fitpa_perm <- lav_sam_step2_se_perm(
       fit_pa = fit_pa, step2 = step2, pts_free = pts_free,
       pt_free = pt_free_joint, step2_free_idx = step2_free_idx

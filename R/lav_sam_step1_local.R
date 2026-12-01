@@ -1375,6 +1375,19 @@ lav_sam_jacb_std_g <- function(jacb, step1, g, meanstructure) {
   jc <- jacb[off + seq_len(pstar), , drop = FALSE] / (d_std[r_idx] * d_std[c_idx])
   jv <- jc[d_pos, , drop = FALSE] # d v_ii / v_ii
   r_vech <- lav_mat_vech(step1$VETA[[g]])
+  # plug-in bias correction: step1$VETA holds the corrected correlations
+  # (VETA * F), but the standardization chain needs the uncorrected ones
+  # (the rows of the jacobian are multiplied by F afterwards, see
+  # lav_sam_plugin_jac_scale())
+  atten <- step1$ATTEN
+  if (!is.null(atten) && isTRUE(attr(atten, "corrected")) &&
+      g <= length(atten) && !is.null(atten[[g]]) &&
+      isTRUE(atten[[g]]$corrected) && !is.null(atten[[g]]$factor)) {
+    f_vech <- lav_mat_vech(atten[[g]]$factor)
+    if (length(f_vech) == length(r_vech) && all(f_vech > 0)) {
+      r_vech <- r_vech / f_vech
+    }
+  }
   out <- jc - (r_vech / 2) * (std_flag[r_idx] * jv[r_idx, , drop = FALSE] +
                               std_flag[c_idx] * jv[c_idx, , drop = FALSE])
   if (meanstructure) {
