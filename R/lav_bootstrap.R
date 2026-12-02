@@ -129,7 +129,9 @@ lavBootstrap <- function(object,                                   # nolint
     }
     lavoptions_ij <- object@Options
     lavoptions_ij["iseed"] <- list(iseed)
-    lavoptions_ij$bootstrap <- boot_opt
+    lavoptions_ij$bootstrap <- boot_opt$R
+    lavoptions_ij$bootstrap.args <-
+      boot_opt[c("method", "guard", "guard_tol")]
     lavoptions_ij$parallel <- parallel
     lavoptions_ij$ncpus <- ncpus
     lavoptions_ij["cl"] <- list(cl)
@@ -1165,9 +1167,6 @@ lav_bootstrap_acceleration <- function(boot_t, design) {
 lav_bootstrap_bca_setup <- function(object, error_idx = integer(0L)) {
   clustered <- length(object@Data@cluster) > 0L
   r <- object@Options$bootstrap
-  if (is.list(r)) {
-    r <- r$R
-  }
   design_ok <- (r - length(error_idx)) >= object@SampleStats@ntotal &&
     is.null(object@Data@weights[[1]]) && !clustered
   ij_ok <- !inherits(try(lav_bootstrap_ij_check(
@@ -1275,11 +1274,8 @@ lav_bootstrap_bca_design <- function(object, error_idx = integer(0L)) {
        data (cluster bootstrap)."))
   }
 
-  # number of bootstrap runs requested (the 'bootstrap' option is a list)
+  # number of bootstrap runs requested
   r <- lavoptions$bootstrap
-  if (is.list(r)) {
-    r <- r$R
-  }
 
   # we need enough (successful) bootstrap runs
   n_ok <- r - length(error_idx)

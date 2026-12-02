@@ -471,7 +471,7 @@ lav_bootstrap_ij <- function(lavmodel = NULL,
   # guard: refit the model for the bootstrap samples where the approximation
   # is not accurate enough (or failed)
   guard_info <- NULL
-  boot_opt <- lavoptions$bootstrap
+  boot_opt <- lavoptions$bootstrap.args
   if (method == "hoij2" && is.list(boot_opt) && isTRUE(boot_opt$guard) &&
       !is.null(attr(freq, "boot.idx"))) {
     guard_tol <- boot_opt$guard_tol
@@ -1229,12 +1229,12 @@ lav_bootstrap_ij_ls <- function(lavmodel = NULL,
        dist = out$dist, bound_idx = out$bound_idx)
 }
 
-# the 'method' element of the bootstrap option
+# the 'method' element of the bootstrap.args option
 lav_bootstrap_method <- function(lavoptions = NULL) {
   method <- "refit"
-  if (is.list(lavoptions$bootstrap) &&
-      !is.null(lavoptions$bootstrap$method)) {
-    method <- lavoptions$bootstrap$method
+  if (is.list(lavoptions$bootstrap.args) &&
+      !is.null(lavoptions$bootstrap.args$method)) {
+    method <- lavoptions$bootstrap.args$method
   }
   method
 }

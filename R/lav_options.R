@@ -129,7 +129,7 @@ lav_options_check <- function(opts, opt_check, subname) {
         }
         if (!is.null(opt_check1$chr) && is.character(opt_value)) {
           opt_value <- lav_options_checkvalues(
-            opt_name, opt_value,
+            paste0(subname, opt_name), opt_value,
             opt_check1$chr
           )
           opts[[j]] <- opt_value
@@ -173,11 +173,18 @@ lav_options_set <- function(opt = NULL) {
     optname <- names(opt_check)[j]
     optname_args <- paste0(optname, ".args")
     if (is.list(opt[[optname]])) {
-      if (optname == "bootstrap" && !is.null(opt[[optname]][["R"]])) {
+      if (optname == "bootstrap") {
         # special case for bootstrap, instead of "bootstrap" replications
-        # argument can be "R"
-        opt[[optname]][[optname]] <- opt[[optname]][["R"]]
-        opt[[optname]][["R"]] <- NULL
+        # argument can be "R" (or "r")
+        r_idx <- which(names(opt[[optname]]) %in% c("R", "r"))
+        if (length(r_idx) > 0L) {
+          names(opt[[optname]])[r_idx] <- optname
+          # if the number of draws occurs twice, the last one wins
+          dup_idx <- which(names(opt[[optname]]) == optname)
+          if (length(dup_idx) > 1L) {
+            opt[[optname]] <- opt[[optname]][-dup_idx[-length(dup_idx)]]
+          }
+        }
       }
       # allow the 'positional' convention (as used by efa()) where the
       # value is given as the first, unnamed element of the list, e.g.
@@ -204,13 +211,18 @@ lav_options_set <- function(opt = NULL) {
       # (eg geomin.epsilon) and its default (geomin_epsilon) would coexist
       # and lav_snake_case() would flag a duplicate.
       if (length(new_args) &&
-        optname %in% c("rotation", "alignment", "em", "em.h1", "gn")) {
+        optname %in% c("rotation", "alignment", "em", "em.h1", "gn",
+                       "bootstrap")) {
         new_args <- lav_snake_case(new_args)
       }
       # alignment = list(method = ...) without the type of alignment: a
       # fixed alignment
       if (optname == "alignment" && is.null(new_value)) {
         new_value <- "fixed"
+      }
+      # bootstrap = list(method = ...) without the number of draws
+      if (optname == "bootstrap" && is.null(new_value)) {
+        new_value <- 1000L
       }
       # a preset of the agreement rotation given inside the rotation list,
       # eg rotation = list("oblimin", mg_agreement = "mgfr"): expand it on
@@ -1208,9 +1220,12 @@ lav_options_set <- function(opt = NULL) {
   }
 
   # bootstrap ####
-  # either a single number (the number of bootstrap draws), or a list with
-  # elements R (number of draws) and/or method ("refit" or "ij")
-  opt$bootstrap <- lav_options_bootstrap(opt$bootstrap)
+  # opt$bootstrap is always a single integer (the number of bootstrap
+  # draws); the other settings (method, guard, guard_tol) are stored in
+  # opt$bootstrap.args (a list given by the user was split above)
+  boot_opt <- lav_options_bootstrap(opt$bootstrap, opt$bootstrap.args)
+  opt$bootstrap <- boot_opt$R
+  opt$bootstrap.args <- boot_opt[c("method", "guard", "guard_tol")]
   if (opt$se == "bootstrap") {
     opt$information[1] <- "observed"
     if (length(opt$information) > 1L && opt$information[2] == "default") {
@@ -2175,11 +2190,38 @@ lav_options_mg_agreement_preset <- function(opt = list()) {
 #  - guard_tol: the (estimated) distance between an approximate draw and
 #           the exact solution for that bootstrap sample (in standard
 #           error units) above which the model is refitted (default 0.25)
+# the (optional) second argument is a list with the elements method, guard
+# and/or guard_tol (the bootstrap.args option); the elements of the first
+# argument win
 # always returns a list(R = , method = , guard = , guard_tol = )
-lav_options_bootstrap <- function(bootstrap = NULL) {
+# (note: in the lavoptions list, only R is stored in the 'bootstrap' option;
+#  the other elements are stored in the 'bootstrap.args' option)
+lav_options_bootstrap <- function(bootstrap = NULL, bootstrap_args = NULL) {
   out <- list(R = 1000L, method = "refit", guard = TRUE, guard_tol = 0.25)
-  if (is.null(bootstrap)) {
+  if (is.null(bootstrap) && is.null(bootstrap_args)) {
     return(out)
+  }
+  if (!is.null(bootstrap_args) && !is.list(bootstrap_args)) {
+    lav_msg_stop(gettext("The bootstrap_args option should be a list."))
+  }
+  if (is.null(bootstrap)) {
+    bootstrap <- list()
+  }
+  if (is.numeric(bootstrap)) {
+    bootstrap <- list(R = bootstrap[1L])
+  }
+  if (is.list(bootstrap) && length(bootstrap_args) > 0L) {
+    boot_names <- names(bootstrap)
+    if (is.null(boot_names)) {
+      boot_names <- rep("", length(bootstrap))
+    }
+    # the first element may be unnamed: the number of bootstrap draws
+    if (length(bootstrap) > 0L && !nzchar(boot_names[1L]) &&
+        is.numeric(bootstrap[[1L]])) {
+      boot_names[1L] <- "R"
+      names(bootstrap) <- boot_names
+    }
+    bootstrap <- c(bootstrap_args, bootstrap)
   }
   if (is.numeric(bootstrap)) {
     bootstrap <- list(R = bootstrap[1L])

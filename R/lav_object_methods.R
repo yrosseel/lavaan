@@ -1385,11 +1385,7 @@ lavParameterEstimates <- function(object,                      # nolint
         attr(tmp_list, "group.label") <- object@Data@group.label
         attr(tmp_list, "level.label") <- object@Data@level.label
         # only the number of (requested) bootstrap draws
-        tmp_bootstrap <- object@Options$bootstrap
-        if (is.list(tmp_bootstrap) && !is.null(tmp_bootstrap$R)) {
-          tmp_bootstrap <- tmp_bootstrap$R
-        }
-        attr(tmp_list, "bootstrap") <- tmp_bootstrap
+        attr(tmp_list, "bootstrap") <- object@Options$bootstrap
         attr(tmp_list, "bootstrap.successful") <- bootstrap_successful
         attr(tmp_list, "bootstrap.method") <-
           lav_bootstrap_method(object@Options)

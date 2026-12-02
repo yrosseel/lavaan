@@ -845,7 +845,14 @@ Estimation options:
      \code{TRUE}) and \code{guard_tol} (default 0.25) control whether the
      model is still refitted for those bootstrap samples where the
      approximation is not accurate enough; see
-     \code{\link{lavBootstrap}} for details.}
+     \code{\link{lavBootstrap}} for details. In the fitted object, the
+     \code{bootstrap} option is always stored as a single integer (the
+     number of bootstrap draws); the other elements are stored in the
+     \code{bootstrap_args} option.}
+   \item{\code{bootstrap_args}:}{List. The settings of the bootstrap
+     (apart from the number of draws): \code{method}, \code{guard} and
+     \code{guard_tol}. They can also be provided as elements of the
+     \code{bootstrap} option (see above).}
    \item{\code{do_fit}:}{If \code{FALSE}, the model is not fit, and the 
      current starting values of the model parameters are preserved.}
    \item{\code{backend}:}{Character (or function). The estimation

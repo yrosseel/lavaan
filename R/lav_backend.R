@@ -356,7 +356,7 @@ lav_backend_se_rows <- function(object = NULL) {
     return(NULL)
   }
   if (identical(object@Options$se, "bootstrap")) {
-    n_req <- object@Options$bootstrap$R
+    n_req <- object@Options$bootstrap
     if (is.null(n_req)) {
       n_req <- NA
     }
@@ -385,8 +385,8 @@ lav_backend_bootstrap <- function(fit, lavoptions = NULL) {
     lavoptions <- fit@Options
   }
   r <- 1000L
-  if (!is.null(lavoptions$bootstrap) && !is.null(lavoptions$bootstrap$R)) {
-    r <- as.integer(lavoptions$bootstrap$R)
+  if (!is.null(lavoptions$bootstrap)) {
+    r <- as.integer(lavoptions$bootstrap)
   }
   if ("bollen.stine" %in% lavoptions$test || "yuan" %in% lavoptions$test) {
     lav_msg_stop(gettext(

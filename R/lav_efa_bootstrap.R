@@ -111,9 +111,6 @@ lav_efa_bootstrap_run <- function(lavmodel = NULL, lavpartable = NULL,
                                   lavdata = NULL, efa_ref = NULL) {
   # number of bootstrap draws
   r <- lavoptions$bootstrap
-  if (is.list(r)) {
-    r <- r$R
-  }
   if (is.null(r)) {
     r <- 1000L
   }

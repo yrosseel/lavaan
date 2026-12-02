@@ -731,7 +731,7 @@ lav_model_test <- function(lavobject = NULL,
       boot_test <- attr(vcov_1, "BOOT.TEST")
       if (is.null(boot_test)) {
         if (!is.null(lavoptions$bootstrap)) {
-          r <- as.integer(lavoptions$bootstrap$R)
+          r <- as.integer(lavoptions$bootstrap)
         } else {
           r <- 1000L
         }

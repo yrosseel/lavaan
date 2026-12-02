@@ -24,9 +24,8 @@ lav_model_nvcov_bootstrap <- function(lavmodel = NULL,
                                       lavcache = NULL,
                                       lavpartable = NULL) {
   # number of bootstrap draws
-  if (!is.null(lavoptions$bootstrap) &&
-      !is.null(lavoptions$bootstrap$R)) {
-    r <- as.integer(lavoptions$bootstrap$R)
+  if (!is.null(lavoptions$bootstrap)) {
+    r <- as.integer(lavoptions$bootstrap)
     stopifnot(r > 0L)
   } else {
     r <- 1000L

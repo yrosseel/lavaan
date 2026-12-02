@@ -541,15 +541,21 @@ lav_options_default <- function() {
   # old approach trace.UGamma2
   elm("ug2.old.approach", FALSE, bl = TRUE)
 
-  # bootstrap
-  # - R: number of bootstrap draws
+  # bootstrap: the number of bootstrap draws (a single integer; this is
+  # what lavInspect(, "options")$bootstrap returns)
+  # the user may also provide a list, eg bootstrap = list(R = 1000,
+  # method = "ij"): the extra elements are moved to bootstrap.args
+  elm("bootstrap", 1000L, nm = "[1, 1e+09]", num2int = TRUE)
+  # bootstrap.args sublist
   # - method: "refit" (refit the model for every bootstrap sample), or
   #           "ij" or "hoij2" (first-order or second-order infinitesimal
   #           jackknife approximation, no refitting)
   # - guard, guard_tol: (method = "hoij2" only) refit the model for the
   #           bootstrap samples where the approximation is not accurate
-  elm("bootstrap", list(R = 1000L, method = "refit", guard = TRUE,
-                        guard_tol = 0.25), oklen = c(1L, 10L))
+  elm(c("bootstrap.args", "method"), "refit",
+      chr = c("refit", "ij", "hoij2"))
+  elm(c("bootstrap.args", "guard"), TRUE, bl = TRUE)
+  elm(c("bootstrap.args", "guard_tol"), 0.25, nm = "[0, 1e+09]")
 
   # gamma
   elm("gamma.n.minus.one", FALSE, bl = TRUE)
