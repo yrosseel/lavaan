@@ -136,7 +136,7 @@ lav_step03_data <- function(slot_data = NULL,
   # raw data that was standardized beforehand (all continuous variables in
   # the model, including the exogenous x, have unit variance; product terms
   # do not count), but the user did not say whether a correlation structure
-  # is intended: warn, as for a correlation matrix given as sample_cov (an
+  # is intended: note, as for a correlation matrix given as sample_cov (an
   # explicit correlation = FALSE silences this); the variances in the
   # variable table are pooled over groups/levels and use the n - 1
   # denominator (as scale() does); a 1/n denominator is also accepted
@@ -155,12 +155,12 @@ lav_step03_data <- function(slot_data = NULL,
         (abs(ov_var - 1) < 1e-04 |
          abs(ov_var * (ov_n - 1) / ov_n - 1) < 1e-04)
       if (all(unit_var)) {
-        lav_msg_warn(gettext(
-          "the observed variables appear to be standardized (all variances
+        lav_msg_note(gettext(
+          "The observed variables appear to be standardized (all variances
            are 1), but the correlation= argument was not specified. If the
            intention is to analyze a correlation structure, use
            correlation = TRUE. To analyze the standardized variables as
-           ordinary (covariance) data (and to remove this warning), set
+           ordinary (covariance) data (and to remove this note), set
            correlation = FALSE explicitly."))
       }
     }

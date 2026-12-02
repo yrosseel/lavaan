@@ -399,17 +399,19 @@ lav_step02_options <- function(slot_options = NULL,
 
     # sample_cov looks like a correlation matrix (all variances are 1), but
     # the user did not say whether a correlation structure is intended:
-    # warn (an explicit correlation = FALSE silences this)
+    # note (an explicit correlation = FALSE silences this); this is a note
+    # (not a warning), because several packages treat a warning as a
+    # failure (tryCatch(warning = ), or options(warn = 2))
     if (is.null(data) && !is.null(sample_cov) && is.null(sample_th) &&
         is.null(dotdotdot$correlation) && !isTRUE(opt$correlation) &&
         !opt$.categorical && tolower(estimator) != "catml") {
       if (lav_sample_cov_is_cor(sample_cov)) {
-        lav_msg_warn(gettext(
-          "sample_cov appears to be a correlation matrix (all variances
-           are 1), but the correlation= argument was not specified. If
-           the intention is to analyze a correlation matrix, use
-           correlation = TRUE. To analyze it as a covariance matrix (and
-           to remove this warning), set correlation = FALSE explicitly."))
+        lav_msg_note(gettext(
+          "The sample_cov argument appears to be a correlation matrix (all
+           variances are 1), but the correlation= argument was not
+           specified. If the intention is to analyze a correlation matrix,
+           use correlation = TRUE. To analyze it as a covariance matrix
+           (and to remove this note), set correlation = FALSE explicitly."))
       }
     }
 
