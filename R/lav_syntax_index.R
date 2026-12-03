@@ -35,6 +35,38 @@
 # (for the 'lag' column of the parameter table).
 # ---------------------------------------------------------------------------- #
 
+lav_skip_tokens <- function(stmt, types) {
+  # identifies tokens which should be skipped for identying indexes, because
+  # they are part of a 'payload' and must be handed 'verbatim' to the host  
+  config <- lav_parse_options()
+  registered <- c("c", "exp", "log", "sqrt", "abs", "pnorm", "dnorm", "qnorm",
+                   config$modifiers$mod[config$modifiers$expect != "raw"])
+  is_formula <- any(stmt$elem_type == types$lavaanoperator & stmt$elem_text %in% c("=~",
+      "<~", "~*~", "~~", "~", "|", "%", "|~")) 
+  balanced <- 0L
+  skip <- FALSE
+  skips <- logical(length(stmt$elem_type))
+  for (j in seq_along(stmt$elem_type)) {
+    if (!is_formula) next
+    if (stmt$elem_type[j] == types$identifier && j < length(stmt$elem_type) &&
+        stmt$elem_text[j+1L] == "(" &&
+        !stmt$elem_text[j] %in% registered &&
+        !skip) {
+      balanced <- -1L
+      skip <- TRUE
+      skips[j] <- TRUE
+    }
+    if (stmt$elem_text[j] == ")" && balanced == 0L) {
+      skip <- FALSE
+      skips[j] <- TRUE
+    }
+    if (stmt$elem_text[j] == "(") balanced <- balanced + 1L
+    if (stmt$elem_text[j] == ")") balanced <- balanced - 1L
+    skips[j] <- skip
+  }
+  skips
+}
+
 lav_expand_index <- function(modellist, modelsrc, types, long_lags = FALSE) {
   is_open <- modellist$elem_type == types$symbol &
     modellist$elem_text %in% c("[", "]")
@@ -71,8 +103,9 @@ lav_expand_index <- function(modellist, modelsrc, types, long_lags = FALSE) {
   for (frm in frm_numbers) {
     idx <- which(modellist$elem_formula_number == frm)
     stmt <- lav_parse_sublist(modellist, idx)
+    skiptoks <- lav_skip_tokens(stmt, types)
     has_bracket <- any(stmt$elem_type == types$symbol &
-                         stmt$elem_text %in% c("[", "]"))
+                         stmt$elem_text %in% c("[", "]") & !skiptoks)
     if (!has_bracket) {
       new_frm <- new_frm + 1L
       out <- add_tokens(out, stmt, new_frm)
@@ -114,10 +147,11 @@ lav_lag_name <- function(var, lag) {
 lav_expand_index_statement <- function(stmt, modelsrc, types,
                                        long_lags = FALSE) {
   ntok <- length(stmt$elem_type)
+  skiptoks <- lav_skip_tokens(stmt, types)
   txt <- stmt$elem_text
   tp <- stmt$elem_type
   pos <- stmt$elem_pos
-  is_sym <- function(i, s) tp[i] == types$symbol && txt[i] == s
+  is_sym <- function(i, s) tp[i] == types$symbol && txt[i] == s && !skiptoks[i]
   where <- function(i) lav_parse_txtloc(modelsrc, pos[i])
   is_int <- function(s) grepl("^[0-9]+$", s)
 
@@ -240,7 +274,7 @@ lav_expand_index_statement <- function(stmt, modelsrc, types,
   expression_stmt <- op %in% c(":=", ":~", "==", "<", ">")
 
   # 4. bare indices (an index used as a number)
-  bare <- which(tp == types$identifier & !in_bracket & txt %in% bnames)
+  bare <- which(tp == types$identifier & !in_bracket & txt %in% bnames & !skiptoks)
   name_tokens <- vapply(groups, function(g) g$name_i, integer(1L))
   bare <- setdiff(bare, name_tokens)
   bare <- bare[!(bare < ntok & vapply(bare + 1L, function(k)
@@ -447,6 +481,7 @@ lav_expand_index_long <- function(stmt, groups, in_bracket, modelsrc,
   txt <- stmt$elem_text
   tp <- stmt$elem_type
   pos <- stmt$elem_pos
+  skiptoks <- lav_skip_tokens(stmt, types)
   where <- function(i) lav_parse_txtloc(modelsrc, pos[i])
   inames <- unique(vapply(groups, function(g) g$index, character(1L)))
   if (length(inames) > 1L) {
@@ -457,7 +492,7 @@ lav_expand_index_long <- function(stmt, groups, in_bracket, modelsrc,
       tl[1L], footer = tl[2L])
   }
   idx <- inames
-  bare <- which(tp == types$identifier & !in_bracket & txt == idx)
+  bare <- which(tp == types$identifier & !in_bracket & txt == idx & !skiptoks)
   bare <- setdiff(bare, vapply(groups, function(g) g$name_i, integer(1L)))
   if (length(bare) > 0L) {
     tl <- where(bare[1L])
