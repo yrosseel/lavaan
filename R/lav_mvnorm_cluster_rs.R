@@ -266,6 +266,25 @@ lav_mvn_cl_rs_info <- function(lavmodel = NULL, lavpartable = NULL,
   lv_names_b_all <- lavmodel@dimNames[[lambda_mm_b]][[2]]
   if (!is.null(pt)) {
     exo_b_names <- between_only[between_only %in% ov_x_2]
+
+    # the loglikelihood is conditional on the observed covariates (x and
+    # w): their (co)variances and means can not be free parameters, as
+    # they would not enter the loglikelihood (this happens if
+    # fixed_x = FALSE; ov_x_1 and ov_x_2 only reflect the model
+    # structure, not the fixed_x option)
+    x_cond <- c(x_names, exo_b_names)
+    free_idx <- which(pt$free > 0L & pt$lhs %in% x_cond &
+                      (pt$op == "~1" |
+                       (pt$op == "~~" & pt$rhs %in% x_cond)))
+    if (length(free_idx) > 0L) {
+      lav_msg_stop(gettextf(
+        "random slopes (rv() modifier): the loglikelihood is conditional
+         on the observed exogenous covariates, so their variances,
+         covariances and means can not be free parameters; use %1$s
+         (the default for sem()) for these covariates: %2$s.",
+        "fixed_x = TRUE",
+        paste(unique(pt$lhs[free_idx]), collapse = " ")))
+    }
   } else {
     # without a parameter table: the exogenous covariates appear as
     # dummy latent variables in the between block; the z-outcomes
