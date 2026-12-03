@@ -883,9 +883,11 @@ lav_options_set <- function(opt = NULL) {
     }
     # note: fixed.x = FALSE may simply mean that the model contains no
     # observed exogenous covariates at all (e.g., all random slopes
-    # involve latent covariates); if an *observed* covariate does carry
-    # a random slope while fixed.x = FALSE, lav_mvn_cl_rs_info() stops
-    # with a specific message (the covariate must be exogenous/fixed.x)
+    # involve latent covariates); if the model does contain observed
+    # exogenous covariates (within or between) while fixed.x = FALSE,
+    # their moments are free parameters that do not enter the
+    # (conditional) loglikelihood, and lav_mvn_cl_rs_info() stops with a
+    # specific message
     # no saturated (h1) model exists for random-slope models: no
     # chi-square test statistic, no baseline model, no (incremental)
     # fit indices; only logl/AIC/BIC are available
