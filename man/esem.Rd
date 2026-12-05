@@ -446,6 +446,9 @@ model3 <- '
 fit3 <- sem(model3, data = HolzingerSwineford1939, rotation = "oblimin")
 summary(fit3)
 
+\dontrun{
+## (examples 4 and 5 are not run, to limit the running time)
+
 ## 4. two sets of factors (two measurement occasions), with a structural
 ##    part, and a different target matrix per set
 pop_model <- '
@@ -515,4 +518,5 @@ lavInspect(fit4p, "est")$lambda
 fit5 <- sem(model1, data = HolzingerSwineford1939, group = "school",
             rotation = "geomin", group_equal = "loadings")
 lavInspect(fit5, "est")$Pasteur$lambda
+}
 }

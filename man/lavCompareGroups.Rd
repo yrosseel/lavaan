@@ -49,10 +49,14 @@ model <- ' efa("b")*f1 + efa("b")*f2 + efa("b")*f3 =~
 # the configural (per-group) rotation
 fit <- cfa(model, data = HS, group = "school")
 lavCompareGroups(fit)
+
+\dontrun{
 # the agreement rotation: the solutions of the groups are made as similar
 # as possible; what remains is (possibly) non-invariance
+# (not run: the agreement rotation takes a while)
 fit_a <- cfa(model, data = HS, group = "school",
              rotation_args = list(mg_agreement = TRUE))
 lavCompareGroups(fit_a, sort = TRUE)
 lavCompareGroups(fit_a, standardized = TRUE)
+}
 }
