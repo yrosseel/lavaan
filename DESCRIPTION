@@ -1,6 +1,6 @@
 Package: lavaan
 Title: Latent Variable Analysis
-Version: 0.7-3.3482
+Version: 0.7-4
 Authors@R: c(person(given   = "Yves", family = "Rosseel",
                     role    = c("aut", "cre"),
                     email   = "Yves.Rosseel@UGent.be",
@@ -78,4 +78,4 @@ License: GPL (>= 2)
 LazyData: yes
 LazyDataCompression: xz
 ByteCompile: true
-URL: https://lavaan.org
+URL: https://lavaan.ugent.be
