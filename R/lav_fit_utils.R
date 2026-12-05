@@ -24,6 +24,91 @@
 #              if the input matrices are positive definite, all three
 #              choices are identical: the ML ingredients are evaluated at
 #              the (unchanged) DWLS estimates
+# YR Dec 2026: return NA if the model is not a (pure) correlation structure
+#              with free and unrestricted thresholds; see
+#              lav_fit_catml_check() (github issue 662)
+
+# check if the 'catML' approach is valid for this model: the robust
+# quantities are based on the fit of the model to the polychoric
+# correlations only, and the thresholds are assumed to be 'saturated'
+# (free and unrestricted); if the thresholds are restricted (eg equal
+# across groups, equal across items, fixed to a constant), these
+# restrictions add degrees of freedom, but the corresponding misfit is
+# not reflected in the (correlation-only) test statistic
+#
+# returns a single character string:
+#   ""      -> ok
+#   "th"    -> the thresholds are restricted
+#   "scale" -> the thresholds are unrestricted, but the scaling factors
+#              or residual variances of the ordered indicators are free
+#              parameters (the model can not be represented (yet) by
+#              lav_object_catml())
+lav_fit_catml_check <- function(lavobject) {
+  # only for the settings that are handled by lav_fit_catml_dwls()
+  if (!lavobject@Model@categorical ||
+    lavobject@Data@nlevels > 1L ||
+    lavobject@Options$conditional.x ||
+    length(unlist(lavobject@pta$vnames$ov.num)) > 0L) {
+    return("")
+  }
+
+  # 1. are the thresholds saturated? If they are, then for every
+  #    threshold there is a direction in the (constrained) parameter space
+  #    that changes this threshold, but leaves all the other sample
+  #    statistics unchanged: the corresponding unit vector must lie in the
+  #    column space of Delta %*% K
+  th_res <- try({
+    delta <- lavTech(lavobject, "delta")
+    k_mat <- lavTech(lavobject, "constraints.nullspace")
+    th_idx <- integer(0L)
+    offset <- 0L
+    for (g in seq_along(delta)) {
+      nvar <- lavobject@Model@nvar[[g]]
+      pstar <- nvar * (nvar - 1) / 2
+      th_idx <- c(th_idx, offset + seq_len(nrow(delta[[g]]) - pstar))
+      offset <- offset + nrow(delta[[g]])
+    }
+    delta_k <- do.call("rbind", delta) %*% k_mat
+    delta_qr <- qr(delta_k)
+    q_mat <- qr.Q(delta_qr)[, seq_len(delta_qr$rank), drop = FALSE]
+    # squared norm of the projection of the unit vectors: should be 1
+    1 - rowSums(q_mat[th_idx, , drop = FALSE]^2)
+  }, silent = TRUE)
+  if (!inherits(th_res, "try-error") && length(th_res) > 0L &&
+    all(is.finite(th_res)) && any(abs(th_res) > 1e-06)) {
+    return("th")
+  }
+
+  # 2. free scaling factors/residual variances
+  pt <- lavobject@ParTable
+  ov_ord <- unique(unlist(lavobject@pta$vnames$ov.ord))
+  scale_idx <- which(pt$free > 0L & pt$lhs %in% ov_ord &
+    (pt$op == "~*~" | (pt$op == "~~" & pt$lhs == pt$rhs)))
+  if (length(scale_idx) > 0L) {
+    return("scale")
+  }
+
+  ""
+}
+
+# warn (once) if the robust fit measures can not be computed
+lav_fit_catml_warn <- function(lavobject) {
+  reason <- lav_fit_catml_check(lavobject)
+  if (reason == "th") {
+    lav_msg_warn(gettext(
+      "The robust fit measures (eg cfi.robust, rmsea.robust) are not
+      available (NA) for this model: they are based on the fit of the model
+      to the polychoric correlations only, and this is no longer valid if
+      the thresholds are restricted (eg equal across groups)."))
+  } else if (reason == "scale") {
+    lav_msg_warn(gettext(
+      "The robust fit measures (eg cfi.robust, rmsea.robust) are not
+      available (NA) for this model: they can not be computed (yet) if the
+      scaling factors or the residual variances of the ordered indicators
+      are free parameters."))
+  }
+  invisible(reason)
+}
 
 lav_fit_catml_dwls <- function(lavobject, nonpd = "na") {
   # empty list
@@ -43,6 +128,11 @@ lav_fit_catml_dwls <- function(lavobject, nonpd = "na") {
   } else {
     lavdata <- lavobject@Data
     lavsamplestats <- lavobject@SampleStats
+  }
+
+  # is the model a (pure) correlation structure, with saturated thresholds?
+  if (nzchar(lav_fit_catml_check(lavobject))) {
+    return(empty_list)
   }
 
   # check if input matrix (or matrices) are all positive definite
@@ -76,6 +166,23 @@ lav_fit_catml_dwls <- function(lavobject, nonpd = "na") {
   xx3 <- fit_catml@test[[1]]$stat
   df3 <- fit_catml@test[[1]]$df
 
+  # safety net: the catML model should be the same model: same degrees of
+  # freedom, and (if the parameters were not re-estimated) the same
+  # model-implied correlations
+  df <- lavobject@test[[1]]$df
+  if (!is.null(df) && is.finite(df) && is.finite(df3) && df != df3) {
+    return(empty_list)
+  }
+  if (identical(fit_catml@Options$optim.method, "none")) {
+    for (g in seq_len(lavdata@ngroups)) {
+      if (!isTRUE(all.equal(fit_catml@implied$cov[[g]],
+        lavobject@implied$cov[[g]],
+        tolerance = 1e-06, check.attributes = FALSE
+      ))) {
+        return(empty_list)
+      }
+    }
+  }
 
   # compute 'k'
   v <- lavTech(fit_catml, "wls.v") # NT-ML weight matrix

@@ -186,7 +186,14 @@ It is also worth noting that, for models involving ordered categorical data,
 robust fit indices are only computed if the underlying matrix of tetrachoric or
 polychoric correlations is positive definite. If this condition is not
 met---which is not uncommon in small samples---the robust measures are reported 
-as \code{NA}.
+as \code{NA}. In addition, these robust fit indices are based on the fit of
+the model to the tetrachoric or polychoric correlations only, where the
+thresholds are assumed to be free and unrestricted. If the model imposes
+restrictions on the thresholds (for example, thresholds that are constrained
+to be equal across groups in a measurement invariance setting), or if the
+scaling factors or residual variances of the ordered indicators are free
+parameters, the robust measures are reported as \code{NA} (with a warning).
+In these settings, the scaled versions are still available.
 
 Finally, in some situations (especially when the data contains missing values),
 computing these robust fit indices may be computationally intensive. To avoid

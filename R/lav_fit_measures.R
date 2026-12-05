@@ -781,6 +781,13 @@ lav_fit <- function(object, fit_measures = "all",
     return(list())
   }
 
+  # categorical data: warn (once) if the robust fit measures are not
+  # available for this model (eg restricted thresholds)
+  if (categorical_flag && fm_args$robust &&
+      any(grepl("\\.robust$", fit_measures))) {
+    lav_fit_catml_warn(object)
+  }
+
   # main container
   indices <- list()
   indices["npar"] <- npar
