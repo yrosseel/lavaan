@@ -37,12 +37,12 @@
 
 lav_skip_tokens <- function(stmt, types) {
   # identifies tokens which should be skipped for identying indexes, because
-  # they are part of a 'payload' and must be handed 'verbatim' to the host  
+  # they are part of a 'payload' and must be handed 'verbatim' to the host
   config <- lav_parse_options()
   registered <- c("c", "exp", "log", "sqrt", "abs", "pnorm", "dnorm", "qnorm",
                    config$modifiers$mod[config$modifiers$expect != "raw"])
   is_formula <- any(stmt$elem_type == types$lavaanoperator & stmt$elem_text %in% c("=~",
-      "<~", "~*~", "~~", "~", "|", "%", "|~")) 
+      "<~", "~*~", "~~", "~", "|", "%", "|~"))
   balanced <- 0L
   skip <- FALSE
   skips <- logical(length(stmt$elem_type))
