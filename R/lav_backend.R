@@ -201,6 +201,37 @@ lav_object_backend_results <- function(object, results) {
         format(min(ev), digits = 3)))
     }
     se_free <- sqrt(pmax(diag(vcov_mat), 0))
+    # if `se' is given too, it is not used; but it should agree with the
+    # diagonal of `vcov' (a disagreement points to a scaling problem in
+    # either of them)
+    if (!is.null(results$se)) {
+      se_given <- try(lav_backend_map_x(lavpartable, nx_free, results$se,
+                                        what = "se"), silent = TRUE)
+      if (inherits(se_given, "try-error")) {
+        lav_msg_warn(gettext(
+          "Both `vcov' and `se' are supplied, but `se' could not be matched
+           to the free parameters; `se' is ignored, and is not compared with
+           the square root of the diagonal of `vcov'."))
+      } else {
+        se_diff <- abs(se_given - se_free)
+        se_bad <- which(se_diff > 1e-3 * pmax(abs(se_given), se_free) + 1e-8)
+        if (length(se_bad) > 0L) {
+          worst <- se_bad[which.max(se_diff[se_bad] /
+            pmax(abs(se_given[se_bad]), se_free[se_bad], 1e-8))]
+          worst_row <- which(lavpartable$free == worst)[1L]
+          worst_name <- lav_pt_labels(lavpartable, type = "user")[worst_row]
+          lav_msg_warn(gettextf(
+            "Both `vcov' and `se' are supplied, but they do not agree: `se'
+             differs from the square root of the diagonal of `vcov' for %1$d
+             of the %2$d free parameters (largest relative difference for
+             %3$s: se = %4$s, sqrt(diag(vcov)) = %5$s); `vcov' is used, and
+             `se' is ignored.", length(se_bad), nx_free,
+            dQuote(worst_name, q = FALSE),
+            format(se_given[worst], digits = 4),
+            format(se_free[worst], digits = 4)))
+        }
+      }
+    }
   } else if (!is.null(results$se)) {
     se_free <- lav_backend_map_x(lavpartable, nx_free, results$se,
                                  what = "se")

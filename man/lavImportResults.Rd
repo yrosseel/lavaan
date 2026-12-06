@@ -34,7 +34,10 @@ lavImportResults(object, est, vcov = NULL, se = NULL, loglik = NULL,
     lavaan's order; otherwise, free-parameter order is assumed.}
 \item{se}{Optional numeric vector with standard errors (named or in
     free-parameter order, as for \code{est}); only used when
-    \code{vcov} is not given. Standard errors of defined (\code{":="})
+    \code{vcov} is not given. If both are given, \code{vcov} is used, and
+    a warning is given when \code{se} does not agree with the square root
+    of the diagonal of \code{vcov} (which may point to a scaling problem
+    in either of them). Standard errors of defined (\code{":="})
     parameters are only available when \code{vcov} is given.}
 \item{loglik}{Optional single number: the log-likelihood at the
     estimates. Needed for \code{logLik()}, \code{AIC()} and
