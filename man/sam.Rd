@@ -87,7 +87,10 @@ sam(model = NULL, data = NULL, aux = NULL, cmd = "sem", se = "default",
      Each element of the list should
      be either a single name of a latent variable, or a vector of latent
      variable names.  If omitted, a separate measurement
-     block is used for each latent variable. Composites (defined by the
+     block is used for each latent variable. In a higher-order factor
+     model, only the names of the higher-order factors should be used
+     (the lower-order factors belong to the measurement block of their
+     higher-order factor). Composites (defined by the
      \code{<~} operator) are joined in a single measurement block: a
      measurement block with a single composite is not identified (the
      weights are only identified by the covariances between the indicators
@@ -289,9 +292,15 @@ sam(model = NULL, data = NULL, aux = NULL, cmd = "sem", se = "default",
     estimating the measurement part of the model and then the structural
     part of the model. See the reference for more details.
 
-    Note that in the current implementation, all indicators of latent
-    variables must be observed. As a result, second-order factor structures
-    are not yet supported.
+    Higher-order factor structures are supported (since 0.6-20): the
+    lower-order factors belong to the measurement block of their
+    higher-order factor, and only the higher-order factors are part of the
+    structural model (and can be used in \code{mm_list}). Note that each
+    measurement block must be identified on its own, with unrestricted
+    (co)variances among the (higher-order) factors of the block. Models
+    where this is not the case (for example, when the lower-order factors
+    are indicators of several higher-order factors, and the model is only
+    identified by restrictions in the structural part) are not supported.
 
     If \code{sam_method} is \code{"local"}, \code{"fsr"} or \code{"cfsr"},
     the structural part of the model is fitted to the estimated latent

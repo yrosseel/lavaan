@@ -132,8 +132,19 @@ lav_sam_step1 <- function(cmd = "sem", mm_list = NULL, mm_args = list(),
       # check if we can find all lv names in LV.names
       if (!all(unlist(mm_list[[b]]) %in% lv_names)) {
         tmp <- unlist(mm_list[[b]])
+        bad_names <- tmp[!tmp %in% lv_names]
+        # lower-order factors of a higher-order model?
+        lower_names <- bad_names[bad_names %in% lv_ind_names]
+        if (length(lower_names) > 0L) {
+          lav_msg_stop(gettextf(
+            "mm_list contains lower-order factor(s): %s. In a higher-order
+             model, the lower-order factors belong to the measurement block
+             of their higher-order factor(s), and mm_list should only
+             contain the names of the higher-order factors.",
+            lav_msg_view(lower_names, "none")))
+        }
         lav_msg_stop(gettext("mm_list contains unknown latent variable(s):"),
-          lav_msg_view(tmp[!tmp %in% lv_names], "none"))
+          lav_msg_view(bad_names, "none"))
       }
       # make list per block
       if (!is.list(mm_list[[b]])) {
