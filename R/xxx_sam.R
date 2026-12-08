@@ -32,7 +32,10 @@ sam <- function(model = NULL,
                 bootstrap = list(R = 1000L, type = "ordinary",
                                       show_progress = FALSE),
                 output = "lavaan",
-                bootstrap_args = bootstrap) {
+                bootstrap_args = bootstrap,
+                # join the (default) measurement blocks that are connected
+                # by (in)equality constraints? (FALSE = before 0.7-4)
+                mm_join_constraints = TRUE) {
   # capture the user's call; it is stored in the @call slot of the returned
   # object (if output = "lavaan"), so that update() and getCall() work
   mc <- match.call()
@@ -247,6 +250,8 @@ sam <- function(model = NULL,
     # extract other arguments from FIT@internal, unless specified as arguments
     if (missing(mm_list)) {
       mm_list <- fit@internal$sam.mm.list
+      # the stored measurement blocks are final
+      mm_join_constraints <- FALSE
     } else {
       mm_list <- mm_list
     }
@@ -536,7 +541,8 @@ sam <- function(model = NULL,
   ##############################################
   step1 <- lav_sam_step1(
     cmd = cmd, mm_list = mm_list, mm_args = mm_args,
-    fit = fit, sam_method = sam_method
+    fit = fit, sam_method = sam_method,
+    mm_join_constraints = mm_join_constraints
   )
 
   ##################################################

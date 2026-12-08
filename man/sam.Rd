@@ -17,7 +17,8 @@ sam(model = NULL, data = NULL, aux = NULL, cmd = "sem", se = "default",
     global_options = list(), 
     bootstrap = list(R = 1000L, type = "ordinary", show_progress = FALSE),
     output = "lavaan",
-    bootstrap_args = bootstrap
+    bootstrap_args = bootstrap,
+    mm_join_constraints = TRUE
 )
 }
 \arguments{
@@ -87,7 +88,9 @@ sam(model = NULL, data = NULL, aux = NULL, cmd = "sem", se = "default",
      Each element of the list should
      be either a single name of a latent variable, or a vector of latent
      variable names.  If omitted, a separate measurement
-     block is used for each latent variable. In a higher-order factor
+     block is used for each latent variable, but the measurement blocks
+     that are connected by (in)equality constraints are joined (see
+     \code{mm_join_constraints}). In a higher-order factor
      model, use either the names of the higher-order factors (the
      lower-order factors then belong to the measurement block of their
      higher-order factor), or the names of the lower-order factors (the
@@ -288,6 +291,19 @@ sam(model = NULL, data = NULL, aux = NULL, cmd = "sem", se = "default",
     \code{"list"}, a list is returned with all the ingredients from the 
     different stages.}
 \item{bootstrap_args}{List. Deprecated, use \code{bootstrap} instead.}
+\item{mm_join_constraints}{Logical. If \code{TRUE} (the default), and
+    \code{mm_list} is not specified, the measurement blocks that are
+    connected by equality or inequality constraints (for example, equal
+    factor loadings and intercepts over time) are joined in a single
+    measurement block: these constraints can only be imposed if the blocks
+    are estimated jointly. A user-specified \code{mm_list} is never
+    changed, but a warning is given if constraints involve the parameters
+    of more than one measurement block (these constraints are ignored).
+    If \code{FALSE}, the measurement blocks are not joined, and the
+    constraints between the blocks are silently ignored (the behavior of
+    lavaan < 0.7-4). Constraints between groups (for the same measurement
+    block) are not affected by this argument: they are always imposed.
+    Only used for single-level models (for now).}
 }
 \details{
     The \code{sam} function automates the SAM approach by first
@@ -314,11 +330,8 @@ sam(model = NULL, data = NULL, aux = NULL, cmd = "sem", se = "default",
     factors should be set by fixing a factor loading (\code{std.lv = TRUE}
     is not available), and only \code{sam_method = "local"} and
     \code{sam_method = "global"} are available, for continuous
-    single-level data, without latent interactions or composites. If
-    \code{mm_list} is not specified, the measurement blocks that are
-    connected by (in)equality constraints (for example, equal factor
-    loadings and intercepts over time) are joined in a single measurement
-    block. If the model includes a mean structure (for example, a
+    single-level data, without latent interactions or composites.
+    If the model includes a mean structure (for example, a
     second-order growth model), the means of the lower-order factors are
     free parameters in their measurement block, unless the model implies
     that they are zero; these means must be identified within the

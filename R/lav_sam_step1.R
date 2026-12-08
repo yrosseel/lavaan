@@ -84,7 +84,9 @@ lav_sam_block_vcov_unbounded <- function(fit_block = NULL) {
 }
 
 lav_sam_step1 <- function(cmd = "sem", mm_list = NULL, mm_args = list(),
-                          fit = NULL, sam_method = "local") {
+                          fit = NULL, sam_method = "local",
+                          mm_join_constraints = TRUE) {
+  mm_list_user_flag <- !is.null(mm_list)
   lavoptions <- fit@Options
   lavpta <- fit@pta
   pt_1 <- fit@ParTable
@@ -165,16 +167,42 @@ lav_sam_step1 <- function(cmd = "sem", mm_list = NULL, mm_args = list(),
     } else {
       # for now, we only keep the first block
       mm_list <- mm_list_per_block[[1]]
-      # split treatment of higher-order factors: join the measurement
-      # blocks that are connected by constraints (eg equal factor loadings
-      # and intercepts over time)
-      if (lv_split$flag) {
+      # join the measurement blocks that are connected by (in)equality
+      # constraints (eg equal factor loadings and intercepts over time):
+      # these constraints can only be imposed if the blocks are estimated
+      # jointly (new in 0.7-4; before, they were silently ignored)
+      if (mm_join_constraints) {
         mm_list <- lav_sam_mmlist_merge_con(
           fit = fit, mm_list = mm_list, lv_split = lv_split
         )
       }
     }
     n_mmblocks <- length(mm_list)
+  }
+
+  # user-specified measurement blocks: we do not change them, but warn if
+  # they are connected by (in)equality constraints (which are ignored)
+  if (mm_list_user_flag && mm_join_constraints && fit@Data@nlevels == 1L) {
+    membership <- lav_sam_mmlist_merge_con(
+      fit = fit, mm_list = mm_list, lv_split = lv_split,
+      membership_only = TRUE
+    )
+    if (length(unique(membership)) < n_mmblocks) {
+      con_blocks <- vapply(unique(membership[duplicated(membership)]),
+        function(m) {
+          paste0("[", paste(vapply(mm_list[membership == m], function(x) {
+            paste(unique(unlist(x)), collapse = ", ")
+          }, character(1L)), collapse = "] + ["), "]")
+        }, character(1L))
+      lav_msg_warn(gettextf(
+        "the model contains (in)equality constraints that involve the
+         parameters of more than one measurement block: %s. These
+         constraints are ignored, as the measurement blocks in mm_list are
+         estimated separately. To impose them, join these blocks in
+         mm_list (or omit mm_list); to remove this warning, use
+         mm_join_constraints = FALSE.",
+        paste(con_blocks, collapse = "; ")))
+    }
   }
 
   # adjust options for measurement models
@@ -466,7 +494,12 @@ lav_sam_step1 <- function(cmd = "sem", mm_list = NULL, mm_args = list(),
     }
 
     # add step1.free.idx
-    par_idx <- pt_free[mm_idx[ptm_idx]]
+    # (only the free parameters: ptm_idx also contains the :=, < and > rows,
+    #  which have no free index; before 0.7-4, their zero entries ended up
+    #  in step1.free.idx, and sam() crashed if a measurement block contained
+    #  an inequality constraint)
+    ptm_free_idx <- ptm_idx[ptm$free[ptm_idx] > 0L]
+    par_idx <- pt_free[mm_idx[ptm_free_idx]]
     # store (ordered) indices in step1.free.idx
     step1_free_idx <- c(step1_free_idx, sort.int(par_idx)) # all combined
 
@@ -496,7 +529,7 @@ lav_sam_step1 <- function(cmd = "sem", mm_list = NULL, mm_args = list(),
            mm_list, or using sem() instead.",
           lav_msg_view(mm_list[[mm]], "none")))
       }
-      keep_idx <- ptm_free[ptm_idx]
+      keep_idx <- ptm_free[ptm_free_idx]
       sigma_11_1[par_idx, par_idx] <-
         sigma_11[keep_idx, keep_idx, drop = FALSE]
     }

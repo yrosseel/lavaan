@@ -2293,14 +2293,21 @@ lav_sam_lv_mean_nonzero <- function(pt_1 = NULL, block = 1L,
 # loadings and intercepts over time): these constraints can only be
 # imposed if the blocks are estimated jointly
 #
-# only used (for now) for the default measurement blocks under the split
-# treatment of higher-order factors (see lav_sam_lv_split()), where the
-# identification of the means of the lower-order factors often relies on
-# these constraints (eg second-order growth models)
+# used for the default measurement blocks (single-level models only, for
+# now), unless sam(, mm_join_constraints = FALSE); before 0.7-4, these
+# constraints were silently ignored (with the exception of the split
+# treatment of higher-order factors, see lav_sam_lv_split())
+#
+# membership_only = TRUE: only return the membership vector (which blocks
+# are connected?); used to check the blocks of a user-specified mm_list
 lav_sam_mmlist_merge_con <- function(fit = NULL, mm_list = NULL,
-                                     lv_split = NULL) {
+                                     lv_split = NULL,
+                                     membership_only = FALSE) {
   n_mm <- length(mm_list)
   if (n_mm < 2L) {
+    if (membership_only) {
+      return(seq_len(n_mm))
+    }
     return(mm_list)
   }
   pt_1 <- fit@ParTable
@@ -2344,6 +2351,9 @@ lav_sam_mmlist_merge_con <- function(fit = NULL, mm_list = NULL,
   }
 
   membership <- lav_graph_get_connected_nodes(adj)
+  if (membership_only) {
+    return(membership)
+  }
   if (length(unique(membership)) == n_mm) {
     return(mm_list)
   }
