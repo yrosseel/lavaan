@@ -26,7 +26,7 @@
 #   (t*x[t]) is an error (it reads as a label)
 # - no space between a name and its index; no text after the index
 #
-# Long panel data (panel= in a two-level model; long_lags = TRUE): an index
+# Long panel data (panel= in a two-level model): an index
 # that is NOT bound refers to the time variable of the data: in
 # y ~ y[t-1] + x[t-1], the names y[t-1] and x[t-1] are the values at the
 # previous occasion of the same id; they become the observed variables
@@ -67,7 +67,7 @@ lav_skip_tokens <- function(stmt, types) {
   skips
 }
 
-lav_expand_index <- function(modellist, modelsrc, types, long_lags = FALSE) {
+lav_expand_index <- function(modellist, modelsrc, types) {
   is_open <- modellist$elem_type == types$symbol &
     modellist$elem_text %in% c("[", "]")
   if (!any(is_open)) {
@@ -115,7 +115,7 @@ lav_expand_index <- function(modellist, modelsrc, types, long_lags = FALSE) {
     keep <- stmt$elem_type != types$newline
     trailing_pos <- stmt$elem_pos[length(stmt$elem_pos)]
     stmt <- lav_parse_sublist(stmt, which(keep))
-    copies <- lav_expand_index_statement(stmt, modelsrc, types, long_lags)
+    copies <- lav_expand_index_statement(stmt, modelsrc, types)
     lagged <- rbind(lagged, attr(copies, "lagged"))
     if (length(copies) == 0L) {
       tl <- lav_parse_txtloc(modelsrc, stmt$elem_pos[1L])
@@ -144,8 +144,7 @@ lav_lag_name <- function(var, lag) {
 
 # expand one statement (a token list without line breaks) into a list of
 # token lists, one per combination of index values
-lav_expand_index_statement <- function(stmt, modelsrc, types,
-                                       long_lags = FALSE) {
+lav_expand_index_statement <- function(stmt, modelsrc, types) {
   ntok <- length(stmt$elem_type)
   skiptoks <- lav_skip_tokens(stmt, types)
   txt <- stmt$elem_text
@@ -221,7 +220,7 @@ lav_expand_index_statement <- function(stmt, modelsrc, types,
   # 2. the bindings, in order of appearance
   bind_flag <- vapply(groups, function(g) g$binding, logical(1L))
   bindings <- groups[bind_flag]
-  if (length(bindings) == 0L && long_lags) {
+  if (length(bindings) == 0L) {
     return(lav_expand_index_long(stmt, groups, in_bracket, modelsrc, types))
   }
   if (length(bindings) == 0L) {

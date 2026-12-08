@@ -143,8 +143,7 @@ lavaan <- function(
   flat_model <- lav_step01_ovnames_initflat(
     slot_par_table   = slot_par_table,
     model            = model,
-    dotdotdot_parser = useparser,
-    long_lags        = !is.null(panel)
+    dotdotdot_parser = useparser
   )
   # a level block labeled with the name of the cluster variable is the
   # between level, even if it comes first in the model syntax
