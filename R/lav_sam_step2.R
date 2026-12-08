@@ -211,7 +211,8 @@ lav_sam_step2 <- function(step1 = NULL, fit = NULL,
       # Gamma.eta in these settings)
       fix_exo_unit_var = !lavoptions_pa$conditional.x &&
         length(unlist(lavpta$vnames$lv.interaction)) == 0L,
-      meanstructure = lavoptions_pa$meanstructure
+      meanstructure = lavoptions_pa$meanstructure,
+      lv_struc_only = step1$lv_split$struc_only
     )
 
     # any 'extra' parameters: not (free) in PT, but free in PTS (user == 3)
@@ -258,7 +259,8 @@ lav_sam_step2 <- function(step1 = NULL, fit = NULL,
 
     reg_idx <- lav_pt_subset_sm(
       pt_1 = pt_1,
-      idx_only = TRUE
+      idx_only = TRUE,
+      lv_struc_only = step1$lv_split$struc_only
     )
 
     # remove 'exogenous' factor variances (if any) from reg.idx: the

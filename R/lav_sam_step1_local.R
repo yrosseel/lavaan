@@ -105,6 +105,18 @@ lav_sam_step1_local <- function(step1 = NULL, fit = NULL, y = NULL,
   if (length(unlist(lavpta$vnames$lv.ind)) > 0L) {
     lv_higherorder_flag <- TRUE
   }
+  # higher-order factors: the latent variables that are NOT part of
+  # VETA/EETA (per block):
+  # - classic treatment: the lower-order factors (they are absorbed in the
+  #   measurement block of their higher-order factor)
+  # - split treatment (see lav_sam_lv_split()): the (structural-only)
+  #   higher-order factors
+  lv_split_flag <- isTRUE(step1$lv_split$flag)
+  if (lv_split_flag) {
+    lv_drop <- step1$lv_split$struc_only
+  } else {
+    lv_drop <- lavpta$vnames$lv.ind
+  }
   # composites (<~): see lav_sam_comp_mm()
   lv_composite_flag <- length(unlist(lavpta$vnames$lv.composite)) > 0L
   if (lv_composite_flag && lv_interaction_flag) {
@@ -224,7 +236,12 @@ lav_sam_step1_local <- function(step1 = NULL, fit = NULL, y = NULL,
     lv_names <- fit@Model@dimNames[[lambda_idx[b]]][[2L]]
 
     # handle higher-order factors here
-    if (length(lavpta$vidx$lv.ind[[b]]) > 0L) {
+    if (lv_split_flag && length(lv_drop[[b]]) > 0L) {
+      # split treatment: the higher-order factors are not part of the
+      # measurement model; just remove their (empty) columns from LAMBDA
+      mm_lambda[[b]] <-
+        mm_lambda[[b]][, !lv_names %in% lv_drop[[b]], drop = FALSE]
+    } else if (length(lavpta$vidx$lv.ind[[b]]) > 0L) {
       lv_ind_names <- lavpta$vnames$lv.ind[[b]]
       lv_target <- lv_names[!lv_names %in% lv_ind_names]
 
@@ -251,8 +268,8 @@ lav_sam_step1_local <- function(step1 = NULL, fit = NULL, y = NULL,
     # check if LAMBDA has full column rank
     this_lambda <- mm_lambda[[b]]
     if (length(lavpta$vidx$lv.interaction[[b]]) > 0L) {
-      if (length(lavpta$vidx$lv.ind[[b]]) > 0L) {
-        rm_idx <- c(match(lavpta$vnames$lv.ind[[b]], lv_names),
+      if (length(lv_drop[[b]]) > 0L) {
+        rm_idx <- c(match(lv_drop[[b]], lv_names),
                     match(lavpta$vnames$lv.interaction[[b]], lv_names))
         this_lambda <- this_lambda[, -rm_idx, drop = FALSE]
       } else {
@@ -349,8 +366,9 @@ lav_sam_step1_local <- function(step1 = NULL, fit = NULL, y = NULL,
     rm_idx <- integer(0L)
 
     # higher-order? remove lower-order factors
-    if (lv_higherorder_flag && length(lavpta$vnames$lv.ind[[b]]) > 0L) {
-      rm_idx <- c(rm_idx, match(lavpta$vnames$lv.ind[[b]], lv_names_b))
+    # (split treatment: remove the higher-order factors instead)
+    if (lv_higherorder_flag && length(lv_drop[[b]]) > 0L) {
+      rm_idx <- c(rm_idx, match(lv_drop[[b]], lv_names_b))
     }
 
     # interaction terms? remove them for VETA
@@ -1084,13 +1102,17 @@ lav_sam_gamma_eta_g <- function(fit = NULL, jac_g = NULL, g = 1L,
 # ceq.simple, where across-group equality-constrained parameters share a
 # constrained free number but are distinct rows of P / step1.free.idx).
 lav_sam_meas_keep_idx <- function(pt_1, ov_names, lavmodel, lv_ind,
-                                  meanstructure, dedup_key = NULL) {
+                                  meanstructure, dedup_key = NULL,
+                                  lv_struc_only = character(0L)) {
   if (is.null(dedup_key)) {
     dedup_key <- pt_1$free
   }
   dup <- duplicated(dedup_key)
   # (including the weights of the composites)
-  lambda_idx <- which(pt_1$op %in% c("=~", "<~") & pt_1$free > 0L & !dup)
+  # (but not the factor loadings of the structural-only higher-order
+  #  factors: they are structural parameters, see lav_sam_lv_split())
+  lambda_idx <- which(pt_1$op %in% c("=~", "<~") & pt_1$free > 0L & !dup &
+                      !pt_1$lhs %in% lv_struc_only)
   theta_idx  <- which(pt_1$op == "~~" & pt_1$free > 0L & !dup &
                       pt_1$lhs %in% ov_names & pt_1$rhs %in% ov_names)
   nu_idx <- integer(0L)
@@ -1722,9 +1744,11 @@ lav_sam_step1_local_jac <- function(step1 = NULL, fit = NULL, p_only = FALSE,
   pt_1 <- step1$PT
   # only ov.names that are actually used in the measurement models
   ov_names <- unique(unlist(lapply(step1$MM.FIT, lav_object_vnames, "ov")))
-  lv_ind <- unlist(lavpta$vnames$lv.ind)
+  lv_ind <- lav_sam_lv_ind(step1, lavpta)
+  lv_struc_only <- as.character(unlist(step1$lv_split$struc_only))
   keep_idx <- lav_sam_meas_keep_idx(pt_1, ov_names, lavmodel, lv_ind,
-                                    lavmodel@meanstructure)
+                                    lavmodel@meanstructure,
+                                    lv_struc_only = lv_struc_only)
   if (p_only) {
     # the rows of P are in ascending free-parameter order; return the
     # free indices, so the caller can align them with step1.free.idx
@@ -1736,7 +1760,8 @@ lav_sam_step1_local_jac <- function(step1 = NULL, fit = NULL, p_only = FALSE,
     # as in the multigroup (_mg) path.
     p_keep_idx <- lav_sam_meas_keep_idx(pt_1, ov_names, lavmodel, lv_ind,
                                         lavmodel@meanstructure,
-                                        dedup_key = step1$PT.free)
+                                        dedup_key = step1$PT.free,
+                                        lv_struc_only = lv_struc_only)
     jaca <- jaca[p_keep_idx, , drop = FALSE]
     attr(jaca, "free.idx") <- step1$PT.free[p_keep_idx]
     return(jaca)
@@ -2149,9 +2174,10 @@ lav_sam_gamma_eta_2l <- function(step1 = NULL, fit = NULL) {
   # keep only the free 'measurement' parameters
   pt_1 <- step1$PT
   ov_names <- unique(unlist(lapply(step1$MM.FIT, lav_object_vnames, "ov")))
-  lv_ind <- unlist(fit@pta$vnames$lv.ind)
+  lv_ind <- lav_sam_lv_ind(step1, fit@pta)
   keep_idx <- lav_sam_meas_keep_idx(pt_1, ov_names, lavmodel, lv_ind,
-                                    meanstructure)
+    meanstructure,
+    lv_struc_only = as.character(unlist(step1$lv_split$struc_only)))
   jaca <- jaca[keep_idx, , drop = FALSE]
 
   # per level: JAC_b = (JACc_b %*% JACa) + JACb_b
@@ -2482,9 +2508,11 @@ lav_sam_step1_local_jac_mg <- function(step1 = NULL, fit = NULL,
   # keep only the free 'measurement' parameters
   pt_1 <- step1$PT
   ov_names <- unique(unlist(lapply(step1$MM.FIT, lav_object_vnames, "ov")))
-  lv_ind <- unlist(lavpta$vnames$lv.ind)
+  lv_ind <- lav_sam_lv_ind(step1, lavpta)
+  lv_struc_only <- as.character(unlist(step1$lv_split$struc_only))
   keep_idx <- lav_sam_meas_keep_idx(pt_1, ov_names, lavmodel, lv_ind,
-                                    meanstructure)
+                                    meanstructure,
+                                    lv_struc_only = lv_struc_only)
 
   if (p_only) {
     # twostep.robust: we only need the 'P' matrix = influence of the
@@ -2504,7 +2532,8 @@ lav_sam_step1_local_jac_mg <- function(step1 = NULL, fit = NULL,
     # the two numberings coincide, so p_keep_idx == keep_idx.)
     p_keep_idx <- if (lavmodel@ceq.simple.only) {
       lav_sam_meas_keep_idx(pt_1, ov_names, lavmodel, lv_ind, meanstructure,
-                            dedup_key = step1$PT.free)
+                            dedup_key = step1$PT.free,
+                            lv_struc_only = lv_struc_only)
     } else {
       keep_idx
     }

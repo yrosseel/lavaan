@@ -811,7 +811,8 @@ sam <- function(model = NULL,
                     fixed_x = FALSE,
                     conditional_x = fit@Options$conditional.x,
                     free_fixed_var = TRUE,
-                    meanstructure = fit@Options$meanstructure)
+                    meanstructure = fit@Options$meanstructure,
+                    lv_struc_only = step1$lv_split$struc_only)
       struc_vars <- unique(c(struc_pt$lhs, struc_pt$rhs))
       which(colnames(step1$VETA[[1]]) %in% struc_vars)
     }, error = function(e) integer(0L))

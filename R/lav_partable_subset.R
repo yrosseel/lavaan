@@ -24,7 +24,19 @@ lav_pt_subset_mm <- function(pt_1 = NULL,
                              add_idx = FALSE,
                              idx_only = FALSE,
                              add_exo_reg = FALSE,
-                             ov_names_x = NULL) {
+                             ov_names_x = NULL,
+                             lv_split_flag = FALSE,
+                             lv_mean_free = NULL) {
+  # lv_split_flag = TRUE: split treatment of higher-order factors (see
+  # lav_sam_lv_split()): lv_names only contains latent variables with
+  # observed indicators; if they are lower-order factors, their
+  # (co)variances in pt_1 are residual (co)variances, and belong to the
+  # structural part: they are replaced by free (user = 3) total
+  # (co)variances; the same holds for their (residual) intercepts: they
+  # are replaced by (user = 3) means, which are free for the factors in
+  # lv_mean_free (a list per block), and fixed to zero otherwise
+  meanstructure_flag <- any(pt_1$op == "~1")
+
   # PT
   pt_1 <- as.data.frame(pt_1, stringsAsFactors = FALSE)
 
@@ -54,7 +66,7 @@ lav_pt_subset_mm <- function(pt_1 = NULL,
   # if lv.names contains a higher-order latent variable,
   # add its (latent) indicators
   for (g in 1:nblocks) {
-    if (length(lavpta$vnames$lv.ind[[g]]) == 0L) {
+    if (length(lavpta$vnames$lv.ind[[g]]) == 0L || lv_split_flag) {
       next
     }
     # ALL lv names
@@ -120,6 +132,12 @@ lav_pt_subset_mm <- function(pt_1 = NULL,
       pt_1$lhs %in% lv_names[[g]] &
       pt_1$rhs %in% lv_names[[g]] &
       pt_1$block == block_values[g])
+    if (lv_split_flag) {
+      # not the residual (co)variances of the lower-order factors
+      lv_ind_g <- lavpta$vnames$lv.ind[[g]]
+      lv_var_idx <- lv_var_idx[!(pt_1$lhs[lv_var_idx] %in% lv_ind_g |
+                                 pt_1$rhs[lv_var_idx] %in% lv_ind_g)]
+    }
     keep_idx <- c(keep_idx, lv_var_idx)
 
     # intercepts indicators
@@ -132,6 +150,11 @@ lav_pt_subset_mm <- function(pt_1 = NULL,
     lv_int_idx <- which(pt_1$op == "~1" &
       pt_1$lhs %in% lv_names[[g]] &
       pt_1$block == block_values[g])
+    if (lv_split_flag) {
+      # not the (residual) intercepts of the lower-order factors
+      lv_int_idx <-
+        lv_int_idx[!pt_1$lhs[lv_int_idx] %in% lavpta$vnames$lv.ind[[g]]]
+    }
     keep_idx <- c(keep_idx, lv_int_idx)
 
     # thresholds
@@ -249,7 +272,60 @@ lav_pt_subset_mm <- function(pt_1 = NULL,
   # TODO
 
   # add covariances among latent variables?
-  if (add_lv_cov) {
+  if (lv_split_flag) {
+    # the lower-order factors always get free (total) variances and
+    # covariances (the latter also with the other latent variables of the
+    # measurement block)
+    lv_names_cov <- lv_names
+    if (!add_lv_cov) {
+      lv_names_cov <- lapply(seq_len(nblocks), function(g) {
+        if (any(lv_names[[g]] %in% lavpta$vnames$lv.ind[[g]])) {
+          lv_names[[g]]
+        } else {
+          character(0L)
+        }
+      })
+    }
+    pt_1 <- lav_pt_add_lv_cov(
+      pt_1 = pt_1,
+      lv_names = lv_names_cov,
+      lv_split_flag = TRUE,
+      lv_ind = lavpta$vnames$lv.ind
+    )
+    # and their means
+    if (meanstructure_flag) {
+      for (g in seq_len(nblocks)) {
+        for (lv in lv_names[[g]][lv_names[[g]] %in%
+                                 lavpta$vnames$lv.ind[[g]]]) {
+          free_flag <- lv %in% lv_mean_free[[g]]
+          add <- list(
+            lhs = lv,
+            op = "~1",
+            rhs = "",
+            user = 3L,
+            free = if (free_flag) max(pt_1$free) + 1L else 0L,
+            block = g
+          )
+          if (!is.null(pt_1$ustart)) {
+            add$ustart <- if (free_flag) as.numeric(NA) else 0
+          }
+          if (!is.null(pt_1$group)) {
+            add$group <- unique(pt_1$block[pt_1$block == g])
+          }
+          if (!is.null(pt_1$level)) {
+            add$level <- unique(pt_1$level[pt_1$block == g])
+          }
+          if (!is.null(pt_1$lower)) {
+            add$lower <- if (free_flag) as.numeric(-Inf) else 0
+          }
+          if (!is.null(pt_1$upper)) {
+            add$upper <- if (free_flag) as.numeric(+Inf) else 0
+          }
+          pt_1 <- lav_pt_add(pt_1, add = add)
+        }
+      }
+    }
+  } else if (add_lv_cov) {
     pt_1 <- lav_pt_add_lv_cov(
       pt_1 = pt_1,
       lv_names = lv_names
@@ -362,7 +438,8 @@ lav_pt_add_exo_reg <- function(pt_1, lv_names = NULL, ov_names_x = NULL) {
 }
 
 # NOTE: only within same level
-lav_pt_add_lv_cov <- function(pt_1, lv_names = NULL) {
+lav_pt_add_lv_cov <- function(pt_1, lv_names = NULL, lv_split_flag = FALSE,
+                              lv_ind = NULL) {
   # PT
   if (!is.data.frame(pt_1)) {
     pt_1 <- as.data.frame(pt_1, stringsAsFactors = FALSE)
@@ -400,6 +477,43 @@ lav_pt_add_lv_cov <- function(pt_1, lv_names = NULL) {
         lv_names[[b]] <- lv_names[[b]][-rm_idx]
       }
     } # b
+  }
+
+  # split treatment of higher-order factors (see lav_sam_lv_split()): add
+  # the (free) variances of the lower-order factors (lv_ind)
+  if (lv_split_flag) {
+    for (b in seq_len(nblocks)) {
+      for (lv in lv_names[[b]][lv_names[[b]] %in% lv_ind[[b]]]) {
+        if (any(pt_1$op == "~~" & pt_1$block == block_values[b] &
+                pt_1$lhs == lv & pt_1$rhs == lv)) {
+          next
+        }
+        add <- list(
+          lhs = lv,
+          op = "~~",
+          rhs = lv,
+          user = 3L,
+          free = max(pt_1$free) + 1L,
+          block = b
+        )
+        if (!is.null(pt_1$ustart)) {
+          add$ustart <- as.numeric(NA)
+        }
+        if (!is.null(pt_1$group)) {
+          add$group <- unique(pt_1$block[pt_1$block == b])
+        }
+        if (!is.null(pt_1$level)) {
+          add$level <- unique(pt_1$level[pt_1$block == b])
+        }
+        if (!is.null(pt_1$lower)) {
+          add$lower <- as.numeric(-Inf)
+        }
+        if (!is.null(pt_1$upper)) {
+          add$upper <- as.numeric(+Inf)
+        }
+        pt_1 <- lav_pt_add(pt_1, add = add)
+      }
+    }
   }
 
   # add covariances among latent variables
@@ -464,7 +578,15 @@ lav_pt_subset_sm <- function(pt_1 = NULL,
                                                  conditional_x = FALSE,
                                                  free_fixed_var = FALSE,
                                                  fix_exo_unit_var = FALSE,
-                                                 meanstructure = FALSE) {
+                                                 meanstructure = FALSE,
+                                                 lv_struc_only = NULL) {
+  # lv_struc_only: split treatment of higher-order factors (see
+  # lav_sam_lv_split()): a list (per block) with the names of the
+  # higher-order factors that belong to the structural part only; their
+  # factor loadings are part of the structural model, where the
+  # lower-order factors play the role of the observed variables
+  lv_split_flag <- length(unlist(lv_struc_only)) > 0L
+
   # PT
   pt_1 <- as.data.frame(pt_1, stringsAsFactors = FALSE)
 
@@ -488,6 +610,18 @@ lav_pt_subset_sm <- function(pt_1 = NULL,
   # nblocks
   nblocks <- lavpta$nblocks
   block_values <- lav_pt_block_values(pt_1)
+
+  # split treatment of higher-order factors: the lower-order factors with a
+  # (possibly) nonzero model-implied mean (see lav_sam_lv_split())
+  lv_mean_free <- rep(list(character(0L)), nblocks)
+  if (lv_split_flag && meanstructure) {
+    for (g in seq_len(nblocks)) {
+      lv_mean_free[[g]] <- lav_sam_lv_mean_nonzero(
+        pt_1 = pt_1, block = block_values[g],
+        lv_names = lavpta$vnames$lv.ind[[g]]
+      )
+    }
+  }
 
   # eqs.names
   # eqs_x_names <- lavpta$vnames$eqs.x
@@ -525,10 +659,18 @@ lav_pt_subset_sm <- function(pt_1 = NULL,
     }
     lv_struc <- lv_names[[g]]
     lv_ind <- lavpta$vnames$lv.ind[[g]]
-    if (length(lv_ind) > 0L) {
+    if (length(lv_ind) > 0L && !lv_split_flag) {
       lv_struc <- lv_struc[!lv_struc %in% lv_ind]
     }
     eqs_names <- unique(c(eqs_names, lv_struc))
+
+    # split treatment: the factor loadings of the higher-order factors
+    load_idx <- integer(0L)
+    if (lv_split_flag) {
+      load_idx <- which(pt_1$op == "=~" & pt_1$block == block_values[g] &
+        pt_1$lhs %in% lv_struc_only[[g]] &
+        pt_1$rhs %in% eqs_names)
+    }
     # all.names <- unique(c(
     #   eqs.names,
     #   lavpta$vnames$lv.regular[[g]]
@@ -556,7 +698,7 @@ lav_pt_subset_sm <- function(pt_1 = NULL,
       pt_1$lhs %in% eqs_names)
 
     keep_idx <- c(
-      keep_idx, reg_idx, var_idx, cov_idx, int_idx
+      keep_idx, load_idx, reg_idx, var_idx, cov_idx, int_idx
     )
 
     # defined/constraints
@@ -667,6 +809,33 @@ lav_pt_subset_sm <- function(pt_1 = NULL,
   # if meanstructure, 'free' user=0 intercepts
   if (meanstructure) {
     int_idx <- which(pt_1$op == "~1" & pt_1$user == 0L & pt_1$free == 0L)
+    if (lv_split_flag) {
+      # split treatment of higher-order factors: the intercepts of the
+      # lower-order factors, and the means/intercepts of the higher-order
+      # factors, are genuine structural parameters: if they are fixed (to
+      # zero) in the full model, they stay fixed
+      int_idx <- int_idx[!pt_1$lhs[int_idx] %in%
+        c(unlist(lavpta$vnames$lv.ind), unlist(lv_struc_only))]
+      # the lower-order factors with a model-implied mean that is zero by
+      # construction: their mean is fixed to zero in the measurement block
+      # too; the corresponding 'sample statistic' (the estimated latent
+      # mean) is zero by construction, and does not count as a sample
+      # statistic: it is marked in the 'unit_var' column (see
+      # lav_pt_ndat())
+      zero_key <- unlist(lapply(seq_len(nblocks), function(g) {
+        nm <- lavpta$vnames$lv.ind[[g]]
+        nm <- nm[!nm %in% lv_mean_free[[g]]]
+        if (length(nm) > 0L) paste(block_values[g], nm) else character(0L)
+      }))
+      zero_idx <- which(pt_1$op == "~1" & pt_1$free == 0L &
+                        paste(pt_1$block, pt_1$lhs) %in% zero_key)
+      if (length(zero_idx) > 0L) {
+        if (is.null(pt_1$unit_var)) {
+          pt_1$unit_var <- integer(nrow(pt_1))
+        }
+        pt_1$unit_var[zero_idx] <- 1L
+      }
+    }
     if (conditional_x) {
       # the moments of the exogenous covariates are not modeled under
       # conditional.x: keep their intercepts fixed (exo)
@@ -829,7 +998,9 @@ lav_pt_subset_sm <- function(pt_1 = NULL,
       unit_var_idx <- fixed_var_idx[!endo_flag]
       fixed_var_idx <- fixed_var_idx[endo_flag]
       if (length(unit_var_idx) > 0L) {
-        pt_1$unit_var <- integer(nrow(pt_1))
+        if (is.null(pt_1$unit_var)) {
+          pt_1$unit_var <- integer(nrow(pt_1))
+        }
         pt_1$unit_var[unit_var_idx] <- 1L
       }
     }

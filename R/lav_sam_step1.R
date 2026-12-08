@@ -118,9 +118,17 @@ lav_sam_step1 <- function(cmd = "sem", mm_list = NULL, mm_args = list(),
   }
 
   # check for higher-order factors (supported since 0.6-20):
-  # remove the lower-order factors from lv_names
-  lv_ind_names <- unique(unlist(fit@pta$vnames$lv.ind))
-  if (length(lv_ind_names) > 0L) {
+  # - classic treatment: the lower-order factors belong to the measurement
+  #   block of their higher-order factor: remove them from lv_names
+  # - split treatment (see lav_sam_lv_split()): the lower-order factors
+  #   define the measurement blocks, and the higher-order factors are
+  #   handled in step 2: remove the higher-order factors from lv_names
+  lv_split <- lav_sam_lv_split(fit = fit, mm_list = mm_list,
+                               sam_method = sam_method)
+  lv_ind_names <- unique(unlist(lv_split$lv_ind))
+  if (lv_split$flag) {
+    lv_names <- lv_names[!lv_names %in% unlist(lv_split$struc_only)]
+  } else if (length(lv_ind_names) > 0L) {
     lv_names <- lv_names[!lv_names %in% lv_ind_names]
   }
 
@@ -133,16 +141,6 @@ lav_sam_step1 <- function(cmd = "sem", mm_list = NULL, mm_args = list(),
       if (!all(unlist(mm_list[[b]]) %in% lv_names)) {
         tmp <- unlist(mm_list[[b]])
         bad_names <- tmp[!tmp %in% lv_names]
-        # lower-order factors of a higher-order model?
-        lower_names <- bad_names[bad_names %in% lv_ind_names]
-        if (length(lower_names) > 0L) {
-          lav_msg_stop(gettextf(
-            "mm_list contains lower-order factor(s): %s. In a higher-order
-             model, the lower-order factors belong to the measurement block
-             of their higher-order factor(s), and mm_list should only
-             contain the names of the higher-order factors.",
-            lav_msg_view(lower_names, "none")))
-        }
         lav_msg_stop(gettext("mm_list contains unknown latent variable(s):"),
           lav_msg_view(bad_names, "none"))
       }
@@ -158,7 +156,8 @@ lav_sam_step1 <- function(cmd = "sem", mm_list = NULL, mm_args = list(),
       }
     }
   } else {
-    mm_list_per_block <- lav_sam_get_mmlist(fit) # we get a list PER BLOCK
+    # we get a list PER BLOCK
+    mm_list_per_block <- lav_sam_get_mmlist(fit, lv_split = lv_split)
     if (fit@Data@nlevels > 1L) {
       # multilevel: join the within and between clusters that share
       # observed indicators into a single (two-level) measurement block
@@ -166,6 +165,14 @@ lav_sam_step1 <- function(cmd = "sem", mm_list = NULL, mm_args = list(),
     } else {
       # for now, we only keep the first block
       mm_list <- mm_list_per_block[[1]]
+      # split treatment of higher-order factors: join the measurement
+      # blocks that are connected by constraints (eg equal factor loadings
+      # and intercepts over time)
+      if (lv_split$flag) {
+        mm_list <- lav_sam_mmlist_merge_con(
+          fit = fit, mm_list = mm_list, lv_split = lv_split
+        )
+      }
     }
     n_mmblocks <- length(mm_list)
   }
@@ -273,6 +280,8 @@ lav_sam_step1 <- function(cmd = "sem", mm_list = NULL, mm_args = list(),
       add_lv_cov = add_lv_cov,
       add_idx = TRUE,
       lv_names = mm_list[[mm]],
+      lv_split_flag = lv_split$flag,
+      lv_mean_free = lv_split$mean_free,
       add_exo_reg = slot_options_mm$conditional.x,
       ov_names_x = fit@pta$vnames$ov.x
     )
@@ -507,7 +516,8 @@ lav_sam_step1 <- function(cmd = "sem", mm_list = NULL, mm_args = list(),
     block.mm.idx = block_mm_idx,
     block.ptm.idx = block_ptm_idx,
     PT.free = pt_free,
-    mm.list = mm_list, PT = pt_1
+    mm.list = mm_list, PT = pt_1,
+    lv_split = lv_split
   )
 
   step1

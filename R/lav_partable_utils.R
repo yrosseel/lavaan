@@ -288,10 +288,14 @@ lav_pt_ndat <- function(partable) {
     # statistic is one by construction (the 'unit_var' column; used by
     # sam() for the standardized exogenous latent variables of the
     # structural part, see lav_pt_subset_sm()): they remove a sample
-    # statistic
+    # statistic; the same holds for the intercepts that are fixed to zero,
+    # where the corresponding sample statistic (a mean) is zero by
+    # construction (the lower-order factors of a higher-order model, when
+    # they define the measurement blocks of sam())
     if (!is.null(partable$unit_var)) {
       ndat[b] <- ndat[b] - sum(partable$block == b &
-        partable$op == "~~" & partable$lhs == partable$rhs &
+        ((partable$op == "~~" & partable$lhs == partable$rhs) |
+         partable$op == "~1") &
         partable$free == 0L & partable$unit_var == 1L)
     }
 

@@ -2093,7 +2093,279 @@ lav_sam_get_cov_ybar <- function(fit = NULL, local_options = list(
 # - unlinked factors become a singleton
 # - linked factor are joined into a single measurement block
 #   based: cross-loadings, or correlated residuals between item errors
-lav_sam_get_mmlist <- function(lavobject) {
+# higher-order factors: which latent variables belong to the measurement
+# part, and which ones to the structural part?
+#
+# - classic treatment (flag = FALSE): a higher-order factor and its
+#   lower-order factors form a single measurement block; only the
+#   (co)variances of the higher-order factors are structural parameters
+# - split treatment (flag = TRUE, new in 0.7-4): the factors with observed
+#   indicators define the measurement blocks; the higher-order factors (all
+#   their indicators are latent) are 'structural-only': their loadings, the
+#   residual (co)variances of the lower-order factors, ... are estimated in
+#   step 2, where the lower-order factors play the role of the observed
+#   variables
+#
+# the split treatment is used if (1) mm_list contains (the names of)
+# lower-order factors, or (2) a lower-order factor is an indicator of more
+# than one higher-order factor (eg a random-intercept decomposition), or
+# it is involved in a regression itself
+#
+# returns a list: flag, struc_only (a list per block: the structural-only
+# latent variables), lv_ind (a list per block: the lower-order factors that
+# are -- still -- handled as part of a higher-order measurement block;
+# empty if flag = TRUE)
+lav_sam_lv_split <- function(fit = NULL, mm_list = NULL,
+                             sam_method = "local") {
+  lavpta <- fit@pta
+  pt_1 <- fit@ParTable
+  nblocks <- lavpta$nblocks
+  block_values <- lav_pt_block_values(pt_1)
+
+  out <- list(flag = FALSE,
+              struc_only = rep(list(character(0L)), nblocks),
+              lv_ind = lavpta$vnames$lv.ind)
+  lv_ind_names <- unique(unlist(lavpta$vnames$lv.ind))
+  if (length(lv_ind_names) == 0L) {
+    return(out)
+  }
+
+  # trigger 1: mm_list contains lower-order factors
+  trigger_mm <- any(unlist(mm_list) %in% lv_ind_names)
+
+  # trigger 2: a lower-order factor has more than one 'parent'
+  trigger_multi <- FALSE
+  struc_only <- rep(list(character(0L)), nblocks)
+  for (b in seq_len(nblocks)) {
+    lv_b <- lavpta$vnames$lv.regular[[b]]
+    load_idx <- which(pt_1$op == "=~" & pt_1$block == block_values[b] &
+                      pt_1$lhs %in% lv_b & pt_1$rhs %in% lv_b)
+    struc_only[[b]] <- unique(pt_1$lhs[load_idx])
+    n_parents <- table(pt_1$rhs[load_idx[!duplicated(
+      paste(pt_1$lhs[load_idx], pt_1$rhs[load_idx]))]])
+    if (any(n_parents > 1L)) {
+      trigger_multi <- TRUE
+    }
+    # (or it is involved in a regression itself: it is then a variable of
+    #  the structural part, and cannot be absorbed in a measurement block)
+    reg_idx <- which(pt_1$op == "~" & pt_1$block == block_values[b])
+    if (any(lavpta$vnames$lv.ind[[b]] %in%
+            c(pt_1$lhs[reg_idx], pt_1$rhs[reg_idx]))) {
+      trigger_multi <- TRUE
+    }
+  }
+  if (!trigger_mm && !trigger_multi) {
+    return(out)
+  }
+
+  # split treatment: what is (not yet) supported?
+  intro <- gettext(
+    "the lower-order factors of this higher-order model define the
+     measurement blocks (they were used in mm_list, they are indicators of
+     more than one higher-order factor, or they are involved in a
+     regression);")
+  if (!sam_method %in% c("local", "global")) {
+    lav_msg_stop(intro, gettextf(
+      "sam_method = \"%s\" is not available (yet) in this setting.",
+      sam_method))
+  }
+  if (fit@Options$std.lv) {
+    lav_msg_stop(intro, gettext(
+      "std.lv = TRUE is not available (yet) in this setting: the metric of
+       the lower-order factors must be set by fixing a factor loading."))
+  }
+  if (length(unlist(lavpta$vnames$lv.interaction)) > 0L) {
+    lav_msg_stop(intro, gettext(
+      "latent interaction terms are not available (yet) in this setting."))
+  }
+  if (length(unlist(lavpta$vnames$lv.composite)) > 0L) {
+    lav_msg_stop(intro, gettext(
+      "composites are not available (yet) in this setting."))
+  }
+  if (fit@Model@categorical || fit@Model@correlation) {
+    lav_msg_stop(intro, gettext(
+      "categorical data (or correlation structures) are not available
+       (yet) in this setting."))
+  }
+  if (fit@Data@nlevels > 1L) {
+    lav_msg_stop(intro, gettext(
+      "multilevel data is not available (yet) in this setting."))
+  }
+  if (fit@Model@conditional.x) {
+    lav_msg_stop(intro, gettext(
+      "conditional.x = TRUE is not available (yet) in this setting."))
+  }
+  for (b in seq_len(nblocks)) {
+    # a structural-only factor should not have observed indicators
+    ind_idx <- which(pt_1$op == "=~" & pt_1$block == block_values[b] &
+                     pt_1$lhs %in% struc_only[[b]] &
+                     !pt_1$rhs %in% lavpta$vnames$lv.regular[[b]])
+    if (length(ind_idx) > 0L) {
+      lav_msg_stop(intro, gettextf(
+        "in this setting, the indicators of a higher-order factor must all
+         be latent variables, but the following higher-order factor(s)
+         have observed indicators too: %s.",
+        lav_msg_view(unique(pt_1$lhs[ind_idx]), "none")))
+    }
+  }
+  bad_names <- unlist(mm_list)[unlist(mm_list) %in% unlist(struc_only)]
+  if (length(bad_names) > 0L) {
+    lav_msg_stop(intro, gettextf(
+      "mm_list should then only contain the names of the latent variables
+       with observed indicators, and not the higher-order factor(s): %s.",
+      lav_msg_view(unique(bad_names), "none")))
+  }
+
+  out$flag <- TRUE
+  out$struc_only <- struc_only
+  out$lv_ind <- rep(list(character(0L)), nblocks)
+
+  # mean structure: in the full model, the intercept of a lower-order factor
+  # is a residual intercept (a structural parameter), while its (total)
+  # mean is a function of the means/intercepts of the factors 'above' it.
+  # In its measurement block, the mean of a lower-order factor is a free
+  # parameter, unless the full model implies that this mean is zero
+  # (eg all the latent means/intercepts are fixed to zero, the default)
+  out$mean_free <- rep(list(character(0L)), nblocks)
+  if (fit@Model@meanstructure) {
+    for (b in seq_len(nblocks)) {
+      out$mean_free[[b]] <- lav_sam_lv_mean_nonzero(
+        pt_1 = pt_1, block = block_values[b],
+        lv_names = lavpta$vnames$lv.ind[[b]]
+      )
+    }
+  }
+  out
+}
+
+# which of the variables in lv_names have a model-implied mean that is not
+# zero by construction? A variable has a (possibly) nonzero mean if its own
+# intercept is free (or fixed to a nonzero value), or if it can be reached
+# -- via (nonzero) factor loadings and regression coefficients -- from a
+# variable with a (possibly) nonzero intercept/mean
+lav_sam_lv_mean_nonzero <- function(pt_1 = NULL, block = 1L,
+                                    lv_names = character(0L)) {
+  if (length(lv_names) == 0L) {
+    return(character(0L))
+  }
+  in_block <- pt_1$block == block
+  # is a parameter (possibly) nonzero?
+  value <- pt_1$ustart
+  if (!is.null(pt_1$est)) {
+    value[is.na(value)] <- pt_1$est[is.na(value)]
+  }
+  nonzero <- pt_1$free > 0L | is.na(value) | value != 0
+  if (!is.null(pt_1$exo)) {
+    nonzero <- nonzero | pt_1$exo == 1L
+  }
+
+  # sources: variables with a (possibly) nonzero intercept
+  int_idx <- which(in_block & pt_1$op == "~1" & nonzero)
+  reached <- unique(pt_1$lhs[int_idx])
+  # observed variables without an intercept in the parameter table
+  # (eg fixed.x covariates) have a nonzero mean too
+  all_names <- unique(c(pt_1$lhs[in_block & pt_1$op %in% c("=~", "~")],
+                        pt_1$rhs[in_block & pt_1$op %in% c("=~", "~")]))
+  no_int <- all_names[!all_names %in% pt_1$lhs[in_block & pt_1$op == "~1"]]
+  lv_all <- unique(pt_1$lhs[in_block & pt_1$op == "=~"])
+  reached <- unique(c(reached, no_int[!no_int %in% lv_all]))
+
+  # edges: from -> to
+  load_idx <- which(in_block & pt_1$op == "=~" & nonzero)
+  reg_idx <- which(in_block & pt_1$op == "~" & nonzero)
+  from <- c(pt_1$lhs[load_idx], pt_1$rhs[reg_idx])
+  to <- c(pt_1$rhs[load_idx], pt_1$lhs[reg_idx])
+
+  repeat {
+    new <- unique(to[from %in% reached])
+    new <- new[!new %in% reached]
+    if (length(new) == 0L) {
+      break
+    }
+    reached <- c(reached, new)
+  }
+
+  lv_names[lv_names %in% reached]
+}
+
+# merge the measurement blocks that are connected by equality (or
+# inequality) constraints on their measurement parameters (eg equal factor
+# loadings and intercepts over time): these constraints can only be
+# imposed if the blocks are estimated jointly
+#
+# only used (for now) for the default measurement blocks under the split
+# treatment of higher-order factors (see lav_sam_lv_split()), where the
+# identification of the means of the lower-order factors often relies on
+# these constraints (eg second-order growth models)
+lav_sam_mmlist_merge_con <- function(fit = NULL, mm_list = NULL,
+                                     lv_split = NULL) {
+  n_mm <- length(mm_list)
+  if (n_mm < 2L) {
+    return(mm_list)
+  }
+  pt_1 <- fit@ParTable
+  con_ops <- c("==", "<", ">", ":=")
+
+  # the parameter rows of each measurement block
+  rows <- lapply(mm_list, function(lv_names) {
+    idx <- lav_pt_subset_mm(
+      pt_1 = pt_1, lv_names = lv_names, idx_only = TRUE,
+      lv_split_flag = isTRUE(lv_split$flag)
+    )
+    idx[!pt_1$op[idx] %in% con_ops]
+  })
+  block_of_row <- integer(length(pt_1$lhs))
+  for (k in seq_len(n_mm)) {
+    block_of_row[rows[[k]]] <- k
+  }
+
+  # adjacency matrix
+  adj <- diag(n_mm)
+  link <- function(blocks) {
+    blocks <- unique(blocks[blocks > 0L])
+    if (length(blocks) > 1L) {
+      adj[blocks, blocks] <<- 1
+    }
+  }
+  # 1. explicit (in)equality constraints
+  for (i in which(pt_1$op %in% c("==", "<", ">"))) {
+    labels <- unique(c(
+      all.vars(as.formula(paste("~", pt_1$lhs[i]))),
+      all.vars(as.formula(paste("~", pt_1$rhs[i])))
+    ))
+    par_idx <- which((pt_1$plabel %in% labels | pt_1$label %in% labels) &
+                     !pt_1$op %in% con_ops)
+    link(block_of_row[par_idx])
+  }
+  # 2. simple equality constraints (ceq.simple): shared free index
+  free_dup <- unique(pt_1$free[pt_1$free > 0L & duplicated(pt_1$free)])
+  for (f in free_dup) {
+    link(block_of_row[which(pt_1$free == f)])
+  }
+
+  membership <- lav_graph_get_connected_nodes(adj)
+  if (length(unique(membership)) == n_mm) {
+    return(mm_list)
+  }
+  out <- lapply(unique(membership), function(m) {
+    unname(unlist(mm_list[membership == m]))
+  })
+  names(out) <- paste("block", seq_along(out), sep = "")
+  out
+}
+
+# the lower-order factors that are handled as part of a higher-order
+# measurement block (none under the split treatment, where the higher-order
+# loadings and the (co)variances of the lower-order factors are structural
+# parameters)
+lav_sam_lv_ind <- function(step1 = NULL, lavpta = NULL) {
+  if (isTRUE(step1$lv_split$flag)) {
+    return(character(0L))
+  }
+  unlist(lavpta$vnames$lv.ind)
+}
+
+lav_sam_get_mmlist <- function(lavobject, lv_split = NULL) {
 
   lavmodel <- lavobject@Model
   lavpta <- lavobject@pta
@@ -2122,7 +2394,14 @@ lav_sam_get_mmlist <- function(lavobject) {
     # - all lv.ind variables
     # - all higher-order latent variables
     # - all dummy lv's
-    rm_idx <- c(match(lavpta$vnames$lv.ind[[b]], lv_names),
+    # (split treatment of higher-order factors: the structural-only
+    #  factors are removed instead, see lav_sam_lv_split())
+    if (!is.null(lv_split) && lv_split$flag) {
+      rm_ho <- lv_split$struc_only[[b]]
+    } else {
+      rm_ho <- lavpta$vnames$lv.ind[[b]]
+    }
+    rm_idx <- c(match(rm_ho, lv_names),
                 match(lavpta$vnames$lv.interaction[[b]], lv_names),
                 which(lv_names %in% ov_names))
     if (length(rm_idx) > 0L) {
