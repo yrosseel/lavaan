@@ -721,8 +721,7 @@ lav_parse_modenv <- function(config, side) {
 
 # -------------------- main parsing function --------------------------------- #
 lav_parse_model_string_open <- function(model_syntax = "",
-                                        as_data_frame = FALSE,
-                                        long_lags = FALSE) {
+                                        as_data_frame = FALSE) {
   # replace 'strange' tildes (in some locales) (new in 0.6-6)
   modelsrc <- gsub(
     pattern = "\u02dc",
@@ -737,7 +736,7 @@ lav_parse_model_string_open <- function(model_syntax = "",
   }
   # parsed-syntax cache: the hash is only a bucket key, the source text is
   # compared on retrieval (issue #636, see lav_syntax_cache_get())
-  cachesrc <- paste0(modelsrc, as_data_frame, if (long_lags) "long")
+  cachesrc <- paste0(modelsrc, as_data_frame)
   hashstring <- paste0("mdl_o_", lav_char2hash(cachesrc))
   cached <- lav_syntax_cache_get(hashstring, cachesrc)
   if (!is.null(cached)) {
@@ -759,7 +758,7 @@ lav_parse_model_string_open <- function(model_syntax = "",
       formula = modellist$elem_formula_number
     ))
   }
-  modellist <- lav_expand_index(modellist, modelsrc, types, long_lags)
+  modellist <- lav_expand_index(modellist, modelsrc, types)
   lagged <- attr(modellist, "lagged") # long panel data: lagged variables
   modellist <- lav_expand_plusplus(modellist, modelsrc, types)
   formulalist <- lav_parse_formulas_open(modellist, modelsrc, types)
