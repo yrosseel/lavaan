@@ -411,8 +411,10 @@ lav_start <- function(start_method = "default",
           lavpartable$op == "~~" &
           lavpartable$group == group_values[g] &
           lavpartable$rhs == f)
+        # (ustart is NA for a fixed-but-moderated (":~") variance)
         if (length(var_f_idx) > 0L &&
           all(lavpartable$free[var_f_idx] == 0) &&
+          !anyNA(lavpartable$ustart[var_f_idx]) &&
           all(lavpartable$ustart[var_f_idx] == 1)) {
           std_lv <- TRUE
         }

@@ -265,6 +265,13 @@ lav_object_backend_results <- function(object, results) {
   lavoptions$optim.method <- "none"
   lavoptions$optim.parscale <- "none"
   lavoptions$optim.force.converged <- TRUE
+  # a single attempt, no random starts: if the imported estimates are
+  # 'unusable' for lavaan (eg, the model-implied covariance matrix is not
+  # positive definite), the retry ladder of step 11 would replace them by
+  # simple starting values (start = "simple"); the estimates of the
+  # backend must be kept as they are, and the post-fit check reports them
+  lavoptions$optim.attempts <- 1L
+  lavoptions$rstarts <- 0L
   lavoptions$start <- "default"
   lavoptions$check.gradient <- FALSE
   lavoptions$check.start <- FALSE
@@ -272,6 +279,9 @@ lav_object_backend_results <- function(object, results) {
   lavoptions$do.fit <- TRUE
   lavoptions$rotation <- "none"
   lavoptions$backend <- "lavaan" # the dry run must not call the backend
+  # the dry run is silent: the post-fit check is done below
+  check_post <- isTRUE(lavoptions$check.post)
+  lavoptions$check.post <- FALSE
   if (dv_flag) {
     lavoptions$test <- "none"
     lavoptions$baseline <- FALSE
@@ -293,6 +303,7 @@ lav_object_backend_results <- function(object, results) {
     verbose = FALSE
   )
   lav_warn(current_warn)
+  fit@Options$check.post <- object@Options$check.post
 
   # 7. fill the slots the pipeline can not compute
   # 7a. parameter table: standard errors (incl. := rows, delta method)
@@ -369,6 +380,11 @@ lav_object_backend_results <- function(object, results) {
 
   # 7f. the call of the object lavaan prepared for the backend
   fit@call <- object@call
+
+  # 8. post-fit check of the imported estimates
+  if (check_post && isTRUE(results$converged)) {
+    lav_object_post_check(fit)
+  }
 
   if (!isTRUE(results$converged)) {
     lav_msg_warn(gettextf(

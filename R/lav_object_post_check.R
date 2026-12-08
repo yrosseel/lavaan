@@ -23,10 +23,32 @@ lav_object_post_check <- function(object) {
     }
   }
 
+  # data-defined (":~") parameters: a moderated ('host') cell has no single
+  # value (it varies across observations); the model matrices only hold a
+  # representative value for these cells. We therefore ignore the host
+  # rows in check 1, and skip checks 2-4 for the blocks where the matrix
+  # that is checked depends on a moderated cell
+  dv_host_idx <- integer(0L)
+  dv_veta <- dv_theta <- dv_psi <- rep(FALSE, nblocks)
+  if (lav_model_dv_flag(lavmodel)) {
+    dv_host_idx <- unlist(lapply(lavmodel@dv.idx, "[[", "pt.idx"))
+    dv_block <- unlist(lapply(lavmodel@dv.idx, "[[", "block"))
+    dv_mat <- unlist(lapply(lavmodel@dv.idx, "[[", "mat"))
+    for (b in seq_len(nblocks)) {
+      mat_b <- dv_mat[dv_block == b]
+      # cov.lv is a function of beta and psi
+      dv_veta[b] <- any(mat_b %in% c("beta", "psi"))
+      # lavTech(, "theta") merges in the psi elements of the dummy lvs
+      dv_theta[b] <- any(mat_b %in% c("theta", "psi"))
+      dv_psi[b] <- any(mat_b == "psi")
+    }
+  }
+
   # 1a. check for negative variances ov
   var_idx <- which(lavpartable$op == "~~" &
     lavpartable$lhs %in% lav_object_vnames(object, "ov") &
     lavpartable$lhs == lavpartable$rhs)
+  var_idx <- setdiff(var_idx, dv_host_idx)
   if (any(is.na(lavpartable$est[var_idx]))) {
     # perhaps estimator = "IV" + stage 1 only
     var_na <- TRUE
@@ -39,6 +61,7 @@ lav_object_post_check <- function(object) {
   var_idx <- which(lavpartable$op == "~~" &
     lavpartable$lhs %in% lav_object_vnames(object, "lv") &
     lavpartable$lhs == lavpartable$rhs)
+  var_idx <- setdiff(var_idx, dv_host_idx)
   if (any(is.na(lavpartable$est[var_idx]))) {
     # perhaps estimator = "IV" + stage 1 only
     var_na <- TRUE
@@ -52,9 +75,10 @@ lav_object_post_check <- function(object) {
   veta_ok <- rep(TRUE, nblocks)
   if (!var_na && var_lv_ok &&
       length(lav_object_vnames(lavpartable, type = "lv.regular")) > 0L) {
-    eta <- lavTech(object, "cov.lv")
+    # (not via lavTech(, "cov.lv"), which is refused for ":~" models)
+    eta <- lav_model_veta(lavmodel = lavmodel, remove_dummy_lv = TRUE)
     for (b in seq_len(nblocks)) {
-      if (nrow(eta[[b]]) == 0L) next
+      if (nrow(eta[[b]]) == 0L || dv_veta[b]) next
       if (!lav_object_post_check_psd(eta[[b]])) {
         lav_msg_warn(gettextf(
           "covariance matrix of latent variables is not positive definite%s;
@@ -72,7 +96,7 @@ lav_object_post_check <- function(object) {
     mm_theta <- lavTech(object, "theta")
     for (b in seq_len(nblocks)) {
       num_idx <- lavmodel@num.idx[[b]]
-      if (length(num_idx) > 0L) {
+      if (length(num_idx) > 0L && !dv_theta[b]) {
         theta <- mm_theta[[b]][num_idx, num_idx, drop = FALSE]
         if (!lav_object_post_check_psd(theta)) {
           lav_msg_warn(gettextf(
@@ -103,6 +127,7 @@ lav_object_post_check <- function(object) {
     psi_idx <- which(names(lavmodel@GLIST) == "psi")
     for (b in seq_len(nblocks)) {
       if (!veta_ok[b] || !theta_ok[b] || b > length(psi_idx)) next
+      if (dv_psi[b]) next
       psi <- lavmodel@GLIST[[psi_idx[b]]]
       if (nrow(psi) == 0L || anyNA(psi)) next
       if (!lav_object_post_check_psd(psi)) {

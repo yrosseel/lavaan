@@ -1099,6 +1099,14 @@ lavParameterEstimates <- function(object,                      # nolint
       lav_partable_check_std_def(tmp_list, est.std = tmp_std)
     }
 
+    # casewise model classes: no (single) R-square
+    if (rsquare && lav_object_casewise_flag(object)) {
+      lav_msg_warn(gettext(
+        "R-square values are not available for casewise-likelihood
+         models (data-defined parameters, random slopes); ignoring the
+         rsquare= argument."))
+      rsquare <- FALSE
+    }
     # rsquare?
     if (rsquare) {
       r2 <- lavTech(object, "rsquare", add.labels = TRUE)
