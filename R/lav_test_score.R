@@ -101,12 +101,54 @@ lavTestScore <- function(object, add = NULL, release = NULL,       # nolint
   object <- lav_object_check_version(object)
   lav_object_casewise_check(object, gettext("score tests"))
 
-  # sam objects: the score test needs the (joint) information/scores, which
-  # a two-step (sam) procedure does not provide (issue #517)
+  # sam objects (issue #517): the score test needs the (joint)
+  # information/scores, which a two-step (sam) procedure does not provide;
+  # but for a local sam model, we can delegate to the stored step-2
+  # structural fit (as modindices() does): the score test then concerns
+  # the structural part only
   if (!is.null(object@internal$sam.method)) {
-    lav_msg_stop(gettext(
-      "lavTestScore() is not available for models fitted with sam();
-       consider modindices() to inspect the structural part."))
+    if (lav_sam_local_flag(object)) {
+      fit_pa <- lav_sam_struc_object(object)
+      if (is.null(fit_pa)) {
+        lav_msg_stop(gettext(
+          "no stored structural fit found: this sam object was created by an
+           older version of lavaan; please rerun sam()."))
+      }
+      lav_msg_note(gettext(
+        "the score test is computed for the structural part only,
+         conditional on the (fixed) measurement model of step 1; only
+         parameters (or equality constraints) of the structural part can be
+         added (or released)."))
+      # the extra parameters should only involve the variables of the
+      # structural part
+      if (!is.null(add) && (is.list(add) || all(nchar(add) > 0L))) {
+        if (is.list(add)) {
+          add_pt <- add
+        } else {
+          add_pt <- lav_model_pt(add, ngroups = fit_pa@Data@ngroups,
+                                 warn = FALSE)
+        }
+        par_idx <- which(!add_pt$op %in% c("==", "<", ">", ":="))
+        add_names <- unique(c(add_pt$lhs[par_idx], add_pt$rhs[par_idx]))
+        pt_pa <- fit_pa@ParTable
+        pa_idx <- which(!pt_pa$op %in% c("==", "<", ">", ":="))
+        pa_names <- unique(c(pt_pa$lhs[pa_idx], pt_pa$rhs[pa_idx]))
+        bad_names <- add_names[nchar(add_names) > 0L &
+                               !add_names %in% pa_names]
+        if (length(bad_names) > 0L) {
+          lav_msg_stop(gettextf(
+            "the extra parameters (add=) involve variables that are not part
+             of the structural model: %1$s; for a local sam model, only
+             parameters of the structural part can be added. The variables
+             of the structural part are: %2$s.",
+            lav_msg_view(bad_names, "none"), lav_msg_view(pa_names, "none")))
+        }
+      }
+      object <- fit_pa
+    } else {
+      lav_msg_stop(gettext(
+        "lavTestScore() is not available if sam_method = \"global\"."))
+    }
   }
 
   if (!missing(warn)) {

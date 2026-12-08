@@ -75,6 +75,15 @@ information is the default, which provides better control of Type I errors.}
     Note that for estimators that are not asymptotically efficient
     (e.g., \code{DWLS}, \code{ULS} and \code{PML}), only the robust
     versions have the correct asymptotic distribution.
+
+    If the model was fitted with \code{\link{sam}} (using a local
+    \code{sam_method}), the score test is computed for the structural
+    part only, conditional on the (fixed) measurement model of step 1:
+    only parameters of the structural part can be added, and only
+    equality constraints among the parameters of the structural part can
+    be released. The robust versions are corrected for the estimation of
+    the measurement model in step 1. The score test is not available if
+    \code{sam_method = "global"}.
 }
 \value{
   A list containing at least one \code{data.frame}:
