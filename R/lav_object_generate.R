@@ -395,6 +395,16 @@ lav_object_extended <- function(object, add = NULL,
   free_idx <- which(list_1$free > 0)
   list_1$free[free_idx] <- seq_along(free_idx)
 
+  # keep the order of the observed variables of the original model (the
+  # "ovda" attribute, if any, was lost when the columns were extracted
+  # above): the data and sample statistics slots are reused as is, but
+  # the extra parameters may change the default order of the variables
+  # (eg an exogenous variable that becomes endogenous)
+  ovda <- attr(object@ParTable, "ovda")
+  if (!is.null(ovda)) {
+    attr(list_1, "ovda") <- ovda
+  }
+
   # adapt options
   lavoptions <- object@Options
 

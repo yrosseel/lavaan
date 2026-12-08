@@ -461,7 +461,8 @@ lavaan <- function(
     flat_model       = flat_model,
     model            = model, # in case model is a lavaan object
     nacov            = nacov,
-    wls_v            = wls_v
+    wls_v            = wls_v,
+    slot_sample_stats = slot_sample_stats
   )
   lavdata <- temp$lavdata
   lavoptions <- temp$lavoptions

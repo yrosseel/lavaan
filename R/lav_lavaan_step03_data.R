@@ -22,7 +22,8 @@ lav_step03_data <- function(slot_data = NULL,
                                    flat_model = NULL,
                                    model = NULL,
                                    nacov = NULL,
-                                   wls_v = NULL) {
+                                   wls_v = NULL,
+                                   slot_sample_stats = NULL) {
   # # # # # # # # # # #
   # #  3. lavdata  # #
   # # # # # # # # # # #
@@ -122,8 +123,15 @@ lav_step03_data <- function(slot_data = NULL,
     # robust (sandwich) standard errors need the raw-data Gamma/NACOV;
     # robust.sem/robust.sem.nt can be rescued by a user-provided NACOV=,
     # but robust.huber.white/first.order need the casewise scores (raw data)
+    # (the NACOV may also be available in a sample statistics slot that was
+    #  passed on from a fitted object, eg when the model is extended for the
+    #  modification indices or the score test)
+    nacov_flag <- !is.null(nacov) ||
+      (!is.null(slot_sample_stats) &&
+       length(slot_sample_stats@NACOV) > 0L &&
+       !any(vapply(slot_sample_stats@NACOV, is.null, logical(1L))))
     if (any(lavoptions$se == c("robust.sem", "robust.sem.nt")) &&
-      is.null(nacov)) {
+      !nacov_flag) {
       lav_msg_stop(gettextf(
         "se = %s requires full data or a user-provided NACOV= argument.",
         dQuote(lavoptions$se)))
