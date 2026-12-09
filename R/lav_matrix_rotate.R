@@ -563,7 +563,8 @@ lav_mat_rotate_gpa <- function(a = NULL, # original matrix
       if (orthogonal && gpa_algorithm == "cayley") {
         # use the Cayley transform to move over the manifold of
         # orthogonal matrices along a descent curve
-        w_skew <- (alpha / 2) * (tcrossprod(gp, rot) - tcrossprod(rot, gp))
+        #w_skew <- (alpha / 2) * (tcrossprod(gp, rot) - tcrossprod(rot, gp))
+        w_skew <- (alpha / 4) * (tcrossprod(gp, rot) - tcrossprod(rot, gp))
         rott <- solve(diag(m) + w_skew, rot - w_skew %*% rot)
       } else {
         # step in the negative projected gradient direction
