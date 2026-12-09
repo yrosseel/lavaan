@@ -453,10 +453,10 @@ lav_object_catml <- function(lavobject = NULL, allow_refit = TRUE) {
   rm_idx <- which(partable_catml$op %in% c("|", "~1"))
   # remove also any constraints that refer to the labels that belong
   # to these intercepts/thresholds (new in 0.6-20)
-  th_int_labels <- unique(
+  th_int_labels <- unique(c(
     partable_catml$label[rm_idx],
     partable_catml$plabel[rm_idx]
-  )
+  ))
   if (any(nchar(th_int_labels) == 0L)) {
     th_int_labels <- th_int_labels[-which(nchar(th_int_labels) == 0L)]
   }
