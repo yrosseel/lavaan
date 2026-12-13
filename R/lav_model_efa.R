@@ -325,6 +325,38 @@ lav_model_efa_block_theta <- function(lavmodel = NULL, mlist = NULL, g = 1L) {
   )
 }
 
+# the model-implied variances of the observed variables of block g (used to
+# standardize the rows of the loading matrix if std_ov = TRUE). We need the
+# diagonal of the full model-implied covariance matrix of this block, and not
+# just the part that is due to the factors of a single efa set: an indicator
+# of an efa set can also load on factors outside this set (issue #664).
+# The variances are conditional on the exogenous observed covariates (if
+# any), whether conditional.x is TRUE or FALSE (as in Mplus, where the
+# covariates are always conditioned on): if conditional.x = FALSE, the
+# covariates are dummy latent variables without any predictors, and we set
+# their (co)variances to zero. These variances do not change when the factors
+# are rotated, so that we get the same values for the unrotated and the
+# rotated model matrices. (No delta scaling: the loadings are not scaled by
+# delta either.)
+lav_model_efa_block_ov_var <- function(lavmodel = NULL, mlist = NULL,
+                                       g = 1L) {
+  dummy_lv_idx <- c(lavmodel@ov.y.dummy.lv.idx[[g]],
+                    lavmodel@ov.x.dummy.lv.idx[[g]])
+  if (length(dummy_lv_idx) > 0L) {
+    if (is.null(mlist$beta)) {
+      exo_idx <- dummy_lv_idx
+    } else {
+      exo_idx <- dummy_lv_idx[
+        rowSums(mlist$beta[dummy_lv_idx, , drop = FALSE] != 0) == 0L]
+    }
+    if (length(exo_idx) > 0L) {
+      mlist$psi[exo_idx, ] <- 0
+      mlist$psi[, exo_idx] <- 0
+    }
+  }
+  diag(lav_lisrel_sigma(mlist = mlist, delta = FALSE))
+}
+
 # rotate solution
 # nobs: the (effective) sample sizes per group; only needed for the
 # multiple-group agreement rotation with mg_agreement_group_weights = "nobs"
@@ -422,6 +454,11 @@ lav_model_efa_rotate_x <- function(x, lavmodel = NULL, lavoptions = NULL,
       lambda_g <- lav_model_efa_block_lambda(lavmodel, mlist, g)
       theta_g <- lav_model_efa_block_theta(lavmodel, mlist, g)
 
+      # model-implied variances of the observed variables (std_ov only)
+      if (ropts$std_ov) {
+        ov_var_g <- lav_model_efa_block_ov_var(lavmodel, mlist, g)
+      }
+
       # fill in optimal rotation for each set
       for (set in seq_len(lavmodel@nefa)) {
         # which ov/lv's are involved in this set?
@@ -448,8 +485,10 @@ lav_model_efa_rotate_x <- function(x, lavmodel = NULL, lavoptions = NULL,
         # unrotated 'A' for this set
         a <- lambda_g[ov_idx, lv_idx, drop = FALSE]
 
-        # std.ov? we use diagonal of Sigma for this set of ov's only
+        # std.ov? we use the diagonal of the (full) model-implied covariance
+        # matrix, for this set of ov's only
         if (ropts$std_ov) {
+          this_ov_var <- ov_var_g[ov_idx]
           if (mg_group_equal_flag) {
             # compute mean THETA across groups, for this set of ov's only
             theta_list <- lapply(seq_len(lavmodel@ngroups), function(gg) {
@@ -457,13 +496,12 @@ lav_model_efa_rotate_x <- function(x, lavmodel = NULL, lavoptions = NULL,
                             cumsum(c(0, lavmodel@nmat))[gg])
               lav_model_efa_block_theta(lavmodel, glist[mm_in_gg], gg)
             })
-            mm_theta <- (Reduce("+", theta_list) /
-                          lavmodel@ngroups)[ov_idx, ov_idx, drop = FALSE]
-          } else {
-            mm_theta <- theta_g[ov_idx, ov_idx, drop = FALSE]
+            theta_mean <- diag(Reduce("+", theta_list) / lavmodel@ngroups)
+            # replace the residual variances of the first group by the mean
+            # residual variances
+            this_ov_var <- (this_ov_var - diag(theta_g)[ov_idx] +
+                            theta_mean[ov_idx])
           }
-          sigma_1 <- tcrossprod(a) + mm_theta
-          this_ov_var <- diag(sigma_1)
         } else {
           this_ov_var <- NULL
         }
@@ -617,9 +655,9 @@ lav_model_efa_rotate_x <- function(x, lavmodel = NULL, lavoptions = NULL,
       this_ov_var <- NULL
 
       # std_ov: the per-group pre-rotation is done on the loadings of the
-      # standardized indicators, as in the single-group path (the implied
-      # variances of the indicators of this set: the unrotated loadings
-      # times their transpose plus theta, per group); the agreement
+      # standardized indicators, as in the single-group path (the
+      # model-implied variances of the indicators of this set, per group;
+      # see lav_model_efa_block_ov_var()); the agreement
       # objective itself is evaluated on the unstandardized loadings (or
       # on the pooled-standardized ones, see mg_agreement_std_ov)
       pre_var_list <- NULL
@@ -627,10 +665,7 @@ lav_model_efa_rotate_x <- function(x, lavmodel = NULL, lavoptions = NULL,
         pre_var_list <- lapply(seq_len(lavmodel@ngroups), function(g) {
           mm_in_group <- (seq_len(lavmodel@nmat[g]) +
                           cumsum(c(0, lavmodel@nmat))[g])
-          theta_g <- lav_model_efa_block_theta(lavmodel, glist[mm_in_group],
-                                               g)
-          diag(tcrossprod(alist_1[[g]]) +
-               theta_g[ov_idx, ov_idx, drop = FALSE])
+          lav_model_efa_block_ov_var(lavmodel, glist[mm_in_group], g)[ov_idx]
         })
       }
 
@@ -953,7 +988,11 @@ lav_model_efa_rotate_border_x <- function(x, lavmodel = NULL,
 
     # reconstruct full mm_lambda + THETA (in case of dummy ov's)
     lambda_g <- lav_model_efa_block_lambda(lavmodel, mlist, g)
-    theta_g <- lav_model_efa_block_theta(lavmodel, mlist, g)
+
+    # model-implied variances of the observed variables (std_ov only)
+    if (ropts$std_ov) {
+      ov_var_g <- lav_model_efa_block_ov_var(lavmodel, mlist, g)
+    }
 
     # setnames
     set_names <- lav_pt_efa_values(lavpartable)
@@ -999,17 +1038,10 @@ lav_model_efa_rotate_border_x <- function(x, lavmodel = NULL,
         mm_psi <- mlist$psi[lv_idx, lv_idx, drop = FALSE]
       }
 
-      # std.ov? we use diagonal of Sigma for this set of ov's only
-      # note: unlike in lav_model_efa_rotate(), 'a' is the *rotated* lambda
-      # here, so for oblique rotation the implied variances involve PSI
+      # std.ov? we use the diagonal of the (full) model-implied covariance
+      # matrix, for this set of ov's only (as in lav_model_efa_rotate_x())
       if (ropts$std_ov) {
-        mm_theta <- theta_g[ov_idx, ov_idx, drop = FALSE]
-        if (ropts$orthogonal) {
-          sigma_1 <- tcrossprod(a) + mm_theta
-        } else {
-          sigma_1 <- a %*% mm_psi %*% t(a) + mm_theta
-        }
-        this_ov_var <- diag(sigma_1)
+        this_ov_var <- ov_var_g[ov_idx]
       } else {
         this_ov_var <- rep(1, p)
       }
