@@ -357,6 +357,20 @@ lav_model_efa_block_ov_var <- function(lavmodel = NULL, mlist = NULL,
   diag(lav_lisrel_sigma(mlist = mlist, delta = FALSE))
 }
 
+# group.equal = "loadings": the (common) loadings are rotated only once, using
+# the model matrices of the first group; if std_ov = TRUE, the residual
+# variances of the first group are replaced by the mean residual variances
+# (across groups) in the variances of the observed variables. This function
+# returns the correction term (for all the observed variables of block g).
+lav_model_efa_block_ov_var_mean_theta <- function(lavmodel = NULL,
+                                                  glist = NULL, g = 1L) {
+  theta_list <- lapply(seq_len(lavmodel@ngroups), function(gg) {
+    mm_in_gg <- seq_len(lavmodel@nmat[gg]) + cumsum(c(0, lavmodel@nmat))[gg]
+    diag(lav_model_efa_block_theta(lavmodel, glist[mm_in_gg], gg))
+  })
+  Reduce("+", theta_list) / lavmodel@ngroups - theta_list[[g]]
+}
+
 # rotate solution
 # nobs: the (effective) sample sizes per group; only needed for the
 # multiple-group agreement rotation with mg_agreement_group_weights = "nobs"
@@ -452,11 +466,15 @@ lav_model_efa_rotate_x <- function(x, lavmodel = NULL, lavoptions = NULL,
 
       # reconstruct full mm_lambda + THETA (in case of dummy ov's)
       lambda_g <- lav_model_efa_block_lambda(lavmodel, mlist, g)
-      theta_g <- lav_model_efa_block_theta(lavmodel, mlist, g)
 
       # model-implied variances of the observed variables (std_ov only)
       if (ropts$std_ov) {
         ov_var_g <- lav_model_efa_block_ov_var(lavmodel, mlist, g)
+        if (mg_group_equal_flag) {
+          # use the mean residual variances across groups
+          ov_var_g <- ov_var_g +
+            lav_model_efa_block_ov_var_mean_theta(lavmodel, glist, g)
+        }
       }
 
       # fill in optimal rotation for each set
@@ -489,19 +507,6 @@ lav_model_efa_rotate_x <- function(x, lavmodel = NULL, lavoptions = NULL,
         # matrix, for this set of ov's only
         if (ropts$std_ov) {
           this_ov_var <- ov_var_g[ov_idx]
-          if (mg_group_equal_flag) {
-            # compute mean THETA across groups, for this set of ov's only
-            theta_list <- lapply(seq_len(lavmodel@ngroups), function(gg) {
-              mm_in_gg <- (seq_len(lavmodel@nmat[gg]) +
-                            cumsum(c(0, lavmodel@nmat))[gg])
-              lav_model_efa_block_theta(lavmodel, glist[mm_in_gg], gg)
-            })
-            theta_mean <- diag(Reduce("+", theta_list) / lavmodel@ngroups)
-            # replace the residual variances of the first group by the mean
-            # residual variances
-            this_ov_var <- (this_ov_var - diag(theta_g)[ov_idx] +
-                            theta_mean[ov_idx])
-          }
         } else {
           this_ov_var <- NULL
         }
@@ -990,8 +995,14 @@ lav_model_efa_rotate_border_x <- function(x, lavmodel = NULL,
     lambda_g <- lav_model_efa_block_lambda(lavmodel, mlist, g)
 
     # model-implied variances of the observed variables (std_ov only)
+    # (group.equal = "loadings": the mean residual variances across groups,
+    # as in lav_model_efa_rotate_x())
     if (ropts$std_ov) {
       ov_var_g <- lav_model_efa_block_ov_var(lavmodel, mlist, g)
+      if (lavmodel@ngroups > 1L && "loadings" %in% lavoptions$group.equal) {
+        ov_var_g <- ov_var_g +
+          lav_model_efa_block_ov_var_mean_theta(lavmodel, glist, g)
+      }
     }
 
     # setnames
