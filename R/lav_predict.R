@@ -300,6 +300,9 @@ lav_predict_internal <- function(lavmodel = NULL,
         "newdata does not contain the cluster variable(s): %s",
         lav_msg_view(lavdata@cluster, "none")))
     }
+    # ordered variables: use the categories of the original data (and
+    # not the categories that are present in newdata) (issue #665)
+    newdata <- lav_predict_recode_ordered(newdata = newdata, ov = ov)
     new_data <- lav_lavdata(
       data = newdata,
       group = lavdata@group,
@@ -312,7 +315,8 @@ lav_predict_internal <- function(lavmodel = NULL,
         std.ov = lavdata@std.ov,
         group.label = lavdata@group.label,
         level.label = lavdata@level.label,
-        missing = lavdata@missing
+        missing = lavdata@missing,
+        allow.empty.cell = TRUE
       ), # was FALSE before?
       allow_single_case = TRUE
     )
@@ -3138,4 +3142,97 @@ lav_predict_tmat_empty <- function(m = NULL, veta = NULL, empty_idx = NULL,
   tmat[empty_idx, obs_idx] <- veta[empty_idx, obs_idx, drop = FALSE] %*%
     lav_predict_solve(veta_11) %*% tmat_11
   tmat
+}
+
+# recode the ordered variables in newdata, using the categories of the
+# data that was used to fit the model (stored in lavdata@ov$lnam), and not
+# the categories that happen to be present in newdata (github issue #665)
+#
+# - the ordered variables are returned as ordered factors with levels
+#   1, 2, ..., nlev (the integer codes used internally), so that categories
+#   that are not observed in newdata are still counted (in combination with
+#   allow.empty.cell = TRUE)
+# - a value in newdata that was not observed in the original data
+#   results in an error
+lav_predict_recode_ordered <- function(newdata = NULL, ov = NULL) {
+  ord_idx <- which(ov$type == "ordered")
+  if (length(ord_idx) == 0L) {
+    return(newdata)
+  }
+  if (is.matrix(newdata)) {
+    newdata <- as.data.frame(newdata, stringsAsFactors = FALSE)
+  }
+  if (!is.data.frame(newdata)) {
+    return(newdata)
+  }
+
+  for (i in ord_idx) {
+    this_name <- ov$name[i]
+    if (!this_name %in% names(newdata)) {
+      next # lav_lavdata() will complain
+    }
+    x <- newdata[[this_name]]
+    nlev <- as.integer(ov$nlev[i])
+    lnam <- if (is.null(ov$lnam)) "" else ov$lnam[i]
+    if (is.na(lnam) || !nzchar(lnam)) {
+      # no labels (eg, the model was fitted using sample statistics)
+      lev <- as.character(seq_len(nlev))
+    } else {
+      lev <- strsplit(lnam, "|", fixed = TRUE)[[1]]
+    }
+
+    if (is.factor(x) && identical(paste(levels(x), collapse = "|"), lnam)) {
+      # same levels as the original data
+      code <- as.integer(x)
+    } else if (length(lev) != nlev) {
+      # we cannot recover the labels (they contain a "|"?)
+      if (is.factor(x) && nlevels(x) == nlev) {
+        code <- as.integer(x)
+      } else {
+        lav_msg_stop(gettextf(
+          "Unable to match the categories of the ordered variable %s
+          in newdata with the categories in the original data.",
+          dQuote(this_name)))
+      }
+    } else {
+      x_chr <- as.character(x)
+      x_chr[is.na(x)] <- NA_character_ # NaN -> NA
+      code <- match(x_chr, lev)
+      bad_idx <- which(is.na(code) & !is.na(x_chr))
+      if (length(bad_idx) > 0L) {
+        # perhaps the labels differ only in the way the numbers are written?
+        lev_num <- suppressWarnings(as.numeric(lev))
+        x_num <- if (is.factor(x)) {
+          suppressWarnings(as.numeric(x_chr))
+        } else if (is.numeric(x) || is.logical(x)) {
+          as.numeric(x)
+        } else {
+          suppressWarnings(as.numeric(x_chr))
+        }
+        if (!anyNA(lev_num)) {
+          # numeric categories
+          code <- match(x_num, lev_num)
+          code[is.na(x_chr)] <- NA_integer_
+        } else if (is.numeric(x) && !is.factor(x) &&
+                   all(x_num[!is.na(x_num)] %in% seq_len(nlev))) {
+          # original data: labels; newdata: integer codes
+          code <- as.integer(x_num)
+        }
+        bad_idx <- which(is.na(code) & !is.na(x_chr))
+      }
+      if (length(bad_idx) > 0L) {
+        lav_msg_stop(gettextf(
+          "The ordered variable %1$s in newdata contains values that do not
+          correspond to a category in the original data: %2$s. The categories
+          in the original data are: %3$s.",
+          dQuote(this_name),
+          lav_msg_view(unique(x_chr[bad_idx]), log_sep = "none"),
+          lav_msg_view(lev, log_sep = "none")))
+      }
+    }
+    newdata[[this_name]] <- factor(code, levels = seq_len(nlev),
+                                   ordered = TRUE)
+  }
+
+  newdata
 }

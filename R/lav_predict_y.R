@@ -69,8 +69,9 @@ lav_predict_y_prepare <- function(object,
       if (is.null(newdata[[g]])) {
         next # skip this group; data_obs[[g]] stays NULL
       }
+      newdata_g <- lav_predict_recode_ordered(newdata = newdata[[g]], ov = ov)
       new_data_g <- lav_lavdata(
-        data = newdata[[g]],
+        data = newdata_g,
         group = NULL, # treat as a single group
         ov_names = lavdata@ov.names[[g]],
         ov_names_x = lavdata@ov.names.x[[g]],
@@ -79,6 +80,7 @@ lav_predict_y_prepare <- function(object,
           std.ov = lavdata@std.ov,
           group.label = character(0L),
           missing = "ml.x", # always!
+          allow.empty.cell = TRUE,
           warn = TRUE
         ),
         allow_single_case = TRUE
@@ -99,6 +101,7 @@ lav_predict_y_prepare <- function(object,
 
     # create lavData object
     ov <- lavdata@ov
+    newdata <- lav_predict_recode_ordered(newdata = newdata, ov = ov)
     new_data <- lav_lavdata(
       data = newdata,
       group = lavdata@group,
@@ -109,6 +112,7 @@ lav_predict_y_prepare <- function(object,
         std.ov = lavdata@std.ov,
         group.label = lavdata@group.label,
         missing = "ml.x", # always!
+        allow.empty.cell = TRUE,
         warn = TRUE
       ),
       allow_single_case = TRUE
