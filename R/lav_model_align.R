@@ -141,7 +141,7 @@ lav_model_align_x <- function(x, lavmodel = NULL, lavoptions = NULL,
       # indicators) and means
       sigma_g <- lav_lisrel_sigma(mlist = mlist, delta = TRUE)
       ov_var_list[[g]] <- diag(sigma_g)[ov_idx]
-      mu_list[[g]] <- as.numeric(mlist$nu[ov_idx, 1L])
+      mu_list[[g]] <- as.numeric(lav_lisrel_mu(mlist = mlist))[ov_idx]
     }
   }
   if (isTRUE(aopts$std_ov) && lavmodel@conditional.x) {

@@ -634,10 +634,11 @@ lav_model_efa_rotate_x <- function(x, lavmodel = NULL, lavoptions = NULL,
 
       lambda_list[[g]] <- lambda_g
 
-      # prepare H, ORDER and the factor means
-      h[[g]] <- diag(ncol(lambda_g))
-      order_1[[g]] <- seq_len(ncol(lambda_g))
-      mean_1[[g]] <- numeric(ncol(lambda_g))
+      # prepare H, ORDER and the factor means (all the latent variables,
+      # including the dummy latent variables, as in the per-group path)
+      h[[g]] <- diag(ncol(mlist$lambda))
+      order_1[[g]] <- seq_len(ncol(mlist$lambda))
+      mean_1[[g]] <- numeric(ncol(mlist$lambda))
     } # group
 
     # fill in optimal rotation for each set
@@ -699,15 +700,15 @@ lav_model_efa_rotate_x <- function(x, lavmodel = NULL, lavoptions = NULL,
           mm_in_group <- (seq_len(lavmodel@nmat[g]) +
                           cumsum(c(0, lavmodel@nmat))[g])
           mlist_g <- glist[mm_in_group]
-          lambda_g <- lav_model_efa_block_lambda(lavmodel, mlist_g, g)
-          theta_g <- lav_model_efa_block_theta(lavmodel, mlist_g, g)
-          sigma_g <- lambda_g %*% mlist_g$psi %*% t(lambda_g) + theta_g
+          # the (total) model-implied variances and means of the
+          # indicators: not just the part that is due to the factors of
+          # this set (the indicators can also load on other factors, the
+          # factors can be regressed on other variables, and the intercept
+          # of an indicator that is also a dependent variable in a
+          # regression is not in nu)
+          sigma_g <- lav_lisrel_sigma(mlist = mlist_g, delta = FALSE)
           ov_var_list[[g]] <- diag(sigma_g)[ov_idx]
-          mu_list[[g]] <- if (is.null(mlist_g$nu)) {
-            numeric(length(ov_idx))
-          } else {
-            as.numeric(mlist_g$nu[ov_idx, 1L])
-          }
+          mu_list[[g]] <- as.numeric(lav_lisrel_mu(mlist = mlist_g))[ov_idx]
         }
         w_n <- n_g / sum(n_g)
         mu_pooled <- Reduce("+", Map("*", mu_list, w_n))
