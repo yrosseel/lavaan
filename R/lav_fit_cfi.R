@@ -44,8 +44,7 @@ lav_fit_cfi <- function(x2 = NULL, df = NULL, x2_null = NULL, df_null = NULL,
   }
 
   # robust?
-  if (df > 0 && !missing(c_hat) && !missing(c_hat_null) &&
-    c_hat != 1 && c_hat_null != 1) {
+  if (df > 0 && !missing(c_hat) && !missing(c_hat_null)) {
     t1 <- max(c(x2 - (c_hat * df), 0))
     t2 <- max(c(x2 - (c_hat * df), x2_null - (c_hat_null * df_null), 0))
   } else {
@@ -71,8 +70,7 @@ lav_fit_rni <- function(x2 = NULL, df = NULL, x2_null = NULL, df_null = NULL,
   }
 
   # robust?
-  if (df > 0 && !missing(c_hat) && !missing(c_hat_null) &&
-    c_hat != 1 && c_hat_null != 1) {
+  if (df > 0 && !missing(c_hat) && !missing(c_hat_null)) {
     t1 <- x2 - (c_hat * df)
     t2 <- x2_null - (c_hat_null * df_null)
   } else {
@@ -119,8 +117,7 @@ lav_fit_tli <- function(x2 = NULL, df = NULL, x2_null = NULL, df_null = NULL,
   }
 
   # robust?
-  if (df > 0 && !missing(c_hat) && !missing(c_hat_null) &&
-    c_hat != 1 && c_hat_null != 1) {
+  if (df > 0 && !missing(c_hat) && !missing(c_hat_null)) {
     t1 <- (x2 - c_hat * df) * df_null
     t2 <- (x2_null - c_hat_null * df_null) * df
   } else {
