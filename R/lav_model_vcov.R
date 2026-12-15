@@ -991,7 +991,49 @@ lav_model_vcov <- function(lavmodel = NULL,
         #                         lavpartable$level[pt.idx])
         # }
 
-        if (min_val > 0) {
+        # special case: robust (sandwich) standard errors where the 'meat'
+        # is computed from the casewise (or clusterwise) contributions:
+        # the rank of vcov can not exceed the number of independent units
+        # (minus the number of groups); if the (effective) number of free
+        # parameters is larger, vcov is rank deficient by construction,
+        # and this is not a symptom of non-identification
+        rank_limited <- FALSE
+        if (se %in% c("robust.sem", "robust.cluster.sem",
+                      "robust.huber.white", "robust.cluster")) {
+          cluster_flag <- se %in% c("robust.cluster.sem", "robust.cluster") ||
+            lavdata@nlevels > 1L
+          n_units <- 0L
+          if (cluster_flag) {
+            for (g in seq_len(lavdata@ngroups)) {
+              n_units <- n_units + lavdata@Lp[[g]]$nclusters[[2]]
+            }
+          }
+          if (length(n_units) != 1L || n_units == 0L) {
+            cluster_flag <- FALSE
+            n_units <- lavsamplestats@ntotal
+          }
+          npar_eff <- ncol(var_cov) - neiq
+          rank_limited <- (n_units - lavdata@ngroups) < npar_eff
+        }
+
+        if (rank_limited) {
+          lav_msg_warn(
+            gettextf("The variance-covariance matrix of the estimated
+                     parameters (vcov) is not positive definite: the number
+                     of free parameters (= %1$d) is larger than the number of
+                     %2$s (= %3$d) that were used to compute the robust
+                     (sandwich) standard errors, and the rank of vcov can
+                     not exceed this number. The standard errors of the
+                     individual parameters are still computed, but they
+                     may be unreliable, and joint (Wald) tests involving
+                     many parameters are not available. This is a
+                     consequence of the small sample size, and not
+                     (necessarily) a symptom that the model is not
+                     identified.", as.integer(npar_eff),
+                     if (cluster_flag) gettext("clusters")
+                     else gettext("observations"),
+                     as.integer(n_units)))
+        } else if (min_val > 0) {
           lav_msg_warn(
             gettextf("The variance-covariance matrix of the estimated
                     parameters (vcov) does not appear to be positive
