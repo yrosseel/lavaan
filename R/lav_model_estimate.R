@@ -531,6 +531,128 @@ lav_model_est <- function(lavmodel = NULL,
   }
 
 
+  # pd_lv = TRUE: when the optimizer has stopped, check the first-order
+  # conditions in the original metric (on the boundary -- a singular PSI
+  # block -- this includes the sign of the multipliers); if this is not a
+  # solution, return a better point (x and the result: in the metric of
+  # the optimizer), or NULL
+  pd_escape_function <- function(x, fx) {
+    # optimizer metric -> original metric
+    to_model <- function(x) {
+      x <- x / scale
+      if (lavmodel@eq.constraints) {
+        x <- as.numeric(lavmodel@eq.constraints.K %*% x) +
+          lavmodel@eq.constraints.k0
+      }
+      lav_model_pd_to_model(x, pd = pd)
+    }
+    # original metric -> optimizer metric
+    to_optim <- function(x) {
+      x <- lav_model_pd_to_cholesky(x, pd = pd)
+      if (lavmodel@eq.constraints && ncol(lavmodel@eq.constraints.K) > 0L) {
+        x <- as.numeric((x - lavmodel@eq.constraints.k0) %*%
+          lavmodel@eq.constraints.K)
+      }
+      x * scale
+    }
+    fn <- function(x) {
+      out <- as.numeric(objective_function(to_optim(x)))
+      if (!is.finite(out) || out >= fx_cap) Inf else out
+    }
+    # gradient with respect to the original (unpacked) parameters
+    gr <- function(x) {
+      lav_model_grad(
+        lavmodel = lavmodel,
+        glist = lav_model_x2glist(lavmodel, x = x),
+        lavsamplestats = lavsamplestats,
+        lavdata = lavdata,
+        lavcache = lavcache,
+        type = "free",
+        group_weight = group_weight,
+        ceq_simple = lavmodel@ceq.simple.only
+      )
+    }
+    x_model <- to_model(x)
+    # reference: the largest model-implied variance (per block)
+    var_ref <- try(sapply(
+      lav_model_sigma(lavmodel,
+                      glist = lav_model_x2glist(lavmodel, x = x_model)),
+      function(sigma) max(diag(sigma))
+    ), silent = TRUE)
+    if (inherits(var_ref, "try-error") || !is.numeric(var_ref)) {
+      var_ref <- NULL
+    }
+    out <- lav_model_pd_escape(x_model, fx = as.numeric(fx),
+                               dx = gr(x_model), pd = pd, fn = fn, gr = gr,
+                               var_ref = var_ref,
+                               tol_dx = lavoptions$optim.dx.tol)
+    if (is.null(out)) {
+      return(NULL)
+    }
+    list(par = to_optim(out$x), fx = out$fx, names = out$names)
+  }
+
+  # pd_lv = TRUE: a zero gradient in the 'Cholesky' metric does not imply
+  # that we have a solution if a PSI block is (nearly) singular: the
+  # optimizer may be trapped on the plateau that surrounds the boundary.
+  # If the first-order conditions do not hold in the original metric, we
+  # move along a descent direction in that metric (the objective function
+  # decreases), and start the optimizer again; because the objective
+  # function decreases in every round, this can not cycle; see
+  # lav_model_pd_block_descent() and lav_model_pd_escape()
+  #
+  #   - optim_out: the output of nlminb() or optim()
+  #   - fx_name:   the element of optim_out that contains the objective
+  #   - rerun:     function(start), runs the optimizer again
+  #   - monotone:  the optimizer never returns a point that is worse than
+  #                its starting point (not so with nonlinear constraints)
+  #
+  # returns the (last) output of the optimizer, with an extra element
+  # pd_iterations: the number of iterations of the extra runs
+  pd_escape_loop <- function(optim_out, fx_name = "objective", rerun = NULL,
+                             monotone = TRUE, max_rounds = 10L) {
+    extra <- 0L
+    pd_round <- 0L
+    while (optim_out$convergence == 0L && pd_round < max_rounds) {
+      pd_round <- pd_round + 1L
+      fx_old <- optim_out[[fx_name]]
+      if (is.null(fx_old)) { # nlminb_constr()
+        fx_old <- as.numeric(objective_function(optim_out$par))
+      }
+      esc <- try(pd_escape_function(optim_out$par, fx_old), silent = TRUE)
+      if (inherits(esc, "try-error") || is.null(esc)) {
+        break
+      }
+      if (verbose) {
+        cat("  pd_lv: the optimizer stopped (",
+            paste(esc$names, collapse = " "), "), but this is not a",
+            "solution in the original metric;\n         moving on: fx = ",
+            fx_old, " -> ", esc$fx,
+            "; restarting the optimizer:\n")
+      }
+      optim_new <- rerun(esc$par)
+      extra <- extra + if (is.null(optim_new$iterations)) {
+        optim_new$counts[1]
+      } else {
+        optim_new$iterations
+      }
+      if (monotone && (!is.finite(optim_new[[fx_name]]) ||
+                       optim_new[[fx_name]] > esc$fx)) {
+        # (this should not happen) keep the escape point
+        optim_new$par <- esc$par
+        optim_new[[fx_name]] <- esc$fx
+        optim_new$convergence <- 1L
+      }
+      optim_out <- optim_new
+      if (verbose) {
+        cat("  convergence status (0=ok): ", optim_out$convergence, "\n")
+        cat("  optimizer message says: ", optim_out$message, "\n")
+      }
+    }
+    optim_out$pd_iterations <- extra
+    optim_out
+  }
+
   # check if the initial values produce a positive definite Sigma
   # to begin with -- but only for estimator="ML"
   if (estimator %in% c("ML", "FML", "MML")) {
@@ -760,6 +882,25 @@ lav_model_est <- function(lavmodel = NULL,
     }
 
     iterations <- optim_out$iterations
+
+    # pd_lv = TRUE: not a solution in the original metric?
+    if (pd_flag && !is.null(gradient)) {
+      optim_out <- pd_escape_loop(optim_out, fx_name = "objective",
+        rerun = function(start) {
+          nlminb(
+            start = start,
+            objective = objective_function,
+            gradient = gradient,
+            lower = lower,
+            upper = upper,
+            control = control,
+            scale = scale_1,
+            verbose = verbose, debug = debug
+          )
+        })
+      iterations <- iterations + optim_out$pd_iterations
+    }
+
     x <- optim_out$par
     if (optim_out$convergence == 0L) {
       converged <- TRUE
@@ -810,6 +951,24 @@ lav_model_est <- function(lavmodel = NULL,
 
     # iterations <- optim.out$iterations
     iterations <- optim_out$counts[1]
+
+    # pd_lv = TRUE: not a solution in the original metric?
+    if (pd_flag && !is.null(gradient)) {
+      optim_out <- pd_escape_loop(optim_out, fx_name = "value",
+        rerun = function(start) {
+          optim(
+            par = start,
+            fn = objective_function,
+            gr = gradient,
+            method = "BFGS",
+            control = control,
+            hessian = FALSE,
+            verbose = verbose, debug = debug
+          )
+        })
+      iterations <- iterations + optim_out$pd_iterations
+    }
+
     x <- optim_out$par
     if (optim_out$convergence == 0L) {
       converged <- TRUE
@@ -869,6 +1028,27 @@ lav_model_est <- function(lavmodel = NULL,
 
     # iterations <- optim.out$iterations
     iterations <- optim_out$counts[1]
+
+    # pd_lv = TRUE: not a solution in the original metric?
+    if (pd_flag && !is.null(gradient)) {
+      optim_out <- pd_escape_loop(optim_out, fx_name = "value",
+        rerun = function(start) {
+          optim(
+            par = start,
+            fn = objective_function,
+            gr = function(x, ...) suppressWarnings(gradient(x, ...)),
+            method = "L-BFGS-B",
+            lower = lower,
+            upper = upper,
+            control = control,
+            hessian = FALSE,
+            verbose = verbose, debug = debug,
+            inf_to_max = TRUE
+          )
+        })
+      iterations <- iterations + optim_out$pd_iterations
+    }
+
     x <- optim_out$par
     if (optim_out$convergence == 0L) {
       converged <- TRUE
@@ -967,6 +1147,31 @@ lav_model_est <- function(lavmodel = NULL,
     }
 
     iterations <- optim_out$iterations
+
+    # pd_lv = TRUE: not a solution in the original metric? (the
+    # reparameterized parameters are not involved in any constraint, so
+    # the constraints still hold after leaving the boundary)
+    if (pd_flag && !is.null(gradient)) {
+      optim_out <- pd_escape_loop(optim_out, fx_name = "objective",
+        monotone = FALSE,
+        rerun = function(start) {
+          nlminb_constr(
+            start = start,
+            objective = objective_function,
+            gradient = gradient,
+            control = control,
+            scale = scale_1,
+            verbose = verbose, debug = debug,
+            lower = lower,
+            upper = upper,
+            cin = cin, cin_jac = cin_jac,
+            ceq = ceq, ceq_jac = ceq_jac,
+            control_outer = ocontrol
+          )
+        })
+      iterations <- iterations + optim_out$pd_iterations
+    }
+
     x <- optim_out$par
     if (optim_out$convergence == 0) {
       converged <- TRUE

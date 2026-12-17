@@ -573,6 +573,10 @@ lav_model_pd_parscale <- function(parscale, pd) {
 # this term, the observed information restricted to the tangent space can
 # be indefinite (no standard errors).
 #
+# Sign of the multipliers: a point on the boundary is only a solution if
+# LAMBDA is positive semi-definite; this is checked (and, if needed,
+# repaired) during optimization: see lav_model_pd_block_descent().
+#
 # returns a list with elements:
 #   - names: the names of the variables in the offending blocks
 #   - jac:   the jacobian of the active constraints (one row per
@@ -597,33 +601,8 @@ lav_model_pd_boundary <- function(x, pd, var_ref = NULL, dx = NULL,
     }
 
     # null vectors (columns of u_mat)
-    u_mat <- matrix(0, n, 0L)
-
-    # 1. variances that have vanished
-    zero_idx <- which(psi_var <= 0)
-    if (length(var_ref) >= blk$block && isTRUE(var_ref[blk$block] > 0)) {
-      zero_idx <- which(psi_var < tol_var * var_ref[blk$block])
-    }
-    if (length(zero_idx) > 0L) {
-      u_mat <- diag(n)[, zero_idx, drop = FALSE]
-    }
-
-    # 2. the other variables: (almost) singular correlation matrix
-    rest_idx <- setdiff(seq_len(n), zero_idx)
-    if (length(rest_idx) > 1L) {
-      sd_rest <- sqrt(psi_var[rest_idx])
-      ev <- eigen(cov2cor(psi[rest_idx, rest_idx, drop = FALSE]),
-                  symmetric = TRUE)
-      null_idx <- which(ev$values < tol_cor)
-      if (length(null_idx) > 0L) {
-        u_rest <- ev$vectors[, null_idx, drop = FALSE] / sd_rest
-        u_rest <- t(t(u_rest) / sqrt(colSums(u_rest * u_rest)))
-        u_new <- matrix(0, n, length(null_idx))
-        u_new[rest_idx, ] <- u_rest
-        u_mat <- cbind(u_mat, u_new)
-      }
-    }
-
+    u_mat <- lav_model_pd_block_null(psi, blk = blk, var_ref = var_ref,
+                                     tol_cor = tol_cor, tol_var = tol_var)
     if (ncol(u_mat) == 0L) {
       next
     }
@@ -634,21 +613,14 @@ lav_model_pd_boundary <- function(x, pd, var_ref = NULL, dx = NULL,
     li <- blk$low_pos[, 1L]
     lj <- blk$low_pos[, 2L]
     blk_x <- c(blk$diag_x[vf], blk$low_x)
-    pair_rows <- matrix(0, 0L, length(blk_x))
-    pair_a <- pair_b <- integer(0L)
-    for (a in seq_len(ncol(u_mat))) {
-      for (b in seq_len(a)) {
-        row <- numeric(length(x))
-        row[blk$diag_x[vf]] <- u_mat[vf, a] * u_mat[vf, b]
-        row[blk$low_x] <- u_mat[li, a] * u_mat[lj, b] +
-          u_mat[lj, a] * u_mat[li, b]
-        if (sqrt(sum(row * row)) > 1e-10) {
-          out_jac <- rbind(out_jac, row, deparse.level = 0L)
-          pair_rows <- rbind(pair_rows, row[blk_x], deparse.level = 0L)
-          pair_a <- c(pair_a, a)
-          pair_b <- c(pair_b, b)
-        }
-      }
+    pairs <- lav_model_pd_block_pairs(u_mat, blk = blk)
+    pair_rows <- pairs$rows
+    pair_a <- pairs$a
+    pair_b <- pairs$b
+    if (nrow(pair_rows) > 0L) {
+      jac_rows <- matrix(0, nrow(pair_rows), length(x))
+      jac_rows[, blk_x] <- pair_rows
+      out_jac <- rbind(out_jac, jac_rows, deparse.level = 0L)
     }
 
     # second-order term
@@ -717,6 +689,233 @@ lav_model_pd_boundary <- function(x, pd, var_ref = NULL, dx = NULL,
   }
 
   list(names = unique(out_names), jac = out_jac, hess = out_hess)
+}
+
+# the null vectors of a (singular) PSI block, up to a tolerance (see
+# lav_model_pd_boundary()): a matrix with one column per null vector
+lav_model_pd_block_null <- function(psi, blk, var_ref = NULL,
+                                    tol_cor = 1e-04, tol_var = 1e-04) {
+  n <- blk$n
+  psi_var <- diag(psi)
+  u_mat <- matrix(0, n, 0L)
+
+  # 1. variances that have vanished
+  zero_idx <- which(psi_var <= 0)
+  if (length(var_ref) >= blk$block && isTRUE(var_ref[blk$block] > 0)) {
+    zero_idx <- which(psi_var < tol_var * var_ref[blk$block])
+  }
+  if (length(zero_idx) > 0L) {
+    u_mat <- diag(n)[, zero_idx, drop = FALSE]
+  }
+
+  # 2. the other variables: (almost) singular correlation matrix
+  rest_idx <- setdiff(seq_len(n), zero_idx)
+  if (length(rest_idx) > 1L) {
+    sd_rest <- sqrt(psi_var[rest_idx])
+    ev <- eigen(cov2cor(psi[rest_idx, rest_idx, drop = FALSE]),
+                symmetric = TRUE)
+    null_idx <- which(ev$values < tol_cor)
+    if (length(null_idx) > 0L) {
+      u_rest <- ev$vectors[, null_idx, drop = FALSE] / sd_rest
+      u_rest <- t(t(u_rest) / sqrt(colSums(u_rest * u_rest)))
+      u_new <- matrix(0, n, length(null_idx))
+      u_new[rest_idx, ] <- u_rest
+      u_mat <- cbind(u_mat, u_new)
+    }
+  }
+
+  u_mat
+}
+
+# one linear constraint per pair (a, b) of null vectors: the coefficients
+# of u_a' D u_b in terms of the free elements of the block (the free
+# variances first, then the free covariances)
+lav_model_pd_block_pairs <- function(u_mat, blk) {
+  vf <- which(blk$var_free)
+  li <- blk$low_pos[, 1L]
+  lj <- blk$low_pos[, 2L]
+  rows <- matrix(0, 0L, length(vf) + length(li))
+  pair_a <- pair_b <- integer(0L)
+  for (a in seq_len(ncol(u_mat))) {
+    for (b in seq_len(a)) {
+      row <- c(u_mat[vf, a] * u_mat[vf, b],
+               u_mat[li, a] * u_mat[lj, b] + u_mat[lj, a] * u_mat[li, b])
+      if (sqrt(sum(row * row)) > 1e-10) {
+        rows <- rbind(rows, row, deparse.level = 0L)
+        pair_a <- c(pair_a, a)
+        pair_b <- c(pair_b, b)
+      }
+    }
+  }
+  list(rows = rows, a = pair_a, b = pair_b)
+}
+
+# stationarity in the ORIGINAL metric: a feasible descent direction for a
+# single PSI block
+#
+# A zero gradient in the 'Cholesky' metric does not imply that we have a
+# solution: the jacobian of the map L -> L L' is rank deficient if L is
+# singular, and the gradient with respect to log(L[a,a]) vanishes with
+# L[a,a], whatever the gradient in the original metric. Around the
+# boundary, the surface is a plateau (that extends to infinity), and an
+# optimizer that takes a (too) large step towards the boundary is trapped
+# there: it reports convergence at a (nearly) singular PSI block, although
+# the objective function decreases if we move back into the interior. This
+# happens with every parameterization of this type (the boundary can not
+# be reached), so it can not be solved by choosing another one. What we
+# need is a test that does not depend on the parameterization: the
+# first-order (Karush-Kuhn-Tucker) conditions in the original metric. If g
+# is the gradient with respect to the free elements of the block, and the
+# columns of U are the null vectors of the block (if any):
+#   - the part of g in the tangent space of the boundary (U' D U = 0)
+#     must be zero (no null vectors: g itself must be zero)
+#   - the rest of g corresponds to dF/dPSI = LAMBDA = U M U', and M must be
+#     positive semi-definite: the objective function increases if we leave
+#     the boundary
+# If not, the direction
+#     d = -(tangent part of g) + (the minimum norm D with U' D U = W)
+# where W is the negative part of M (sign reversed), is a descent
+# direction that does not (to first order) leave the admissible region.
+#
+# To judge the size of d, each element is multiplied by s_i * s_j, where
+# s_i^2 is a reference variance for variable i that does not vanish on
+# the boundary: the largest of its own variance and var_ref.
+#
+# returns a list with the direction (dir, one element per free parameter
+# of the model), the scaled size of its largest element (size), and the
+# step that changes this element by its own scale (step)
+lav_model_pd_block_descent <- function(x, dx, blk, var_ref = NULL,
+                                       tol_cor = 1e-04, tol_var = 1e-04) {
+  none <- list(dir = numeric(length(x)), size = 0, step = 0)
+  psi <- lav_model_pd_block_psi(x, blk)
+  if (any(!is.finite(psi))) {
+    return(none)
+  }
+  vf <- which(blk$var_free)
+  blk_x <- c(blk$diag_x[vf], blk$low_x)
+  g_blk <- dx[blk_x]
+  d_blk <- -g_blk
+
+  u_mat <- lav_model_pd_block_null(psi, blk = blk, var_ref = var_ref,
+                                   tol_cor = tol_cor, tol_var = tol_var)
+  if (ncol(u_mat) > 0L) {
+    pairs <- lav_model_pd_block_pairs(u_mat, blk = blk)
+    if (nrow(pairs$rows) > 0L) {
+      r_inv <- try(MASS::ginv(pairs$rows), silent = TRUE)
+      if (inherits(r_inv, "try-error") || any(!is.finite(r_inv))) {
+        return(none)
+      }
+      # g = t(rows) %*% coef + tangent part
+      coef_c <- drop(crossprod(r_inv, g_blk))
+      g_tan <- g_blk - drop(crossprod(pairs$rows, coef_c))
+      k <- ncol(u_mat)
+      m_mat <- matrix(0, k, k)
+      off <- pairs$a != pairs$b
+      m_mat[cbind(pairs$a, pairs$b)] <- ifelse(off, coef_c / 2, coef_c)
+      m_mat[cbind(pairs$b, pairs$a)] <- ifelse(off, coef_c / 2, coef_c)
+      m_ev <- eigen(m_mat, symmetric = TRUE)
+      w_val <- pmax(-m_ev$values, 0)
+      w_mat <- m_ev$vectors %*% (w_val * t(m_ev$vectors))
+      d_blk <- -g_tan + drop(r_inv %*% w_mat[cbind(pairs$a, pairs$b)])
+    }
+  }
+  if (any(!is.finite(d_blk)) || !(sum(d_blk * g_blk) < 0)) {
+    return(none)
+  }
+
+  # scale
+  s2 <- diag(psi)
+  if (length(var_ref) >= blk$block && isTRUE(var_ref[blk$block] > 0)) {
+    s2 <- pmax(s2, var_ref[blk$block])
+  }
+  s2[!is.finite(s2) | s2 <= 0] <- 1
+  s <- sqrt(s2)
+  par_scale <- c(s2[vf], s[blk$low_pos[, 1L]] * s[blk$low_pos[, 2L]])
+
+  dir <- none$dir
+  dir[blk_x] <- d_blk
+  list(dir = dir, size = max(abs(d_blk) * par_scale),
+       step = 1 / max(abs(d_blk) / par_scale))
+}
+
+# leave a point that is not a solution in the original metric (see
+# lav_model_pd_block_descent()): for every block with a descent direction
+# that is not negligible (size > tol_dx), we search along this direction
+# (in the original metric, where the step is not distorted by the log
+# scale) for the step that gives the smallest value of the objective
+# function
+#
+#   - x:  the parameters (original metric)
+#   - fx: the value of the objective function in x
+#   - dx: the gradient (original metric)
+#   - fn: the objective function (original metric); only called for
+#         admissible (positive definite) points
+#   - gr: the gradient function (original metric); only needed if there
+#         is more than one block
+#
+# returns NULL if x is a solution, or if the objective function does not
+# decrease by at least 'tol' (relative); otherwise a list with the new x,
+# its fx, and the names of the variables of the blocks that were moved
+lav_model_pd_escape <- function(x, fx, dx, pd, fn, gr = NULL,
+                                var_ref = NULL, tol_dx = 1e-03,
+                                tol = 1e-07, n_try = 30L) {
+  if (!is.finite(fx) || any(!is.finite(x)) || any(!is.finite(dx))) {
+    return(NULL)
+  }
+  out_names <- character(0L)
+  fx_start <- fx
+  # one block at a time: the gradient changes when a block is moved
+  for (b in seq_along(pd$blocks)) {
+    blk <- pd$blocks[[b]]
+    pd_b <- list(blocks = list(blk))
+    if (length(out_names) > 0L) {
+      if (is.null(gr)) {
+        break
+      }
+      dx_b <- try(gr(x), silent = TRUE)
+      if (inherits(dx_b, "try-error") || length(dx_b) != length(x) ||
+          any(!is.finite(dx_b))) {
+        break
+      }
+      dx <- dx_b
+    }
+    esc <- lav_model_pd_block_descent(x, dx = dx, blk = blk,
+                                      var_ref = var_ref)
+    if (!(esc$size > tol_dx)) {
+      next
+    }
+    x_best <- NULL
+    fx_best <- fx
+    step <- esc$step
+    for (i in seq_len(n_try)) {
+      x_try <- x + step * esc$dir
+      fx_try <- Inf
+      if (lav_model_pd_admissible(x_try, pd = pd_b, tol = -1e-12)) {
+        fx_try <- try(as.numeric(fn(x_try)), silent = TRUE)
+        if (inherits(fx_try, "try-error") || !is.finite(fx_try)) {
+          fx_try <- Inf
+        }
+      }
+      if (fx_try < fx_best) {
+        x_best <- x_try
+        fx_best <- fx_try
+      } else if (!is.null(x_best)) {
+        # past the best step
+        break
+      }
+      step <- step / 4
+    }
+    if (!is.null(x_best)) {
+      x <- x_best
+      fx <- fx_best
+      out_names <- c(out_names, blk$names)
+    }
+  }
+  if (length(out_names) == 0L ||
+      !(fx_start - fx > tol * max(abs(fx_start), 1e-02))) {
+    return(NULL)
+  }
+  list(x = x, fx = fx, names = unique(out_names))
 }
 
 # extra variables that must be treated as latent variables when the PSI
