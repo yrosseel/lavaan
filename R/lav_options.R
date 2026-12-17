@@ -318,9 +318,9 @@ lav_options_set <- function(opt = NULL) {
   opt <- lav_options_check(opt, opt_check, "")
 
   # check option 'start'
-  if (is.character(opt$start) && all(opt$start != c("default", "simple"))) {
+  if (is.character(opt$start) && all(opt$start != c("default", "simple", "mgm"))) {
     lav_msg_stop(gettext(
-      "start option must be 'default', 'simple', a fitted object,
+      "start option must be 'default', 'simple', 'mgm', a fitted object,
       a vector of parameter values, or a parameter table"
     ))
   }

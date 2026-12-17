@@ -1131,8 +1131,9 @@ Categorical estimation options:
 Starting values options:
 
 \describe{
-    \item{\code{start}:}{If it is a character string, the two options are 
-      currently \code{"simple"} and \code{"default"}. In the first case, all 
+    \item{\code{start}:}{If it is a character string, the options are
+      currently \code{"simple"}, \code{"default"} and \code{"mgm"}.
+      In the first case, all 
       parameter values are set to zero, except the factor loadings and
       (residual) variances, which are set to 0.7 and 1.0 respectively.
       When \code{start} is \code{"default"}, the factor loadings are
@@ -1141,6 +1142,19 @@ Starting values options:
       observed variance, and all other (residual) variances are set to 0.05.
       The remaining parameters (regression coefficients, covariances) are
       set to zero.
+      When \code{start} is \code{"mgm"}, (non-iterative) starting values
+      are computed for (almost) all the parameters of the model, including
+      the (co)variances of the latent variables, the regression coefficients,
+      the residual covariances, and the latent means. They are based on the
+      multiple group method: the loadings of a factor are derived from the
+      covariances of its indicators with the (signed) sum score of these
+      indicators, after correcting for the residual variances. These starting
+      values are usually (much) closer to the solution, and the optimizer
+      often needs fewer iterations. They are only available for single-level
+      models with continuous data (without \code{conditional_x = TRUE});
+      in all other settings, and if the value of the objective function is
+      not smaller than for the default starting values, the default starting
+      values are used instead (without a warning).
       If \code{start} is a numerical vector, it should contain the starting
       values for all the free parameters (in the same order as the parameter
       table).

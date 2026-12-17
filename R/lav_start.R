@@ -89,8 +89,11 @@ lav_start <- function(start_method = "default",
   if (start_method_lc != "simple" && !samplestats_flag) {
       start_method_lc <- start_method <- "simple"
     }
-    if (start_method_lc == "default") {
+    if (start_method_lc == "default" || start_method_lc == "mgm") {
       # nothing to do
+      # (start = "mgm": the default starting values are computed first; they
+      #  are replaced later on, once the model matrices are available; see
+      #  lav_start_mgm())
     } else if (start_method == "simple") {
       start <- numeric(length(lavpartable$ustart))
       # if(categorical || correlation) {

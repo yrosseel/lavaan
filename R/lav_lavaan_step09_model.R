@@ -93,6 +93,25 @@ lav_step09_model <- function(slot_model = NULL,
       # re-adjust parameter table
       lavpartable$start <- lav_model_get_parameters(lavmodel, type = "user")
     }
+
+    # start = "mgm": replace the default starting values by starting values
+    # based on the multiple group method (if the model can be handled, and
+    # if they are better than the default ones)
+    if (is.character(lavoptions$start) &&
+        tolower(lavoptions$start) == "mgm") {
+      mgm <- lav_start_mgm(
+        lavmodel = lavmodel, lavpartable = lavpartable,
+        lavsamplestats = lavsamplestats, lavdata = lavdata
+      )
+      if (!is.null(mgm)) {
+        lavmodel <- mgm$lavmodel
+        lavpartable$start <- lav_model_get_parameters(lavmodel, type = "user")
+      }
+      if (lav_verbose()) {
+        cat(" [start: ", if (is.null(mgm)) "default" else mgm$used, "]",
+            sep = "")
+      }
+    }
     if (lav_verbose()) {
       cat(" done.\n")
     }
