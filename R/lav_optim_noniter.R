@@ -68,12 +68,16 @@ lav_optim_noniter <- function(lavmodel = NULL, lavsamplestats = NULL,
       lavoptions = lavoptions
     ), silent = TRUE)
   } else if (lavoptions$estimator == "MGM") {
-    x <- try(lav_cfa_guttman1952_internal(
+    # no try(): the MGM checks raise informative errors (unsupported model
+    # features) that should reach the user -- and stop the call -- rather
+    # than being printed, followed by an object that silently contains the
+    # starting values
+    x <- lav_cfa_guttman1952_internal(
       lavmodel = lavmodel,
       lavsamplestats = lavsamplestats, lavpartable = lavpartable,
       lavdata = lavdata, lavh1 = lavh1,
       lavoptions = lavoptions
-    ), silent = FALSE)
+    )
   } else if (lavoptions$estimator == "BENTLER1982") {
     x <- try(lav_cfa_bentler1982_internal(
       lavmodel = lavmodel,

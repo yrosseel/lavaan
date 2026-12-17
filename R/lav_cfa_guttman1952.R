@@ -26,6 +26,71 @@
 #                   by (multiple-group) ML, in the spirit of the SAM
 #                   structural step
 
+# YR 16 Dec 2026: - signed sum scores: indicators that correlate negatively
+#                   with the other indicators of their factor (reverse-keyed
+#                   items) are reflected before the sum scores are formed,
+#                   and their loadings are reflected back afterwards; the
+#                   estimates are now equivariant under reflection
+#                 - equality constraints among loadings of DIFFERENT
+#                   factors (eg longitudinal invariance), if these factors
+#                   are scaled by a fixed loading: the tied loadings are
+#                   averaged in the final metric
+#                 - factors with fixed loadings only (growth factors): no
+#                   first stage is needed for them; their (co)variances are
+#                   estimated in the second stage, given the loadings
+#                 - second-order factors: the first stage is applied again,
+#                   one level up, to the (saturated) covariance matrix of
+#                   the first-order factors
+
+# signs for the sum scores: +1, or -1 for an indicator that is reflected.
+# Per factor, the signs of its (cross-loading free) indicators are those of
+# the first eigenvector of their correlation matrix (without the diagonal),
+# oriented so that the scaling indicator is not reflected. With all
+# correlations positive, all signs are +1 (Perron-Frobenius), and nothing
+# changes.
+lav_cfa_mgm_signs <- function(s, m_b, marker_idx = NULL,
+                              cross_idx = integer(0L)) {
+  nvar <- ncol(s)
+  d <- rep(1, nvar)
+  s_diag <- diag(s)
+  for (f in seq_len(ncol(m_b))) {
+    idx <- setdiff(which(m_b[, f] != 0), cross_idx)
+    n <- length(idx)
+    if (n < 2L || any(!is.finite(s_diag[idx])) || any(s_diag[idx] <= 0)) {
+      next
+    }
+    r <- s[idx, idx, drop = FALSE] / sqrt(tcrossprod(s_diag[idx]))
+    diag(r) <- 0
+    if (all(r >= 0)) {
+      next
+    }
+    if (n == 2L) {
+      v <- c(1, if (r[1L, 2L] < 0) -1 else 1)
+    } else {
+      v <- sign(r[, which.max(colSums(abs(r)))])
+      v[v == 0] <- 1
+      for (it in seq_len(50L)) {
+        v_new <- drop(r %*% v)
+        v_norm <- sqrt(sum(v_new * v_new))
+        if (!is.finite(v_norm) || v_norm == 0) {
+          v <- rep(1, n)
+          break
+        }
+        v <- v_new / v_norm
+      }
+      v <- ifelse(v < 0, -1, 1)
+    }
+    m_pos <- if (is.null(marker_idx)) NA_integer_ else match(marker_idx[f], idx)
+    if (!is.na(m_pos)) {
+      v <- v * v[m_pos]
+    } else if (sum(v) < 0) {
+      v <- -v
+    }
+    d[idx] <- v
+  }
+  d
+}
+
 # per-block MGM ingredients: given the sample covariance matrix 's', the
 # 0/1 pattern matrix 'm_b' (nvar x nfac) and the residual variances 'theta',
 # compute the reduced covariance matrix (SminTheta), the normalized
@@ -637,17 +702,16 @@ lav_cfa_guttman1952_internal <- function(lavobject = NULL, # convenience
     }
   }
   mgm_varcov <- toupper(mgm_varcov)
+  # signed sum scores (reflect reverse-keyed indicators)?
+  mgm_signed <- ea[["mgm_signed"]]
+  if (is.null(mgm_signed)) {
+    mgm_signed <- TRUE
+  }
 
   # no structural part!
   if (any(lavpartable$op == "~")) {
     lav_msg_stop(gettext(
       "the MGM (guttman1952) estimator is only available for CFA models"))
-  }
-  # no BETA matrix! (i.e., no higher-order factors)
-  if (!is.null(lavmodel@GLIST$beta)) {
-    lav_msg_stop(gettext(
-      "the MGM (guttman1952) estimator is not available for models that
-       require a BETA matrix"))
   }
   # only simple (a == b) equality constraints are supported (those are
   # absorbed by ceq.simple = TRUE; anything left over is more general)
@@ -665,13 +729,110 @@ lav_cfa_guttman1952_internal <- function(lavobject = NULL, # convenience
     rep(1L, length(lavpartable$op))
   }
 
-  # no common factors at all (e.g., the baseline/independence model that
-  # accompanies the Browne residual test statistics): there is no first
-  # stage; estimate all free variances/covariances (and means) directly
+  # ------------------------------------------------------------------
+  # the structure of the measurement model, per block:
+  #  - higher-order factors (factors measured by other factors): only
+  #    second-order factors are supported, and a first-order factor can be
+  #    an indicator of a single second-order factor only
+  #  - factors with fixed loadings only (at least two fixed nonzero
+  #    loadings, no free loadings; eg growth factors): they need no first
+  #    stage; their (co)variances are estimated in the second stage
+  #  - the remaining (first-order) factors go through the first stage,
+  #    together with the observed indicators that do not belong to a
+  #    first-order factor with fixed loadings only
+  # ------------------------------------------------------------------
+  struct <- vector("list", nblocks)
+  for (b in seq_len(nblocks)) {
+    ov_all <- lavpta$vnames$ov[[b]]
+    lv_all <- lavpta$vnames$lv.regular[[b]]
+    lrow <- which(lavpartable$op == "=~" & pt_block == b)
+    l_lhs <- lavpartable$lhs[lrow]
+    l_rhs <- lavpartable$rhs[lrow]
+    l_free <- lavpartable$free[lrow] > 0L
+    l_fix <- !l_free & !is.na(lavpartable$ustart[lrow]) &
+      lavpartable$ustart[lrow] != 0
+    lat_ind <- l_rhs %in% lv_all
+    ho_names <- unique(l_lhs[lat_ind])
+    child <- l_rhs[lat_ind]
+    if (length(ho_names) > 0L) {
+      if (any(l_lhs[!lat_ind] %in% ho_names)) {
+        lav_msg_stop(gettext(
+          "the MGM (guttman1952) estimator does not support factors that
+           are measured by both observed and latent indicators"))
+      }
+      if (any(child %in% ho_names)) {
+        lav_msg_stop(gettext(
+          "the MGM (guttman1952) estimator supports second-order factors
+           only (no third-order factors)"))
+      }
+    }
+    fixed_only <- vapply(lv_all, function(fn) {
+      !any(l_free[l_lhs == fn]) && sum(l_fix[l_lhs == fn]) >= 2L
+    }, logical(1L))
+    fo_names <- lv_all[fixed_only]
+    if (anyDuplicated(l_rhs[lat_ind & !l_lhs %in% fo_names])) {
+      lav_msg_stop(gettext(
+        "the MGM (guttman1952) estimator requires that a first-order
+         factor is an indicator of a single second-order factor only
+         (unless the second-order factors have fixed loadings only)"))
+    }
+    ho_fixed <- intersect(ho_names, fo_names)
+    ho_est <- setdiff(ho_names, fo_names)
+    fo_first <- setdiff(fo_names, ho_names)
+    if (length(ho_fixed) > 0L && length(ho_est) > 0L) {
+      lav_msg_stop(gettext(
+        "the MGM (guttman1952) estimator does not support a mixture of
+         second-order factors with free loadings and second-order factors
+         with fixed loadings only"))
+    }
+    lv_sub <- setdiff(lv_all, c(ho_names, fo_first))
+    fo_ind <- unique(l_rhs[l_lhs %in% fo_first])
+    if (any(l_rhs[l_lhs %in% lv_sub] %in% fo_ind) || any(child %in% fo_first)) {
+      lav_msg_stop(gettext(
+        "the MGM (guttman1952) estimator requires that the indicators of a
+         factor with fixed loadings only do not load on other factors, and
+         that such a factor is not an indicator of a second-order factor"))
+    }
+    struct[[b]] <- list(
+      ov_sub = ov_all[!ov_all %in% fo_ind], lv_sub = lv_sub,
+      ho_est = ho_est, ho_fixed = ho_fixed, fo_first = fo_first,
+      child = child
+    )
+  }
+  ho_flag <- any(vapply(struct, function(st) {
+    length(st$ho_est) + length(st$ho_fixed) > 0L
+  }, logical(1L)))
+  fo_flag <- any(vapply(struct, function(st) {
+    length(st$fo_first) > 0L
+  }, logical(1L)))
+  n_est <- vapply(struct, function(st) length(st$lv_sub), integer(1L))
+  if (any(n_est == 0L) && !all(n_est == 0L)) {
+    lav_msg_stop(gettext(
+      "the MGM (guttman1952) estimator requires that either all groups or
+       none of the groups contain factors with free loadings"))
+  }
+  # a BETA matrix that does not stem from second-order factors?
+  if (!is.null(lavmodel@GLIST$beta) && !ho_flag) {
+    lav_msg_stop(gettext(
+      "the MGM (guttman1952) estimator is not available for models that
+       require a BETA matrix"))
+  }
+
+  # no first stage at all: either no common factors (e.g., the
+  # baseline/independence model that accompanies the Browne residual test
+  # statistics), or factors with fixed loadings only (e.g., a growth
+  # model); estimate all free variances/covariances (and means) directly
   # with the same second-stage machinery the estimator uses for its
-  # undirected block (ULS is exact here: with no loadings the implied
-  # covariance matrix is linear in the free cells)
-  if (!any(lavpartable$op == "=~")) {
+  # undirected block (given the loadings, the implied covariance matrix is
+  # linear in the free cells; without loadings, ULS is exact)
+  if (all(n_est == 0L)) {
+    early_method <- "ULS"
+    if (any(lavpartable$op == "=~")) {
+      early_method <- mgm_varcov
+      if (early_method %in% c("DEFAULT", "NONE")) {
+        early_method <- "RLS"
+      }
+    }
     x <- lav_model_get_parameters(lavmodel)
     implied <- if (!is.null(lavh1$implied$cov)) {
       lavh1$implied
@@ -693,7 +854,7 @@ lav_cfa_guttman1952_internal <- function(lavobject = NULL, # convenience
         tb <- lav_sem_miiv_varcov_block(
           b = b, fu = fu_b, delta_b = delta_list[[b]],
           implied = implied, lavmodel = lavmodel, x = x,
-          iv_varcov_method = "ULS", return_h = FALSE
+          iv_varcov_method = early_method, return_h = FALSE
         )
         x[fu_b] <- as.numeric(tb)
       }
@@ -718,18 +879,32 @@ lav_cfa_guttman1952_internal <- function(lavobject = NULL, # convenience
   block_info <- vector("list", nblocks)
   cells <- NULL # all pattern (nonzero) lambda cells, over all blocks
   res_cov_flag <- FALSE
+  # the signs of the sum scores are determined from the pooled covariance
+  # matrix if all blocks contain the same observed variables (so that tied
+  # loadings are reflected in the same way in all groups)
+  s_pool <- NULL
+  if (mgm_signed && nblocks > 1L && all(vapply(seq_len(nblocks), function(b) {
+    identical(lavpta$vnames$ov[[b]], lavpta$vnames$ov[[1L]])
+  }, logical(1L)))) {
+    w_pool <- unlist(lavsamplestats@nobs)[seq_len(nblocks)]
+    s_pool <- Reduce(`+`, lapply(seq_len(nblocks), function(b) {
+      lavsamplestats@cov[[b]] * w_pool[b]
+    })) / sum(w_pool)
+  }
   for (b in seq_len(nblocks)) {
-    ov_names <- lavpta$vnames$ov[[b]]
-    lv_names <- lavpta$vnames$lv.regular[[b]]
+    ov_all <- lavpta$vnames$ov[[b]]
+    ov_names <- struct[[b]]$ov_sub
+    lv_names <- struct[[b]]$lv_sub
+    ov_pos <- match(ov_names, ov_all)
     nvar <- length(ov_names)
     nfac <- length(lv_names)
-    sample_cov <- lavsamplestats@cov[[b]]
+    sample_cov <- lavsamplestats@cov[[b]][ov_pos, ov_pos, drop = FALSE]
     nobs_b <- lavsamplestats@nobs[[b]]
 
     # free lambda cells (from the parameter table; with ceq.simple = TRUE
     # equality-constrained cells share the same 'free' index)
     lam_pt_idx <- which(lavpartable$op == "=~" & pt_block == b &
-      lavpartable$free > 0L)
+      lavpartable$free > 0L & lavpartable$lhs %in% lv_names)
     lam_ov <- match(lavpartable$rhs[lam_pt_idx], ov_names)
     lam_fac <- match(lavpartable$lhs[lam_pt_idx], lv_names)
     if (anyNA(lam_ov) || anyNA(lam_fac)) {
@@ -828,7 +1003,26 @@ lav_cfa_guttman1952_internal <- function(lavobject = NULL, # convenience
       lavpartable = lavpartable, pt_block = pt_block, b = b,
       ov_names = ov_names, lavpta = lavpta
     )
+    # signed sum scores: reflect the indicators that correlate negatively
+    # with the other indicators of their factor (reverse-keyed items); all
+    # computations below use the reflected covariance matrix, and the
+    # loadings are reflected back after the first stage
+    sgn <- rep(1, nvar)
+    if (mgm_signed) {
+      s_sign <- if (is.null(s_pool)) {
+        sample_cov
+      } else {
+        s_pool[ov_pos, ov_pos, drop = FALSE]
+      }
+      sgn <- lav_cfa_mgm_signs(
+        s = s_sign, m_b = m_b, marker_idx = marker_idx,
+        cross_idx = cross_idx
+      )
+    }
     s_use <- sample_cov
+    if (any(sgn < 0)) {
+      s_use <- s_use * tcrossprod(sgn)
+    }
     if (any(contam)) {
       res_cov_flag <- TRUE
       fac_of <- rep(NA_integer_, nvar)
@@ -851,6 +1045,7 @@ lav_cfa_guttman1952_internal <- function(lavobject = NULL, # convenience
         value = ifelse(lavpartable$free[cov_idx] > 0L,
           NA_real_, lavpartable$ustart[cov_idx])
       )
+      pairs$value <- pairs$value * sgn[pairs$i] * sgn[pairs$j]
       s_use <- lav_cfa_mgm_purge(
         s = s_use, fac_of = fac_of, pairs = pairs, contam = contam
       )
@@ -897,12 +1092,42 @@ lav_cfa_guttman1952_internal <- function(lavobject = NULL, # convenience
       theta_fixed[match(lavpartable$lhs[var_idx], ov_names)] <-
         lavpartable$ustart[var_idx]
     }
+    # With cross-loadings, an EXTERNAL tetrad (i; a, z) -- a an indicator
+    # of the same factor, z a variable outside the factor -- is only valid
+    # if a has no cross-loading (a cross-loading anchor is associated with
+    # z through its other factor(s) too, and this does not cancel out as it
+    # does in a within-factor tetrad): mask the pairs (cross-loading
+    # indicator, variable outside the factor), per factor. Without this, a
+    # factor whose other indicators all have cross-loadings would get a
+    # wrong residual variance for its only clean indicator -- and that
+    # indicator anchors the rotation step and the metric of the factor.
+    sep_list <- NULL
+    if (length(cross_idx) > 0L) {
+      sep_list <- lapply(seq_len(nfac), function(f) {
+        sep_f <- !contam_theta
+        out_f <- which(m_b[, f] == 0L)
+        sep_f[cross_idx, out_f] <- FALSE
+        sep_f[out_f, cross_idx] <- FALSE
+        sep_f
+      })
+    }
     theta <- as.numeric(lav_cfa_theta_pattern(
       s = s_use, ind_pat = m_b, ov_names = ov_names, lv_names = lv_names,
-      lavoptions = lavoptions, contam = contam_theta,
-      theta_fixed = theta_fixed
+      lavoptions = lavoptions, contam = contam_theta, sep_list = sep_list,
+      theta_fixed = theta_fixed, external_pairs = FALSE
     ))
+    # (a cross-loading indicator only needs a placeholder)
+    na_cross <- cross_idx[is.na(theta[cross_idx])]
+    theta[na_cross] <- diag(s_use)[na_cross] / 2
     if (anyNA(theta)) {
+      if (length(cross_idx) > 0L) {
+        lav_msg_stop(gettextf(
+          "unable to obtain an initial residual-variance estimate for some
+           indicators (%s): not enough clean tetrads. With cross-loadings,
+           every factor needs at least two indicators without
+           cross-loadings (or one, if its residual variance is fixed).",
+          lav_msg_view(ov_names[is.na(theta)], "none")))
+      }
       lav_msg_stop(gettext(
         "unable to obtain an initial residual-variance estimate for some
          indicators (not enough clean tetrads); factors need at least two
@@ -916,7 +1141,7 @@ lav_cfa_guttman1952_internal <- function(lavobject = NULL, # convenience
       sample_cov = s_use, nobs = nobs_b,
       cross_idx = cross_idx, failed_vars = failed_vars,
       scale_type = scale_type, marker_value = marker_value,
-      scale_target = scale_target,
+      scale_target = scale_target, sgn = sgn,
       lambda_nonzero_idx = (lam_fac - 1L) * nvar + lam_ov
     )
 
@@ -951,16 +1176,35 @@ lav_cfa_guttman1952_internal <- function(lavobject = NULL, # convenience
        parameter"))
   }
 
-  # tie classes must stay within a single factor (the constrained solve
-  # operates in the normalized sum-score metric, which is factor-specific)
+  # tie classes within a single factor (across groups) are honored by the
+  # constrained solve in the normalized sum-score metric, which is
+  # factor-specific. A tie class that involves DIFFERENT factors (e.g.,
+  # longitudinal invariance) is only meaningful if all these factors are
+  # scaled by a fixed loading: the loadings are then estimated without the
+  # tie, and the tied cells are averaged in the final (marker) metric
+  # afterwards ('late' classes); the variances/covariances are
+  # re-estimated in the second stage, given the tied loadings
+  late_classes <- list()
   if (has_ties) {
-    for (class_idx in tie_classes) {
+    late <- logical(length(tie_classes))
+    for (k in seq_along(tie_classes)) {
+      class_idx <- tie_classes[[k]]
       if (length(unique(cells$facname[class_idx])) > 1L) {
-        lav_msg_stop(gettext(
-          "the MGM (guttman1952) estimator does not support equality
-           constraints among loadings of different factors"))
+        marker_scaled <- vapply(class_idx, function(r) {
+          block_info[[cells$block[r]]]$scale_type[cells$fac[r]] == "marker"
+        }, logical(1L))
+        if (!all(marker_scaled)) {
+          lav_msg_stop(gettext(
+            "the MGM (guttman1952) estimator does not support equality
+             constraints among loadings of different factors, unless all
+             these factors are scaled by a fixed (marker) loading"))
+        }
+        late[k] <- TRUE
       }
     }
+    late_classes <- tie_classes[late]
+    tie_classes <- tie_classes[!late]
+    has_ties <- length(tie_classes) > 0L
   }
 
   # helper: per factor name, partition the blocks into connected
@@ -1011,10 +1255,14 @@ lav_cfa_guttman1952_internal <- function(lavobject = NULL, # convenience
   }
 
   # second stage for the variances/covariances?
+  # (always needed with residual covariances, with loadings that are tied
+  # across factors, with factors with fixed loadings only, and with
+  # second-order factors)
+  stage2_needed <- res_cov_flag || ho_flag || fo_flag ||
+    length(late_classes) > 0L
   if (mgm_varcov == "DEFAULT") {
-    mgm_varcov <- if (res_cov_flag) "RLS" else "NONE"
-  } else if (mgm_varcov == "NONE" && res_cov_flag) {
-    # residual covariances require the second stage
+    mgm_varcov <- if (stage2_needed) "RLS" else "NONE"
+  } else if (mgm_varcov == "NONE" && stage2_needed) {
     mgm_varcov <- "RLS"
   }
 
@@ -1255,6 +1503,14 @@ lav_cfa_guttman1952_internal <- function(lavobject = NULL, # convenience
     }
   }
 
+  # signed sum scores: reflect the loadings back (psi and theta are not
+  # affected)
+  for (b in seq_len(nblocks)) {
+    if (any(block_info[[b]]$sgn < 0)) {
+      block_info[[b]]$lambda <- block_info[[b]]$lambda * block_info[[b]]$sgn
+    }
+  }
+
   # ------------------------------------------------------------------
   # restore the requested metric for the factors that are not scaled by
   # a loading fixed to 1: rescaling a factor (lambda[, f] * s, and psi
@@ -1272,7 +1528,8 @@ lav_cfa_guttman1952_internal <- function(lavobject = NULL, # convenience
   for (b in seq_len(nblocks)) {
     psi_pin_loose[[b]] <- integer(0L)
   }
-  need_rescale <- any(vapply(block_info, function(bi) {
+  # (with second-order factors, the metric is restored further below)
+  need_rescale <- !ho_flag && any(vapply(block_info, function(bi) {
     any(bi$scale_type != "marker") || any(bi$marker_value != 1)
   }, logical(1L)))
   if (need_rescale) {
@@ -1409,6 +1666,11 @@ lav_cfa_guttman1952_internal <- function(lavobject = NULL, # convenience
     }
   }
 
+  if (ho_flag) {
+    # the first-order factor covariances are implied by the second-order
+    # factors: the saturated stage-1 estimates are needed as they are
+    psi_restricted <- FALSE
+  }
   if (psi_restricted) {
     ids <- sort(unique(psi_ids_all))
     id_list <- lapply(psi_id, function(m) {
@@ -1458,12 +1720,291 @@ lav_cfa_guttman1952_internal <- function(lavobject = NULL, # convenience
     }
   }
 
-  # fill in the model matrices
+  # ------------------------------------------------------------------
+  # loadings that are tied across different factors: average the tied
+  # cells (all the factors involved are in the marker metric)
+  # ------------------------------------------------------------------
+  if (length(late_classes) > 0L) {
+    for (class_idx in late_classes) {
+      vals <- vapply(class_idx, function(r) {
+        block_info[[cells$block[r]]]$lambda[cells$ov[r], cells$fac[r]]
+      }, numeric(1L))
+      for (r in class_idx) {
+        block_info[[cells$block[r]]]$lambda[cells$ov[r], cells$fac[r]] <-
+          mean(vals)
+      }
+    }
+  }
+
+  # ------------------------------------------------------------------
+  # second-order factors: the first stage again, one level up. The
+  # (saturated) covariance matrix of the first-order factors plays the
+  # role of the sample covariance matrix, the first-order factors are the
+  # indicators, and their residual variances (the diagonal of PSI) are the
+  # 'theta' values. A first-order factor that is not an indicator of a
+  # second-order factor enters as a factor with a single indicator and no
+  # residual variance. Only the second-order loadings (and the metric of
+  # all factors) are taken from this step: all variances/covariances are
+  # re-estimated in the second stage.
+  # ------------------------------------------------------------------
+  if (ho_flag) {
+    gl_beta_idx <- which(names(lavmodel@GLIST) == "beta")
+    for (b in seq_len(nblocks)) {
+      bi <- block_info[[b]]
+      st <- struct[[b]]
+      nf1 <- bi$nfac
+      if (has_ties && any(bi$scale_type != "marker")) {
+        lav_msg_stop(gettext(
+          "the MGM (guttman1952) estimator with second-order factors and
+           equality constraints among the first-order loadings requires
+           that all first-order factors are scaled by a fixed (marker)
+           loading"))
+      }
+      s1 <- ifelse(bi$scale_type == "marker", bi$marker_value, 1)
+      lam1 <- t(t(bi$lambda) * s1)
+      v1 <- bi$psi / tcrossprod(s1)
+      dep <- bi$lv_names %in% st$child
+      lv_all <- lavpta$vnames$lv.regular[[b]]
+      # target values for the (free) elements of PSI
+      psi_t <- matrix(0, length(lv_all), length(lv_all),
+        dimnames = list(lv_all, lv_all))
+      beta_rows <- integer(0L)
+      beta_vals <- numeric(0L)
+      rescale_first <- function(f, r) {
+        # rescale first-order factor f so that the variance r becomes the
+        # fixed value in the model
+        if (!is.finite(r) || r == 0) {
+          lav_msg_stop(gettextf(
+            "unable to restore the metric of factor %s (its estimated
+             (residual) variance is zero)", bi$lv_names[f]))
+        }
+        if (r < 0) {
+          lav_msg_warn(gettextf(
+            "the estimated (residual) variance of factor %s is not
+             positive; the rescaling to the fixed-variance metric uses its
+             absolute value", bi$lv_names[f]))
+        }
+        sqrt(abs(r) / bi$scale_target[f])
+      }
+
+      if (length(st$ho_est) == 0L) {
+        # second-order factors with fixed loadings only: no second level
+        if (any(bi$scale_type[dep] != "marker")) {
+          lav_msg_stop(gettext(
+            "the MGM (guttman1952) estimator requires that the indicators
+             of a second-order factor with fixed loadings only are scaled
+             by a fixed (marker) loading"))
+        }
+        for (f in which(!dep & bi$scale_type == "variance")) {
+          sf <- rescale_first(f, v1[f, f])
+          lam1[, f] <- lam1[, f] * sf
+          v1[f, ] <- v1[f, ] / sf
+          v1[, f] <- v1[, f] / sf
+        }
+        psi_t[bi$lv_names, bi$lv_names] <- v1
+      } else {
+        top <- c(st$ho_est, bi$lv_names[!dep])
+        ntop <- length(top)
+        nho <- length(st$ho_est)
+        m2 <- matrix(0, nf1, ntop)
+        marker2 <- integer(ntop)
+        mval2 <- rep(1, ntop)
+        type2 <- rep("self", ntop)
+        target2 <- rep(NA_real_, ntop)
+        for (g in seq_len(nho)) {
+          rows_g <- which(lavpartable$op == "=~" & pt_block == b &
+            lavpartable$lhs == st$ho_est[g])
+          ch <- match(lavpartable$rhs[rows_g], bi$lv_names)
+          fr <- lavpartable$free[rows_g] > 0L
+          fx <- !fr & !is.na(lavpartable$ustart[rows_g]) &
+            lavpartable$ustart[rows_g] != 0
+          m2[ch[fr | fx], g] <- 1
+          if (sum(fx) > 1L) {
+            lav_msg_stop(gettext(
+              "the MGM (guttman1952) estimator supports at most one fixed
+               nonzero (scaling) loading per factor"))
+          }
+          if (sum(fx) == 1L) {
+            type2[g] <- "marker"
+            marker2[g] <- ch[fx]
+            mval2[g] <- lavpartable$ustart[rows_g][fx]
+          } else {
+            vrow <- which(lavpartable$op == "~~" & pt_block == b &
+              lavpartable$lhs == st$ho_est[g] &
+              lavpartable$rhs == st$ho_est[g] & lavpartable$free == 0L)
+            v <- if (length(vrow) > 0L) lavpartable$ustart[vrow[1L]] else NA
+            if (is.na(v) || v <= 0 || !any(fr)) {
+              lav_msg_stop(gettextf(
+                "the scale of factor %s is not identified: fix a loading
+                 (marker), or fix the factor variance (std_lv)",
+                st$ho_est[g]))
+            }
+            type2[g] <- "variance"
+            target2[g] <- v
+            marker2[g] <- ch[fr][1L]
+          }
+          beta_rows <- c(beta_rows, rows_g[fr])
+        }
+        for (k in seq_len(ntop - nho)) {
+          f <- which(!dep)[k]
+          m2[f, nho + k] <- 1
+          marker2[nho + k] <- f
+        }
+        d2 <- rep(1, nf1)
+        if (mgm_signed) {
+          d2 <- lav_cfa_mgm_signs(
+            s = v1, m_b = m2[, seq_len(nho), drop = FALSE],
+            marker_idx = marker2[seq_len(nho)]
+          )
+        }
+        vs <- v1 * tcrossprod(d2)
+        theta2 <- as.numeric(lav_cfa_theta_pattern(
+          s = vs, ind_pat = m2, ov_names = bi$lv_names, lv_names = top,
+          lavoptions = lavoptions, contam = matrix(FALSE, nf1, nf1),
+          theta_fixed = ifelse(dep, NA_real_, 0)
+        ))
+        theta2[!dep] <- 0
+        if (anyNA(theta2)) {
+          lav_msg_stop(gettext(
+            "unable to obtain an initial estimate for the residual
+             variances of some first-order factors (not enough clean
+             tetrads); a second-order factor needs at least two
+             indicators, and a second-order factor with two indicators
+             must be correlated with the rest of the model"))
+        }
+        out2 <- lav_cfa_guttman1952(
+          s = vs, marker_idx = marker2,
+          lambda_nonzero_idx = which(m2 == 1), theta = theta2,
+          theta_bounds = theta_bounds, force_pd = force_pd,
+          psi_mapping = psi_mapping, nobs = bi$nobs
+        )
+        lam2 <- out2$lambda * d2
+        th2 <- out2$theta
+        psi2 <- out2$psi
+        # the metric of the second-order factors
+        for (g in seq_len(nho)) {
+          sg <- mval2[g]
+          if (type2[g] == "variance") {
+            if (!is.finite(psi2[g, g]) || psi2[g, g] == 0) {
+              lav_msg_stop(gettextf(
+                "unable to restore the metric of factor %s (its estimated
+                 variance is zero)", st$ho_est[g]))
+            }
+            sg <- sqrt(abs(psi2[g, g]) / target2[g])
+          }
+          lam2[, g] <- lam2[, g] * sg
+          psi2[g, ] <- psi2[g, ] / sg
+          psi2[, g] <- psi2[, g] / sg
+        }
+        # the metric of the first-order factors with a fixed (residual)
+        # variance
+        for (f in which(bi$scale_type == "variance")) {
+          if (dep[f]) {
+            sf <- rescale_first(f, th2[f])
+            lam2[f, ] <- lam2[f, ] / sf
+            th2[f] <- th2[f] / (sf * sf)
+          } else {
+            sf <- rescale_first(f, v1[f, f])
+            k <- match(bi$lv_names[f], top)
+            psi2[k, ] <- psi2[k, ] / sf
+            psi2[, k] <- psi2[, k] / sf
+          }
+          lam1[, f] <- lam1[, f] * sf
+        }
+        psi_t[top, top] <- psi2
+        if (any(dep)) {
+          dn <- bi$lv_names[dep]
+          psi_t[cbind(dn, dn)] <- th2[dep]
+        }
+        for (g in seq_len(nho)) {
+          rows_g <- which(lavpartable$op == "=~" & pt_block == b &
+            lavpartable$lhs == st$ho_est[g] & lavpartable$free > 0L)
+          ch <- match(lavpartable$rhs[rows_g], bi$lv_names)
+          beta_vals <- c(beta_vals, lam2[ch, g])
+        }
+      }
+      block_info[[b]]$lambda <- lam1
+      block_info[[b]]$psi_t <- psi_t
+      block_info[[b]]$beta_rows <- beta_rows
+      block_info[[b]]$beta_vals <- beta_vals
+    }
+    # second-order loadings that are tied (across groups): average them
+    # (only meaningful if all the factors involved are in the marker
+    # metric)
+    b_rows <- unlist(lapply(block_info, "[[", "beta_rows"))
+    b_vals <- unlist(lapply(block_info, "[[", "beta_vals"))
+    b_free <- lavpartable$free[b_rows]
+    if (anyDuplicated(b_free)) {
+      all_marker <- all(vapply(block_info, function(bi) {
+        all(bi$scale_type == "marker")
+      }, logical(1L)))
+      fixed_var <- lavpartable$op == "~~" & lavpartable$free == 0L &
+        lavpartable$lhs == lavpartable$rhs &
+        lavpartable$lhs %in% lavpartable$lhs[b_rows]
+      if (!all_marker || any(fixed_var)) {
+        lav_msg_stop(gettext(
+          "the MGM (guttman1952) estimator supports equality constraints
+           among second-order loadings only if all factors are scaled by a
+           fixed (marker) loading"))
+      }
+      b_vals <- as.numeric(tapply(b_vals, b_free, mean)[as.character(b_free)])
+      pos <- 0L
+      for (b in seq_len(nblocks)) {
+        nb <- length(block_info[[b]]$beta_rows)
+        block_info[[b]]$beta_vals <- b_vals[pos + seq_len(nb)]
+        pos <- pos + nb
+      }
+    }
+  }
+
+  # fill in the model matrices (only the first-order factors that went
+  # through the first stage, and their indicators)
   for (b in seq_len(nblocks)) {
     bi <- block_info[[b]]
-    lavmodel@GLIST[[gl_lambda_idx[b]]] <- bi$lambda
-    lavmodel@GLIST[[gl_theta_idx[b]]] <- diag(bi$theta, bi$nvar)
-    lavmodel@GLIST[[gl_psi_idx[b]]] <- bi$psi
+    lam <- lavmodel@GLIST[[gl_lambda_idx[b]]]
+    th <- lavmodel@GLIST[[gl_theta_idx[b]]]
+    psi <- lavmodel@GLIST[[gl_psi_idx[b]]]
+    if (nrow(lam) == bi$nvar && ncol(lam) == bi$nfac) {
+      lam <- bi$lambda
+      th <- diag(bi$theta, bi$nvar)
+      psi <- bi$psi
+    } else {
+      ov_pos <- match(bi$ov_names, lavmodel@dimNames[[gl_lambda_idx[b]]][[1L]])
+      lv_pos <- match(bi$lv_names, lavmodel@dimNames[[gl_lambda_idx[b]]][[2L]])
+      lam[ov_pos, lv_pos] <- bi$lambda
+      th_pos <- match(bi$ov_names, lavmodel@dimNames[[gl_theta_idx[b]]][[1L]])
+      th <- diag(diag(th), nrow(th))
+      th[cbind(th_pos, th_pos)] <- bi$theta
+      psi_names <- lavmodel@dimNames[[gl_psi_idx[b]]][[1L]]
+      if (ho_flag) {
+        # only the free elements of PSI (provisional values: they are
+        # re-estimated in the second stage)
+        prow <- which(lavpartable$op == "~~" & pt_block == b &
+          lavpartable$free > 0L & lavpartable$lhs %in% rownames(bi$psi_t) &
+          lavpartable$rhs %in% rownames(bi$psi_t))
+        for (r in prow) {
+          i <- match(lavpartable$lhs[r], psi_names)
+          j <- match(lavpartable$rhs[r], psi_names)
+          psi[i, j] <- psi[j, i] <-
+            bi$psi_t[lavpartable$lhs[r], lavpartable$rhs[r]]
+        }
+      } else {
+        psi_pos <- match(bi$lv_names, psi_names)
+        psi[psi_pos, psi_pos] <- bi$psi
+      }
+    }
+    lavmodel@GLIST[[gl_lambda_idx[b]]] <- lam
+    lavmodel@GLIST[[gl_theta_idx[b]]] <- th
+    lavmodel@GLIST[[gl_psi_idx[b]]] <- psi
+    if (ho_flag && length(bi$beta_rows) > 0L) {
+      beta <- lavmodel@GLIST[[gl_beta_idx[b]]]
+      beta_names <- lavmodel@dimNames[[gl_beta_idx[b]]]
+      beta[cbind(
+        match(lavpartable$rhs[bi$beta_rows], beta_names[[1L]]),
+        match(lavpartable$lhs[bi$beta_rows], beta_names[[2L]])
+      )] <- bi$beta_vals
+      lavmodel@GLIST[[gl_beta_idx[b]]] <- beta
+    }
   }
 
   # extract free parameters only

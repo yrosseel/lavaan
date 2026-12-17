@@ -424,7 +424,13 @@ lav_cfa_theta_pattern <- function(s = NULL, ind_pat = NULL, ov_names = NULL,
                                   lv_names = NULL, lavoptions = NULL,
                                   contam = NULL,
                                   sep_list = NULL, pure_mat = NULL,
-                                  theta_fixed = NULL, deriv = FALSE) {
+                                  theta_fixed = NULL, deriv = FALSE,
+                                  external_pairs = NULL) {
+  # external_pairs: also use tetrads with two external variables? (default:
+  # only if the admissible pairs are given per factor, by sep_list)
+  if (is.null(external_pairs)) {
+    external_pairs <- !is.null(sep_list)
+  }
   nvar <- ncol(s)
   pstar <- nvar * (nvar + 1L) / 2L
   ea <- lavoptions$estimator.args
@@ -500,7 +506,7 @@ lav_cfa_theta_pattern <- function(s = NULL, ind_pat = NULL, ov_names = NULL,
         tf <- lav_cfa_theta_spearman_masked(
           s_full = s, idx = idx, sep = sep_f, pure = pure_f,
           zpool = setdiff(seq_len(nvar), idx),
-          external_pairs = !is.null(sep_list),
+          external_pairs = external_pairs,
           bounds = js_theta_bounds, deriv = deriv
         )
         theta[idx] <- as.numeric(tf)

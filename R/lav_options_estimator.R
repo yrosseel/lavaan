@@ -17,7 +17,7 @@ lav_options_estimator_args_names <- function() {
     # MGM
     "zero_after_efa", "psi_mapping",
     "crossload_detect", "crossload_epc", "crossload_z", "crossload_max",
-    "mgm_varcov", "mgm_gamma", "mgm_jacobian",
+    "mgm_varcov", "mgm_gamma", "mgm_jacobian", "mgm_signed",
     # JS/JSA
     "js_small_sample", "js_theta", "js_theta_bounds", "js_theta_values",
     "js_lambda_floor",

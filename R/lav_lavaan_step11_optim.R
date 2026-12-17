@@ -176,17 +176,34 @@ lav_step11_estoptim <- function(lavdata = NULL,
 
       # non-iterative methods (fabin, miiv, ...)
     } else if (lavoptions$optim.method == "noniter") {
-      x <- try(
-        lav_optim_noniter(
+      if (lavoptions$estimator == "MGM") {
+        # no try(): the MGM estimator only stops with an informative error
+        # (a model feature that is not supported, or a step that can not
+        # be carried out for these data); there is no meaningful fallback,
+        # so the error should reach the user -- and stop the call --
+        # instead of being printed, followed by an object that contains
+        # the starting values
+        x <- lav_optim_noniter(
           lavmodel = lavmodel,
           lavsamplestats = lavsamplestats,
           lavh1 = lavh1,
           lavdata = lavdata,
           lavpartable = lavpartable,
           lavoptions = lavoptions
-        ),
-        silent = FALSE
-      )
+        )
+      } else {
+        x <- try(
+          lav_optim_noniter(
+            lavmodel = lavmodel,
+            lavsamplestats = lavsamplestats,
+            lavh1 = lavh1,
+            lavdata = lavdata,
+            lavpartable = lavpartable,
+            lavoptions = lavoptions
+          ),
+          silent = FALSE
+        )
+      }
       # EM for multilevel models
     } else if (lavoptions$optim.method == "em") {
       # multilevel only for now

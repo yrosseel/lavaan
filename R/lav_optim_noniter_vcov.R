@@ -199,16 +199,39 @@ lav_cfa_mgm_jac_theta <- function(s_mat = NULL, m_b = NULL,
       }
     } else {
       # masked/external tetrads (the JS helper carries the derivative)
+      # (as in the estimator: with cross-loadings, the pairs
+      #  (cross-loading indicator, variable outside the factor) are masked)
+      sep_f <- !both_cross
+      if (length(cross_idx) > 0L) {
+        out_f <- which(m_b[, f] == 0L)
+        sep_f[cross_idx, out_f] <- FALSE
+        sep_f[out_f, cross_idx] <- FALSE
+      }
       out <- lav_cfa_theta_spearman_masked(
-        s_full = s_mat, idx = f_idx, contam = both_cross,
+        s_full = s_mat, idx = f_idx, sep = sep_f,
         zpool = setdiff(seq_len(nvar), f_idx), bounds = "wide",
         deriv = TRUE
       )
-      if (anyNA(out)) {
+      out_val <- as.numeric(out)
+      out_d <- attr(out, "dtheta")
+      # a cross-loading indicator only needs a placeholder
+      for (k in which(is.na(out_val) & f_idx %in% cross_idx)) {
+        p <- f_idx[k]
+        if (theta0[p] != 0) {
+          # (already set through another factor)
+          out_val[k] <- theta0[p]
+          out_d[k, ] <- dtheta[p, ]
+        } else {
+          out_val[k] <- s_mat[p, p] / 2
+          out_d[k, ] <- 0
+          out_d[k, vpos(p, p)] <- 0.5
+        }
+      }
+      if (anyNA(out_val)) {
         return(NULL) # the estimation would have stopped
       }
-      theta0[f_idx] <- as.numeric(out)
-      dtheta[f_idx, ] <- attr(out, "dtheta")
+      theta0[f_idx] <- out_val
+      dtheta[f_idx, ] <- out_d
     }
     # worker bounds: clip to [0, s_pp]
     for (p in f_idx) {
@@ -291,6 +314,20 @@ lav_cfa_mgm_jacobian <- function(lavmodel = NULL, lavsamplestats = NULL,
   op <- lavpartable$op
   lam_all <- which(op == "=~" & free > 0L)
   has_ties <- any(duplicated(free[lam_all]))
+  # not covered: second-order factors, and loadings that are tied across
+  # different factors
+  if (!is.null(lavmodel@GLIST$beta)) {
+    return(NULL)
+  }
+  if (has_ties && any(tapply(lavpartable$lhs[lam_all], free[lam_all],
+                             function(z) length(unique(z))) > 1L)) {
+    return(NULL)
+  }
+  # signed sum scores (as in the estimator)
+  mgm_signed <- ea[["mgm_signed"]]
+  if (is.null(mgm_signed)) {
+    mgm_signed <- TRUE
+  }
 
   lavpta <- lav_pt_attributes(lavpartable)
   nblocks <- lav_pt_nblocks(lavpartable)
@@ -312,6 +349,16 @@ lav_cfa_mgm_jacobian <- function(lavmodel = NULL, lavsamplestats = NULL,
   # per-block structures and coverage checks
   # --------------------------------------------------------------------
   bi_list <- vector("list", nblocks)
+  sgn_list <- vector("list", nblocks)
+  s_pool <- NULL
+  if (mgm_signed && nblocks > 1L && all(vapply(seq_len(nblocks), function(b) {
+    identical(lavpta$vnames$ov[[b]], lavpta$vnames$ov[[1L]])
+  }, logical(1L)))) {
+    w_pool <- unlist(lavsamplestats@nobs)[seq_len(nblocks)]
+    s_pool <- Reduce(`+`, lapply(seq_len(nblocks), function(b) {
+      lavsamplestats@cov[[b]] * w_pool[b]
+    })) / sum(w_pool)
+  }
   res_cov_flag <- FALSE
   pin_flag <- FALSE # any ~~ cell fixed to a NONZERO value
   th_ids_all <- integer(0L)
@@ -425,6 +472,19 @@ lav_cfa_mgm_jacobian <- function(lavmodel = NULL, lavsamplestats = NULL,
 
     # residual covariances -> purge chain
     s_raw <- implied0$cov[[b]]
+    # signed sum scores: all stage-1 derivatives are taken with respect to
+    # the REFLECTED matrix; the reflection is undone further below
+    sgn <- rep(1, nvar)
+    if (mgm_signed) {
+      sgn <- lav_cfa_mgm_signs(
+        s = if (is.null(s_pool)) lavsamplestats@cov[[b]] else s_pool,
+        m_b = m_b, marker_idx = marker_idx, cross_idx = cross_idx
+      )
+    }
+    sgn_list[[b]] <- sgn
+    if (any(sgn < 0)) {
+      s_raw <- s_raw * tcrossprod(sgn)
+    }
     s_use <- s_raw
     p_chain <- NULL
     cov_idx <- which(op == "~~" & pt_block == b &
@@ -453,6 +513,7 @@ lav_cfa_mgm_jacobian <- function(lavmodel = NULL, lavsamplestats = NULL,
         value = ifelse(free[cov_idx] > 0L, NA_real_,
                        lavpartable$ustart[cov_idx])
       )
+      pairs$value <- pairs$value * sgn[pairs$i] * sgn[pairs$j]
       s_use <- lav_cfa_mgm_purge(
         s = s_raw, fac_of = fac_of, pairs = pairs, contam = contam,
         return_anchors = TRUE
@@ -1522,6 +1583,30 @@ lav_cfa_mgm_jacobian <- function(lavmodel = NULL, lavsamplestats = NULL,
       cc <- co$cov_vech[[b]]
       dx[, cc] <- dx[, cc, drop = FALSE] %*% bi_list[[b]]$p_chain
     }
+  }
+
+  # --------------------------------------------------------------------
+  # signed sum scores: undo the reflection. The stage-1 estimates are
+  # functions of the reflected matrix S* = D S D (D = diag(sgn)), so the
+  # column of the (i, j) moment is multiplied by sgn_i sgn_j; and the
+  # loadings of a reflected indicator change sign
+  # --------------------------------------------------------------------
+  flip_rows <- integer(0L)
+  for (b in seq_len(nblocks)) {
+    sgn <- sgn_list[[b]]
+    if (all(sgn > 0)) {
+      next
+    }
+    cc <- co$cov_vech[[b]]
+    dx[, cc] <- t(t(dx[, cc, drop = FALSE]) * lav_mat_vech(tcrossprod(sgn)))
+    bi <- bi_list[[b]]
+    lam_ov <- match(lavpartable$rhs[bi$lam_pt_idx], bi$ov_names)
+    flip_rows <- c(flip_rows, free[bi$lam_pt_idx[sgn[lam_ov] < 0]])
+  }
+  flip_rows <- unique(flip_rows)
+  if (length(flip_rows) > 0L) {
+    dx[flip_rows, ] <- -dx[flip_rows, , drop = FALSE]
+    x_pred[flip_rows] <- -x_pred[flip_rows]
   }
 
   # --------------------------------------------------------------------
