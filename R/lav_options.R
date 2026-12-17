@@ -1293,6 +1293,10 @@ lav_options_set <- function(opt = NULL) {
       opt$.optim.em.fallback <- TRUE
     } else {
       opt$optim.method <- "nlminb"
+      # new in 0.7-4: the optimizer was not chosen by the user; for models
+      # with many free parameters, we may switch to "l.bfgs.b" later (see
+      # lav_optim_auto_lbfgsb())
+      opt$.optim.lbfgsb.auto <- TRUE
     }
   }
 

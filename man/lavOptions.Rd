@@ -891,7 +891,15 @@ Optimization options:
       equality constraints (i.e., the model syntax
       does not include any "==", ">" or "<" operators),
       the available options are \code{"nlminb"} (the default), \code{"BFGS"},
-      \code{"L-BFGS-B"}. These are all quasi-newton methods. A
+      \code{"L-BFGS-B"}. These are all quasi-newton methods.
+      If the optimizer is not specified (and no \code{control} arguments
+      are given), \code{"L-BFGS-B"} is used instead of \code{"nlminb"} for
+      (single-level) models with many free parameters: at least 2000, and
+      at least four times the number of observed variables. For these
+      models, most of the computing time of \code{nlminb} is spent on
+      updating its (dense) quasi-newton matrix, while \code{"L-BFGS-B"}
+      only stores a limited number of correction pairs. Use
+      \code{optim_method = "nlminb"} to switch this off. A
       Gauss-Newton (Fisher scoring) method with Levenberg-Marquardt
       damping is also available (\code{optim_method = "GN"}); it can be
       used with the \code{"ML"}, \code{"GLS"}, \code{"WLS"},

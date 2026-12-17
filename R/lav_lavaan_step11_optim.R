@@ -106,6 +106,16 @@ lav_step11_estoptim <- function(lavdata = NULL,
       }
     }
 
+    # many free parameters: nlminb -> L-BFGS-B (new in 0.7-4); only if the
+    # optimizer was not chosen by the user; see lav_optim_auto_lbfgsb()
+    if (lav_optim_auto_lbfgsb(lavmodel = lavmodel, lavoptions = lavoptions,
+                              lavdata = lavdata)) {
+      lavoptions$optim.method <- "l.bfgs.b"
+      if (lav_verbose()) {
+        cat("many free parameters: using optim_method = \"l.bfgs.b\"\n")
+      }
+    }
+
     # pd_lv = TRUE (new in 0.7-3): keep the variance-covariance matrix of
     # the latent variables positive definite, by reparameterizing (the
     # blocks of) PSI during optimization; see lav_model_pd.R

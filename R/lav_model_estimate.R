@@ -990,8 +990,13 @@ lav_model_est <- function(lavmodel = NULL,
       ndeps = 1e-3,
       maxit = 10000,
       REPORT = 1L,
-      lmm = 5L,
-      factr = 1e7,
+      # lmm = 20 (was 5 in < 0.7-4): with only 5 correction pairs, many
+      # more iterations are sometimes needed for models with many variables
+      # factr = 1e5 (was 1e7 in < 0.7-4): with 1e7, the optimizer stops too
+      # early (estimates up to 0.05 standard errors away from the solution);
+      # with 1e5, the solution is as accurate as the one of nlminb
+      lmm = 20L,
+      factr = 1e5,
       pgtol = 0
     )
     control_lbfgsb <- modifyList(control_lbfgsb, lavoptions$control)
@@ -1755,4 +1760,56 @@ lav_model_est_runaway <- function(x = NULL, lavpartable = NULL,
   }
 
   out
+}
+
+# should we switch (automatically) from nlminb to L-BFGS-B?
+#
+# nlminb (the PORT library) keeps a dense npar x npar quasi-Newton matrix,
+# and the cost of updating this matrix grows quadratically with the number
+# of free parameters: about 2ms per iteration for 1000 parameters, 20ms for
+# 2000, 70ms for 3600 and 350ms for 7800 parameters; for large models, this
+# takes (much) more time than evaluating the objective function and the
+# gradient; L-BFGS-B only keeps a limited number of correction pairs
+#
+# we switch if (and only if)
+#   - the optimizer was not chosen by the user (optim_method = "default"),
+#     and no control = list() arguments (for nlminb) were given
+#   - nlminb would be used without (nonlinear or inequality) constraints
+#   - the number of free parameters (as seen by the optimizer) is at least
+#     2000, AND at least 4 times the number of observed variables (per
+#     block): if there are only a few parameters per observed variable (eg
+#     1000 indicators, 4 factors), evaluating the objective function is the
+#     dominating cost, and nlminb needs fewer evaluations
+#   - a single-level model
+#
+# benchmarks (Dec 2026): ~/semtest/claude_tests/optim_switch/
+lav_optim_auto_lbfgsb <- function(lavmodel = NULL, lavoptions = NULL,
+                                  lavdata = NULL, min_npar = 2000L,
+                                  min_ratio = 4) {
+  if (!isTRUE(lavoptions$.optim.lbfgsb.auto) ||
+      !identical(lavoptions$optim.method, "nlminb")) {
+    return(FALSE)
+  }
+  if (length(lavoptions$control) > 0L ||
+      !is.null(lavoptions$estimator.args$rbm_method)) {
+    return(FALSE)
+  }
+  # no bounded/constrained optimization via nlminb.constr
+  if (length(lavmodel@ceq.nonlinear.idx) > 0L ||
+      !(lavmodel@cin.simple.only ||
+        (length(lavmodel@cin.linear.idx) == 0L &&
+         length(lavmodel@cin.nonlinear.idx) == 0L))) {
+    return(FALSE)
+  }
+  if (lavdata@nlevels > 1L || lav_model_rs_flag(lavmodel)) {
+    return(FALSE)
+  }
+  # number of free parameters, as seen by the optimizer
+  npar <- lavmodel@nx.free
+  if (lavmodel@eq.constraints) {
+    npar <- ncol(lavmodel@eq.constraints.K)
+  }
+  nvar <- max(unlist(lavmodel@nvar), 1L)
+
+  npar >= min_npar && npar >= min_ratio * nvar
 }
