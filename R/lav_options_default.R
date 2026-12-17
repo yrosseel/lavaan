@@ -653,7 +653,8 @@ lav_options_default <- function() {
   # CRAN policy: never use more than 2 cores by default; users may request
   # more (up to maxcpu) explicitly.
   elm("ncpus", min(2L, maxcpu), nm = paste0("[1,", maxcpu, "]"))
-  elm("cl", NULL, oklen = c(0L, 1L))
+  # cl is a cluster object (a list with one element per worker): no checks
+  elm("cl", NULL, oklen = c(0, 1e+32))
   elm("iseed", NULL, oklen = c(0L, 1L))
 
   # categorical

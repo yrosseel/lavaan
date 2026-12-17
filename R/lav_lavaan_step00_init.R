@@ -21,7 +21,10 @@ lav_step00_parameters <- function(matchcall = NULL,
     !is.null(mc[["cluster"]])) {
     mc[["cl"]] <- mc[["cluster"]]
     mc[["cluster"]] <- NULL
-    ddd$cl <- sc[["cl"]]
+    # evaluate 'cl' in the frame of the caller (as we do for 'cluster'
+    # below); sc[["cl"]] is an unevaluated expression (eg a symbol), and
+    # storing it as such in the options breaks the parallel bootstrap
+    ddd$cl <- eval(sc[["cl"]], parent.frame(2))
   }
   if (!is.null(mc$cluster)) mc$cluster <- eval(mc$cluster, parent.frame(2))
 
