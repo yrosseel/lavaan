@@ -13,7 +13,8 @@ sam(model = NULL, data = NULL, aux = NULL, cmd = "sem", se = "default",
     local_options = list(m_method = "ML", lambda_correction = TRUE,
                          lambda1_floor = "debias", lambda2_floor = "debias",
                          alpha_correction = 0L, twolevel_method = "h1",
-                         gamma_eta = "casewise", bias_correction = "none"),
+                         gamma_eta = "casewise", lv_int_cov = TRUE,
+                         bias_correction = "none"),
     global_options = list(), 
     bootstrap = list(R = 1000L, type = "ordinary", show_progress = FALSE),
     output = "lavaan",
@@ -242,6 +243,26 @@ sam(model = NULL, data = NULL, aux = NULL, cmd = "sem", se = "default",
      covariances between the estimates of different measurement blocks,
      and relies on the (usually normal-theory) standard errors of the
      measurement blocks.
+     The option \code{lv_int_cov} is only relevant if the model contains
+     a latent quadratic/interaction term with a component that is itself
+     a dependent variable in the structural part (for example,
+     \code{m ~ x} and \code{y ~ x + m + m:x}). If \code{TRUE} (the
+     default), the covariance between the product term and (the
+     disturbance of) every dependent variable that is not affected
+     (directly or indirectly) by the product term (here:
+     \code{m ~~ m:x}) is a free parameter of the structural model in
+     step 2. If \code{FALSE} (always the case before 0.7-4), these
+     covariances are fixed to zero; this restriction is not
+     part of the structural model (it only holds if the third-order
+     moments of the disturbances are zero and, in addition, the means of
+     the latent variables are zero, which is not the case if
+     \code{marker_int_zero = TRUE}), and it inflates the
+     chi-square test statistic of the structural part. The covariances
+     between the product term and the variables that are affected by it
+     (here: \code{y}) remain implied by the structural model. A
+     covariance that is specified in the model syntax (fixed or free) is
+     never changed. These additional covariances are not shown in the
+     output.
      The
      \code{alpha_correction} option must be
      an integer. Acceptable values are in the range 0 to

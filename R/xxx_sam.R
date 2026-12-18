@@ -25,6 +25,7 @@ sam <- function(model = NULL,
                   alpha_correction = 0L, # 0 -> (N-1)
                   twolevel_method = "h1",
                   gamma_eta = "casewise", # or "additive" (lv interactions)
+                  lv_int_cov = TRUE, # product term ~~ endogenous variables
                   bias_correction = "none" # or "plugin"
                 ),
                 # h1, anova, mean
@@ -559,6 +560,7 @@ sam <- function(model = NULL,
       alpha_correction = 0L,
       twolevel_method = "h1",
       gamma_eta = "casewise",
+      lv_int_cov = TRUE,
       bias_correction = "none"
     )
     # accept the snake_case spelling of the (dot.case) option names
@@ -917,7 +919,9 @@ sam <- function(model = NULL,
 
   step2 <- lav_sam_step2(
     step1 = step1, fit = fit,
-    sam_method = sam_method, struc_args = struc_args
+    sam_method = sam_method, struc_args = struc_args,
+    # (NULL: eg the stored local options of an older object)
+    lv_int_cov = !isFALSE(local_options[["lv_int_cov"]])
   )
 
   # make sure step1.free.idx and step2.free.idx are disjoint

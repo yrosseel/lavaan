@@ -574,6 +574,7 @@ lav_pt_subset_sm <- function(pt_1 = NULL,
                                                  add_idx = FALSE,
                                                  idx_only = FALSE,
                                                  add_exo_cov = FALSE,
+                                                 add_lv_int_cov = FALSE,
                                                  fixed_x = FALSE,
                                                  conditional_x = FALSE,
                                                  free_fixed_var = FALSE,
@@ -804,6 +805,14 @@ lav_pt_subset_sm <- function(pt_1 = NULL,
     } else {
       pt_1 <- lav_pt_add_exo_cov(pt_1)
     }
+  }
+
+  # latent product terms with an endogenous component: add the covariances
+  # between the product term and the endogenous variables that are not
+  # affected by it
+  if (add_lv_int_cov) {
+    pt_1 <- lav_pt_add_lv_int_cov(pt_1,
+      lv_int_names = lavpta$vnames$lv.interaction)
   }
 
   # if meanstructure, 'free' user=0 intercepts
@@ -1105,6 +1114,108 @@ lav_pt_add_exo_cov <- function(pt_1, ov_names_x = NULL) {
       }
     } # ov.names.x
   } # blocks
+
+  pt_1
+}
+
+# latent product terms (eg m:x) with an endogenous component (eg m ~ x)
+#
+# In the structural part, a product term is an 'exogenous' variable: it
+# covaries freely with the other exogenous variables, but its covariance
+# with an endogenous variable is implied by the regressions. If one of its
+# components (say, m) is endogenous itself, the product term is a function
+# of the disturbance of m (and of the disturbances of the variables that
+# affect m). Assuming that the product term is uncorrelated with these
+# disturbances, or with any disturbance that is correlated with them, is a
+# restriction that has nothing to do with the structural model: it only
+# holds if the third-order moments of the disturbances vanish, and if the
+# means of the components are zero (if they are not, eg marker.int.zero =
+# TRUE, the covariance between m:x and the disturbance of m contains the
+# term mean(x) * var(disturbance of m), even for normal data). Therefore,
+# we add the (free) covariance between the product term and (the
+# disturbance of) every endogenous variable that is not a descendant of the
+# product term (user = 3: these covariances are not parameters of the full
+# model).
+#
+# - the descendants of the product term (the variables that are affected,
+#   directly or indirectly, by the product term) are skipped: their
+#   covariance with the product term is implied by the structural model
+#   (eg full mediation)
+# - nothing is added for a product term without an endogenous component
+# - a covariance that is already in the parameter table (free or fixed) is
+#   left untouched
+#
+# lv_int_names: list with the names of the product terms (per block)
+lav_pt_add_lv_int_cov <- function(pt_1, lv_int_names = NULL) {
+  if (length(unlist(lv_int_names)) == 0L) {
+    return(pt_1)
+  }
+
+  # PT
+  pt_1 <- as.data.frame(pt_1, stringsAsFactors = FALSE)
+  block_values <- lav_pt_block_values(pt_1)
+
+  for (b in seq_along(block_values)) {
+    block_idx <- which(pt_1$block == block_values[b])
+    reg_idx <- block_idx[pt_1$op[block_idx] == "~"]
+    eqs_y <- unique(pt_1$lhs[reg_idx])
+    # directed edges: from -> to (including the loadings of the
+    # higher-order factors, if any)
+    load_idx <- block_idx[pt_1$op[block_idx] == "=~"]
+    edge_from <- c(pt_1$rhs[reg_idx], pt_1$lhs[load_idx])
+    edge_to <- c(pt_1$lhs[reg_idx], pt_1$rhs[load_idx])
+    # only the product terms that are part of the structural model
+    int_names <- lv_int_names[[b]]
+    int_names <- int_names[int_names %in% pt_1$rhs[reg_idx]]
+    for (int_name in int_names) {
+      # at least one endogenous component?
+      comp_names <- unique(strsplit(int_name, ":", fixed = TRUE)[[1L]])
+      if (!any(comp_names %in% eqs_y)) {
+        next
+      }
+      # descendants of the product term
+      desc_names <- character(0L)
+      new_names <- int_name
+      while (length(new_names) > 0L) {
+        new_names <- unique(edge_to[edge_from %in% new_names])
+        new_names <- new_names[!new_names %in% desc_names]
+        desc_names <- c(desc_names, new_names)
+      }
+      endo_names <- eqs_y[!eqs_y %in% c(desc_names, int_name)]
+      for (endo_name in endo_names) {
+        # already present?
+        cov_idx <- block_idx[pt_1$op[block_idx] == "~~"]
+        if (any((pt_1$lhs[cov_idx] == endo_name &
+                 pt_1$rhs[cov_idx] == int_name) |
+                (pt_1$lhs[cov_idx] == int_name &
+                 pt_1$rhs[cov_idx] == endo_name))) {
+          next
+        }
+        add <- list(
+          lhs = endo_name,
+          op = "~~",
+          rhs = int_name,
+          user = 3L,
+          free = max(pt_1$free) + 1L,
+          block = block_values[b],
+          ustart = as.numeric(NA)
+        )
+        if (!is.null(pt_1$group)) {
+          add$group <- pt_1$group[block_idx[1L]]
+        }
+        if (!is.null(pt_1$level)) {
+          add$level <- pt_1$level[block_idx[1L]]
+        }
+        if (!is.null(pt_1$lower)) {
+          add$lower <- as.numeric(-Inf)
+        }
+        if (!is.null(pt_1$upper)) {
+          add$upper <- as.numeric(+Inf)
+        }
+        pt_1 <- lav_pt_add(pt_1, add = add)
+      }
+    }
+  }
 
   pt_1
 }

@@ -32,7 +32,8 @@ lav_sam_struc_args_canonical <- function(struc_args = list()) {
 }
 
 lav_sam_step2 <- function(step1 = NULL, fit = NULL,
-                          sam_method = "local", struc_args = list()) {
+                          sam_method = "local", struc_args = list(),
+                          lv_int_cov = TRUE) {
   lavoptions <- fit@Options
   lavpta <- fit@pta
   nlevels <- lavpta$nlevels
@@ -201,6 +202,10 @@ lav_sam_step2 <- function(step1 = NULL, fit = NULL,
     pts <- lav_pt_subset_sm(pt_1,
       add_idx = TRUE,
       add_exo_cov = TRUE,
+      # latent product terms with an endogenous component: free the
+      # covariances between the product term and the endogenous variables
+      # that are not affected by it
+      add_lv_int_cov = lv_int_cov,
       fixed_x = lavoptions_pa$fixed.x,
       conditional_x = lavoptions_pa$conditional.x,
       free_fixed_var = TRUE,
@@ -219,6 +224,7 @@ lav_sam_step2 <- function(step1 = NULL, fit = NULL,
     #  - fixed.x in PT, but fixed.x = FALSE is PTS
     #  - fixed-to-zero intercepts in PT, but free in PTS
     #  - add.exo.cov: absent/fixed-to-zero in PT, but add/free in PTS
+    #  - add_lv_int_cov: product term ~~ endogenous variable (not in PT)
     extra_id <- which(pts$user == 3L)
 
     # remove est/se/start columns
