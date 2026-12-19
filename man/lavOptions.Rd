@@ -587,8 +587,17 @@ Estimation options:
       simple equality constraint) are penalized only once. The test
       statistic and the fit measures are based on the unpenalized
       discrepancy function, evaluated at the penalized estimates.
-      Currently, the standard errors do not take the penalty terms into
-      account. Note that a ridge penalty depends on the scale of the
+      By default, the standard errors do not take the penalty terms into
+      account: they are based on the usual information matrix, evaluated
+      at the penalized estimates (in small samples, this resulted in the
+      best coverage of the confidence intervals). To add the hessian of
+      the penalty terms to the information matrix (the bread), add the
+      element \code{pen_se = "sandwich"} (bread-meat-bread, also for the
+      robust standard errors) or \code{pen_se = "bread"} (the inverse of
+      the penalized information matrix; only for \code{se = "standard"})
+      to the estimator list; the default is \code{pen_se = "none"}.
+      The penalty terms are shown in the header of the summary output.
+      Note that a ridge penalty depends on the scale of the
       observed variables. The penalty terms are not available in
       combination with \code{optim_method = "gn"} or \code{"em"}.}
     \item{\code{likelihood}:}{Only relevant for ML estimation. If 

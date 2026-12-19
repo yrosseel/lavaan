@@ -1096,6 +1096,22 @@ lav_summary_print <- function(x, ..., nd = 3L) {
       }
     }
 
+    # penalty terms
+    if (!is.null(y$optim$penalty)) {
+      nterms <- length(y$optim$penalty)
+      for (k in seq_len(nterms)) {
+        term <- y$optim$penalty[[k]]
+        prefix <- if (nterms > 1L) paste0("Penalty ", k) else "Penalty"
+        c1 <- c(c1, paste(prefix, "type"),
+          paste(prefix, if (term$n_scaled) "lambda (divided by N)"
+                        else "lambda"),
+          if (nterms > 1L) paste(prefix, "number of parameters")
+          else "Number of penalized parameters")
+        c2 <- c(c2, lav_print_capitalize(term$type),
+          format(term$lambda, digits = 4L), term$npar)
+      }
+    }
+
     # correlation structure (full or partial)
     correlation_flag <- y$optim$correlation
     if (!is.null(correlation_flag) && !isFALSE(correlation_flag)) {

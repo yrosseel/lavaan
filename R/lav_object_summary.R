@@ -321,6 +321,20 @@ lav_object_summary <- function(object, header = TRUE,
         con.jac.rank = con_jac_rank
       )
 
+      # penalty terms (if any): type, lambda, number of penalized parameters
+      if (!is.null(object@Options$estimator.args$penalty)) {
+        lavpenalty <- try(lav_penalty_setup(
+          lavmodel = object@Model, lavpartable = object@ParTable,
+          lavsamplestats = object@SampleStats, lavoptions = object@Options
+        ), silent = TRUE)
+        if (!inherits(lavpenalty, "try-error") && !is.null(lavpenalty)) {
+          res$optim$penalty <- lapply(lavpenalty$terms, function(term) {
+            list(type = term$type, lambda = term$lambda,
+                 n_scaled = term$n_scaled, npar = length(term$idx))
+          })
+        }
+      }
+
 
       # 3. if EFA/ESEM, summarize rotation info
       if (object@Model@nefa > 0L) {

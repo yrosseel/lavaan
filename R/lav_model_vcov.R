@@ -910,6 +910,18 @@ lav_model_vcov <- function(lavmodel = NULL,
     lav_msg_warn(gettextf("unknown se type: %s", se))
   }
 
+  # penalty terms: add the hessian of the penalty to the bread (see
+  # lav_penalty.R)
+  if (!inherits(nvar_cov, "try-error") &&
+      !is.null(lavoptions$estimator.args$penalty)) {
+    nvar_cov <- lav_penalty_nvcov(
+      nvar_cov = nvar_cov, lavmodel = lavmodel, lavpartable = lavpartable,
+      lavsamplestats = lavsamplestats, lavdata = lavdata,
+      lavoptions = lavoptions, lavimplied = lavimplied, lavh1 = lavh1,
+      lavcache = lavcache, use_ginv = use_ginv
+    )
+  }
+
   if (!inherits(nvar_cov, "try-error")) {
     # denominator!
     if (lavmodel@estimator %in% c("ML", "PML", "FML") &&

@@ -45,6 +45,7 @@ lav_object_baseline <- function(object = NULL,
   # the penalty terms (if any) belong to the user model
   if (!is.null(lavoptions$estimator.args$penalty)) {
     lavoptions$estimator.args$penalty <- NULL
+    lavoptions$estimator.args$pen_se <- NULL
   }
 
   # if two-level, force conditional.x = FALSE (for now)

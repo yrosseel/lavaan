@@ -1297,6 +1297,18 @@ lav_options_set <- function(opt = NULL) {
           "penalty terms are not available if optim_method = %s; use
            optim_method = \"nlminb\" instead.", dQuote(opt$optim.method)))
       }
+      # standard errors: how are the penalty terms taken into account?
+      if (is.null(opt$estimator.args$pen_se)) {
+        opt$estimator.args$pen_se <- "none"
+      }
+      pen_se <- opt$estimator.args$pen_se
+      if (!is.character(pen_se) || length(pen_se) != 1L ||
+          !tolower(pen_se) %in% c("sandwich", "bread", "none")) {
+        lav_msg_stop(gettextf(
+          "pen_se must be one of %s.",
+          lav_msg_view(c("sandwich", "bread", "none"), log_sep = "or")))
+      }
+      opt$estimator.args$pen_se <- tolower(pen_se)
     }
   }
 
