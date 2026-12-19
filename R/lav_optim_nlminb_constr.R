@@ -155,7 +155,11 @@ nlminb_constr <- function(start, objective, gradient = NULL, hessian = NULL,
   ilack <- 0L
   kprev <- m_k
   mu0 <- control_outer$mu0 / kprev
-  if (is.infinite(mu0)) mu0 <- 1.0
+  # the starting values satisfy the constraints (exactly, or up to the
+  # tolerance: eg the estimates of a previous fit): do not start with a
+  # huge value for mu (the subproblem would be very stiff, and the inner
+  # optimizer may stop after a few iterations, far from the solution)
+  if (is.infinite(mu0) || kprev < control_outer$tol) mu0 <- 1.0
   mu <- mu0
 
   m_k <- Inf
