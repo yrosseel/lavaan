@@ -42,6 +42,11 @@ lav_object_baseline <- function(object = NULL,
     lavpartable <- lav_pt_set_cache(lavpartable, lavpta)
   }
 
+  # the penalty terms (if any) belong to the user model
+  if (!is.null(lavoptions$estimator.args$penalty)) {
+    lavoptions$estimator.args$penalty <- NULL
+  }
+
   # if two-level, force conditional.x = FALSE (for now)
   # exception: two-level (D)WLS, where the baseline model supports (and
   # needs) conditional.x

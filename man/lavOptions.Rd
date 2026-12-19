@@ -553,7 +553,44 @@ Estimation options:
       \code{estimator = list(estimator = "RBM", rbm_method = "explicit")}.
       The \code{"explicit"} method is much faster for models with many
       parameters (it requires a single ML fit plus a one-step correction),
-      and is recommended in that case.}
+      and is recommended in that case.
+      For the ML estimators (continuous data, single-level models), one or
+      more penalty terms can be added to the discrepancy function \eqn{F}
+      (the function for which \eqn{N \times F} is the chi-square test
+      statistic), by adding a \code{penalty} element to the estimator
+      list, for example
+      \code{estimator = list("ML", penalty = list(type = "log"))}.
+      A penalty term is a list with the following elements:
+      \code{type}: either \code{"log"} (the penalty is minus the sum of
+      the logarithms of the selected parameters; this keeps the estimated
+      variances away from zero, and is useful in small samples) or
+      \code{"ridge"} (the sum of the squared differences between the
+      selected parameters and their target values);
+      \code{par}: the parameters that are penalized: one or more keywords
+      (\code{"variances"}, \code{"ov_variances"}, \code{"lv_variances"},
+      \code{"covariances"}, \code{"ov_covariances"},
+      \code{"lv_covariances"}, \code{"loadings"}, \code{"regressions"},
+      \code{"intercepts"}), parameter labels or names (as shown by
+      \code{coef()}), or the numbers of the free parameters (the default
+      is \code{"variances"} if \code{type = "log"});
+      \code{lambda}: the penalty is multiplied by this value (the default
+      is 1 if \code{type = "log"});
+      \code{n_scaled}: if \code{TRUE}, \code{lambda} is divided by the
+      (total) sample size, so that the influence of the penalty vanishes
+      in large samples (the default is \code{TRUE} if \code{type = "log"},
+      and \code{FALSE} otherwise);
+      \code{weight}: a weight for each selected parameter (default 1);
+      \code{target}: the target values (default 0; only for
+      \code{type = "ridge"}).
+      To specify several penalty terms, use a list of such lists.
+      Parameters that are equal by construction (the same label, or a
+      simple equality constraint) are penalized only once. The test
+      statistic and the fit measures are based on the unpenalized
+      discrepancy function, evaluated at the penalized estimates.
+      Currently, the standard errors do not take the penalty terms into
+      account. Note that a ridge penalty depends on the scale of the
+      observed variables. The penalty terms are not available in
+      combination with \code{optim_method = "gn"} or \code{"em"}.}
     \item{\code{likelihood}:}{Only relevant for ML estimation. If 
       \code{"wishart"}, the Wishart likelihood approach is used. In this 
       approach, the covariance matrix has been divided by N-1, and both 

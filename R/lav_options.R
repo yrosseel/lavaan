@@ -1279,6 +1279,27 @@ lav_options_set <- function(opt = NULL) {
     lav_options_est_none(opt) # estimator = none
   )
 
+  # penalty terms (new in 0.7-4): check and normalize; see lav_penalty.R
+  if (!is.null(opt$estimator.args$penalty)) {
+    opt$estimator.args$penalty <-
+      lav_penalty_check(opt$estimator.args$penalty)
+    if (!is.null(opt$estimator.args$penalty)) {
+      if (lav_options_estimatorgroup(opt$estimator) != "ML" ||
+          opt$.categorical || opt$.multilevel ||
+          !is.null(opt$estimator.args$rbm_method)) {
+        lav_msg_stop(gettext(
+          "penalty terms are (for now) only available for estimator ML
+           (or MLR, MLM, ...), in combination with continuous data and
+           single-level models."))
+      }
+      if (opt$optim.method %in% c("gn", "em", "noniter")) {
+        lav_msg_stop(gettextf(
+          "penalty terms are not available if optim_method = %s; use
+           optim_method = \"nlminb\" instead.", dQuote(opt$optim.method)))
+      }
+    }
+  }
+
   # after code specific to estimator types                          ####
   # optim.method - if still "default" at this point -> set to "nlminb";
   # new in 0.7-1: for two-level models with missing = "ml" (and an

@@ -61,6 +61,10 @@ lav_rescale_prep <- function(lavoptions = NULL, lavdata = NULL,
   if (lavdata@nlevels > 1L) {
     return(skip(gettext("multilevel data")))
   }
+  if (!is.null(lavoptions$estimator.args$penalty)) {
+    # the penalty terms are defined in the original metric
+    return(skip(gettext("penalty terms")))
+  }
   if (lavmodel@categorical) {
     return(skip(gettext("categorical data")))
   }

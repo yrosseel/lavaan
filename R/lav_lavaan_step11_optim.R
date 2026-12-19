@@ -116,6 +116,24 @@ lav_step11_estoptim <- function(lavdata = NULL,
       }
     }
 
+    # penalty terms (new in 0.7-4): only for the quasi-Newton optimizers
+    # (lav_model_est()); the terms are compiled here once, so that an error
+    # in their specification is not caught by the try() calls below
+    if (!is.null(lavoptions$estimator.args$penalty) &&
+        lavoptions$optim.method != "none") {
+      if (lavoptions$optim.method %in% c("gn", "em", "noniter") ||
+          !is.null(lavoptions$estimator.args$rbm_method)) {
+        lav_msg_stop(gettextf(
+          "penalty terms are not available if optim_method = %s; use
+           optim_method = \"nlminb\" instead.",
+          dQuote(lavoptions$optim.method)))
+      }
+      lav_penalty_setup(
+        lavmodel = lavmodel, lavpartable = lavpartable,
+        lavsamplestats = lavsamplestats, lavoptions = lavoptions
+      )
+    }
+
     # pd_lv = TRUE (new in 0.7-3): keep the variance-covariance matrix of
     # the latent variables positive definite, by reparameterizing (the
     # blocks of) PSI during optimization; see lav_model_pd.R
@@ -894,6 +912,15 @@ lav_step11_estoptim <- function(lavdata = NULL,
   lavoptim$parscale <- attr(x, "parscale")
   lavoptim$parscale_packed <- attr(x, "parscale_packed")
   lavoptim$partrace <- attr(x, "partrace")
+  # penalty terms: store the value of the penalized objective function, and
+  # the value of each penalty term; from here on, fx is the unpenalized
+  # objective function (evaluated at the penalized estimates)
+  if (!is.null(attr(x, "fx_model"))) {
+    lavoptim$fx.pen <- as.numeric(attr(x, "fx"))
+    lavoptim$penalty <- attr(x, "fx_pen")
+    attr(x, "fx") <- attr(x, "fx_model")
+    attr(x, "fx_model") <- attr(x, "fx_pen") <- NULL
+  }
   fx_copy <- fx <- attr(x, "fx")
   attributes(fx) <- NULL
   lavoptim$fx <- fx

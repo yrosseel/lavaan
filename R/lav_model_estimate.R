@@ -317,9 +317,19 @@ lav_model_est <- function(lavmodel = NULL,
   # replaced by this large finite value (see the L-BFGS-B branch below)
   fx_cap <- 1e20
 
+  # penalty terms? (new in 0.7-4); they are added to the objective function
+  # (and its gradient) in the metric of the model: after unscaling,
+  # unpacking and the pd_lv back-transformation; see lav_penalty.R
+  lavpenalty <- lav_penalty_setup(
+    lavmodel = lavmodel, lavpartable = lavpartable,
+    lavsamplestats = lavsamplestats, lavoptions = lavoptions
+  )
+  pen_flag <- !is.null(lavpenalty)
+
   # function to be minimized
+  # penalty = FALSE: do not add the penalty terms (if any)
   objective_function <- function(x, verbose = FALSE, inf_to_max = FALSE,
-                                 debug = FALSE) {
+                                 debug = FALSE, penalty = TRUE) {
     # 3. standard deviations to variances
     # WARNING: x is still packed here!
     # if(lavoptions$optim.var.transform == "sqrt" &&
@@ -360,7 +370,10 @@ lav_model_est <- function(lavmodel = NULL,
       fx <- fx / lavsamplestats@ntotal
     }
 
-
+    # penalty terms (the attributes of fx are kept)
+    if (pen_flag && penalty) {
+      fx <- fx + lav_penalty_value(lavpenalty, x = x)
+    }
 
     if (debug || verbose) {
       cat("  objective function  = ",
@@ -434,6 +447,11 @@ lav_model_est <- function(lavmodel = NULL,
       group_weight = group_weight, ### check me!!
       ceq_simple = lavmodel@ceq.simple.only
     )
+
+    # penalty terms
+    if (pen_flag) {
+      dx <- dx + lav_penalty_gradient(lavpenalty, x = x)
+    }
 
     if (debug) {
       cat("Gradient function (analytical) =\n")
@@ -561,7 +579,7 @@ lav_model_est <- function(lavmodel = NULL,
     }
     # gradient with respect to the original (unpacked) parameters
     gr <- function(x) {
-      lav_model_grad(
+      dx <- lav_model_grad(
         lavmodel = lavmodel,
         glist = lav_model_x2glist(lavmodel, x = x),
         lavsamplestats = lavsamplestats,
@@ -571,6 +589,10 @@ lav_model_est <- function(lavmodel = NULL,
         group_weight = group_weight,
         ceq_simple = lavmodel@ceq.simple.only
       )
+      if (pen_flag) {
+        dx <- dx + lav_penalty_gradient(lavpenalty, x = x)
+      }
+      dx
     }
     x_model <- to_model(x)
     # reference: the largest model-implied variance (per block)
@@ -1348,6 +1370,14 @@ lav_model_est <- function(lavmodel = NULL,
 
   fx <- objective_function(x) # to get "fx.group" attribute
 
+  # penalty terms: fx is the penalized objective (this is what is compared
+  # across attempts in lav_step11_estoptim()); fx_model is the unpenalized
+  # objective at the solution (used for everything else)
+  fx_model <- NULL
+  if (pen_flag) {
+    fx_model <- objective_function(x, penalty = FALSE)
+  }
+
   # the optimizer may report convergence on the flat, capped surface where
   # the objective is not finite (e.g., starting values that imply a
   # singular covariance matrix: every trial point returns fx_cap, so the
@@ -1469,6 +1499,11 @@ lav_model_est <- function(lavmodel = NULL,
   attr(x, "control") <- control
   attr(x, "fx") <- fx
   attr(x, "fx_capped") <- fx_capped # fx is the stand-in for a non-finite value
+  if (pen_flag) {
+    attr(x, "fx_model") <- fx_model
+    attr(x, "fx_pen") <- lav_penalty_value(lavpenalty, x = as.numeric(x),
+                                           by_term = TRUE)
+  }
   attr(x, "dx") <- dx
   attr(x, "parscale") <- parscale
   attr(x, "parscale_packed") <- scale

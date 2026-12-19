@@ -131,6 +131,16 @@ lav_step02_options <- function(slot_options = NULL,
     # extract estimator
     if (is.list(opt$estimator)) {
       estimator <- opt$estimator$estimator
+      # the name of the estimator may also be the first (unnamed) element,
+      # eg estimator = list("ML", penalty = list(type = "log"))
+      if (is.null(estimator) && length(opt$estimator) > 0L &&
+          (is.null(names(opt$estimator)) || names(opt$estimator)[1] == "") &&
+          is.character(opt$estimator[[1]])) {
+        estimator <- opt$estimator[[1]]
+      }
+      if (is.null(estimator)) {
+        estimator <- "default"
+      }
     } else {
       estimator <- opt$estimator
     }

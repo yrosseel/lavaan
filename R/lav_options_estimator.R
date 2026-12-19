@@ -30,7 +30,9 @@ lav_options_estimator_args_names <- function() {
     "iv_vcov_gamma_modelbased", "iv_gamma", "iv_vcov_jaca_numerical",
     "iv_vcov_jacb_numerical", "iv_vcov_jack_numerical",
     # RBM
-    "rbm_method"
+    "rbm_method",
+    # penalty terms (see lav_penalty.R)
+    "penalty"
   )
 }
 
