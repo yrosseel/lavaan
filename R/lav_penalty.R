@@ -37,7 +37,12 @@
 
 # the (canonical) names of the elements of a single penalty term
 lav_penalty_term_names <- function() {
-  c("type", "par", "lambda", "n_scaled", "weight", "target")
+  c("type", "par", "group", "lambda", "n_scaled", "weight", "target")
+}
+
+# the available types
+lav_penalty_types <- function() {
+  c("ridge", "log")
 }
 
 # the keywords that can be used to select a set of parameters
@@ -83,28 +88,69 @@ lav_penalty_check <- function(penalty = NULL) {
         lav_msg_view(lav_penalty_term_names(), log_sep = "none")))
     }
 
-    # type
-    if (!is.character(term$type) || length(term$type) != 1L) {
-      lav_msg_stop(gettextf(
-        "penalty term %s must have a type element (a single string).", k))
-    }
-    term$type <- tolower(term$type)
-    if (!term$type %in% c("ridge", "log")) {
-      lav_msg_stop(gettextf(
-        "penalty term %1$s: unknown type %2$s; the available types are
-         \"ridge\" and \"log\".", k, dQuote(term$type)))
+    # type (NA: not specified; only allowed for the parameters with a
+    # pen() modifier in the model syntax)
+    if (is.null(term$type) ||
+        (length(term$type) == 1L && is.na(term$type))) {
+      term$type <- NA_character_
+    } else {
+      if (!is.character(term$type) || length(term$type) != 1L) {
+        lav_msg_stop(gettextf(
+          "penalty term %s: the type element must be a single string.", k))
+      }
+      term$type <- tolower(term$type)
+      if (!term$type %in% lav_penalty_types()) {
+        lav_msg_stop(gettextf(
+          "penalty term %1$s: unknown type %2$s; the available types are
+           \"ridge\" and \"log\".", k, dQuote(term$type)))
+      }
     }
 
-    # par
-    if (is.null(term$par)) {
-      if (term$type == "log") {
+    # par or group: which parameters are penalized?
+    #  - par: a keyword, labels, names, numbers
+    #  - group: the parameters with a pen() modifier in the model syntax
+    #    (group = "default" if no group was specified in pen())
+    #  - none of them: type = "log": all the variances; otherwise the
+    #    parameters with a pen() modifier (the default group)
+    if (length(term$group) == 1L && is.na(term$group)) {
+      term$group <- NULL
+    }
+    if (length(term$par) == 0L) {
+      term$par <- NULL
+    }
+    if (!is.null(term$par) && !is.null(term$group)) {
+      lav_msg_stop(gettextf(
+        "penalty term %s: use either par (to select parameters) or group
+         (the parameters with a pen() modifier in the model syntax), but
+         not both.", k))
+    }
+    if (is.null(term$par) && is.null(term$group)) {
+      if (!is.na(term$type) && term$type == "log") {
         term$par <- "variances"
       } else {
+        term$group <- "default"
+      }
+    }
+    if (!is.null(term$group)) {
+      if (!is.character(term$group) || length(term$group) != 1L ||
+          nchar(term$group) == 0L) {
         lav_msg_stop(gettextf(
-          "penalty term %1$s (type = %2$s): the par element is missing;
-           it selects the parameters that are penalized (a keyword like
-           \"loadings\", parameter labels, or the numbers of the free
-           parameters).", k, dQuote(term$type)))
+          "penalty term %s: the group element must be a single string.", k))
+      }
+      if ((!is.null(term$weight) && !identical(term$weight, 1)) ||
+          (!is.null(term$target) && !identical(term$target, 0))) {
+        lav_msg_stop(gettextf(
+          "penalty term %s: the weights and the targets of the parameters
+           with a pen() modifier are specified in the model syntax, eg
+           pen(weight = 2, target = 1)*x.", k))
+      }
+      term$par <- character(0L)
+    } else {
+      term$group <- NA_character_
+      if (is.na(term$type)) {
+        lav_msg_stop(gettextf(
+          "penalty term %s must have a type element (\"ridge\" or
+           \"log\").", k))
       }
     }
     if (is.numeric(term$par)) {
@@ -121,9 +167,13 @@ lav_penalty_check <- function(penalty = NULL) {
          a vector of integers.", k))
     }
 
-    # lambda
-    if (is.null(term$lambda)) {
-      if (term$type == "log") {
+    # lambda (NA: not specified; only allowed for a group, see
+    # lav_penalty_setup())
+    if (is.null(term$lambda) ||
+        (length(term$lambda) == 1L && is.na(term$lambda))) {
+      if (!is.na(term$group)) {
+        term$lambda <- NA_real_
+      } else if (term$type == "log") {
         term$lambda <- 1
       } else {
         lav_msg_stop(gettextf(
@@ -132,17 +182,20 @@ lav_penalty_check <- function(penalty = NULL) {
       }
     }
     if (!is.numeric(term$lambda) || length(term$lambda) != 1L ||
-        !is.finite(term$lambda) || term$lambda < 0) {
+        (!is.na(term$lambda) &&
+         (!is.finite(term$lambda) || term$lambda < 0))) {
       lav_msg_stop(gettextf(
         "penalty term %s: lambda must be a single non-negative number.", k))
     }
 
     # n_scaled
-    if (is.null(term$n_scaled)) {
-      term$n_scaled <- (term$type == "log")
+    if (is.null(term$n_scaled) ||
+        (length(term$n_scaled) == 1L && is.na(term$n_scaled))) {
+      # (NA: depends on the type: TRUE for "log")
+      term$n_scaled <- if (is.na(term$type)) NA else (term$type == "log")
     }
     if (!is.logical(term$n_scaled) || length(term$n_scaled) != 1L ||
-        is.na(term$n_scaled)) {
+        (is.na(term$n_scaled) && is.na(term$group))) {
       lav_msg_stop(gettextf(
         "penalty term %s: n_scaled must be TRUE or FALSE.", k))
     }
@@ -165,7 +218,8 @@ lav_penalty_check <- function(penalty = NULL) {
       lav_msg_stop(gettextf(
         "penalty term %s: the target values must be (finite) numbers.", k))
     }
-    if (term$type == "log" && any(term$target != 0)) {
+    if (!is.na(term$type) && term$type == "log" && is.na(term$group) &&
+        any(term$target != 0)) {
       lav_msg_stop(gettextf(
         "penalty term %s: a target is not available for type = \"log\".", k))
     }
@@ -265,81 +319,147 @@ lav_penalty_setup <- function(lavmodel = NULL, lavpartable = NULL,
   free_rows <- which(lavpartable$free > 0L)
   row_names <- lav_pt_labels(lavpartable, type = "user")
 
-  terms <- vector("list", length(penalty))
+  # the parameters with a pen() modifier in the model syntax
+  pen_rows <- integer(0L)
+  if (!is.null(lavpartable$pen)) {
+    pen_rows <- which(nchar(lavpartable$pen) > 0L & lavpartable$free > 0L)
+  }
+  pen_info <- lav_penalty_mod_parse(lavpartable$pen[pen_rows])
+
+  terms <- list()
   for (k in seq_along(penalty)) {
     term <- penalty[[k]]
 
-    # 1. select the rows of the parameter table
-    if (is.integer(term$par)) {
-      if (any(term$par > npar)) {
-        lav_msg_stop(gettextf(
-          "penalty term %1$s: par contains the number of a free parameter
-           that does not exist (the model has %2$s free parameters).",
-          k, npar))
+    if (!is.na(term$group)) {
+      # 1a. the parameters with a pen() modifier (in this group); the type
+      #     is the type in pen(), or the type of this term, or "ridge"
+      #     (no such parameters: the term is ignored; see
+      #     lav_penalty_check_partable() for the warning)
+      sel <- which(pen_info$group == term$group)
+      if (length(sel) == 0L) {
+        next
       }
-      free_idx <- term$par
+      row_type <- pen_info$type[sel]
+      row_type[is.na(row_type)] <-
+        if (is.na(term$type)) "ridge" else term$type
+      sub_terms <- lapply(unique(row_type), function(type) {
+        sel_1 <- sel[row_type == type]
+        list(type = type, free_idx = lavpartable$free[pen_rows[sel_1]],
+             weight = pen_info$weight[sel_1],
+             target = pen_info$target[sel_1])
+      })
     } else {
-      rows <- integer(0L)
-      for (name in term$par) {
-        if (name %in% lav_penalty_par_keywords()) {
-          rows_1 <- lav_penalty_keyword_rows(name, lavpartable = lavpartable)
-        } else {
-          rows_1 <- free_rows[
-            lavpartable$label[free_rows] == name |
-            lavpartable$plabel[free_rows] == name |
-            row_names[free_rows] == name
-          ]
-          if (length(rows_1) == 0L) {
-            lav_msg_stop(gettextf(
-              "penalty term %1$s: %2$s is not a keyword (%3$s), and it
-               does not match the label or the name of a free parameter.",
-              k, dQuote(name),
-              lav_msg_view(lav_penalty_par_keywords(), log_sep = "none")))
-          }
+      # 1b. select the rows of the parameter table
+      if (is.integer(term$par)) {
+        if (any(term$par > npar)) {
+          lav_msg_stop(gettextf(
+            "penalty term %1$s: par contains the number of a free parameter
+             that does not exist (the model has %2$s free parameters).",
+            k, npar))
         }
-        rows <- c(rows, rows_1)
+        free_idx <- term$par
+      } else {
+        rows <- integer(0L)
+        for (name in term$par) {
+          if (name %in% lav_penalty_par_keywords()) {
+            rows_1 <- lav_penalty_keyword_rows(name,
+                                               lavpartable = lavpartable)
+          } else {
+            rows_1 <- free_rows[
+              lavpartable$label[free_rows] == name |
+              lavpartable$plabel[free_rows] == name |
+              row_names[free_rows] == name
+            ]
+            if (length(rows_1) == 0L) {
+              lav_msg_stop(gettextf(
+                "penalty term %1$s: %2$s is not a keyword (%3$s), and it
+                 does not match the label or the name of a free parameter.",
+                k, dQuote(name),
+                lav_msg_view(lav_penalty_par_keywords(), log_sep = "none")))
+            }
+          }
+          rows <- c(rows, rows_1)
+        }
+        free_idx <- lavpartable$free[unique(rows)]
       }
-      free_idx <- lavpartable$free[unique(rows)]
+
+      # the weights and the targets: one per selected parameter
+      nsel <- length(free_idx)
+      if (!length(term$weight) %in% c(1L, nsel)) {
+        lav_msg_stop(gettextf(
+          "penalty term %1$s: the number of weights (%2$s) is not equal to
+           the number of selected parameters (%3$s).",
+          k, length(term$weight), nsel))
+      }
+      if (!length(term$target) %in% c(1L, nsel)) {
+        lav_msg_stop(gettextf(
+          "penalty term %1$s: the number of target values (%2$s) is not
+           equal to the number of selected parameters (%3$s).",
+          k, length(term$target), nsel))
+      }
+      sub_terms <- list(list(
+        type = term$type, free_idx = free_idx,
+        weight = rep(term$weight, length.out = nsel),
+        target = rep(term$target, length.out = nsel)
+      ))
     }
 
-    # 2. the weights and the targets: one per selected parameter
-    nsel <- length(free_idx)
-    if (!length(term$weight) %in% c(1L, nsel)) {
-      lav_msg_stop(gettextf(
-        "penalty term %1$s: the number of weights (%2$s) is not equal to
-         the number of selected parameters (%3$s).",
-        k, length(term$weight), nsel))
-    }
-    if (!length(term$target) %in% c(1L, nsel)) {
-      lav_msg_stop(gettextf(
-        "penalty term %1$s: the number of target values (%2$s) is not equal
-         to the number of selected parameters (%3$s).",
-        k, length(term$target), nsel))
-    }
-    weight <- rep(term$weight, length.out = nsel)
-    target <- rep(term$target, length.out = nsel)
+    for (sub in sub_terms) {
+      free_idx <- sub$free_idx
+      weight <- sub$weight
+      target <- sub$target
 
-    # 3. a parameter is penalized only once: remove the duplicates (same
-    #    number in the free column), and the parameters that are identical
-    #    by construction (a == b)
-    keep <- !duplicated(free_idx)
-    free_idx <- free_idx[keep]
-    weight <- weight[keep]
-    target <- target[keep]
-    same <- lav_penalty_same_par(free_idx, lavmodel = lavmodel)
-    keep <- same == seq_along(free_idx)
-    free_idx <- free_idx[keep]
-    weight <- weight[keep]
-    target <- target[keep]
+      # 2. lambda and n_scaled: if they are not specified (only possible
+      #    for the parameters with a pen() modifier), the defaults depend
+      #    on the type
+      lambda <- term$lambda
+      if (is.na(lambda)) {
+        if (sub$type == "log") {
+          lambda <- 1
+        } else {
+          lav_msg_stop(gettextf(
+            "the model syntax contains parameters with a pen() modifier
+             (type = %1$s), but the value of lambda is missing; use
+             estimator = list(\"ML\", penalty = list(lambda = <value>)),
+             or (for a group of parameters) penalty = list(group = %2$s,
+             lambda = <value>).", dQuote(sub$type), dQuote(term$group)))
+        }
+      }
+      n_scaled <- term$n_scaled
+      if (is.na(n_scaled)) {
+        n_scaled <- (sub$type == "log")
+      }
+      if (sub$type == "log" && any(target != 0)) {
+        lav_msg_stop(gettext(
+          "a target is not available for a penalty with type = \"log\"."))
+      }
 
-    mult <- 0.5 * term$lambda
-    if (term$n_scaled) {
-      mult <- mult / ntotal
+      # 3. a parameter is penalized only once: remove the duplicates (same
+      #    number in the free column), and the parameters that are identical
+      #    by construction (a == b)
+      keep <- !duplicated(free_idx)
+      free_idx <- free_idx[keep]
+      weight <- weight[keep]
+      target <- target[keep]
+      same <- lav_penalty_same_par(free_idx, lavmodel = lavmodel)
+      keep <- same == seq_along(free_idx)
+      free_idx <- free_idx[keep]
+      weight <- weight[keep]
+      target <- target[keep]
+
+      mult <- 0.5 * lambda
+      if (n_scaled) {
+        mult <- mult / ntotal
+      }
+      terms[[length(terms) + 1L]] <- list(
+        type = sub$type, idx = free_idx, weight = weight, target = target,
+        lambda = lambda, n_scaled = n_scaled, mult = mult,
+        group = term$group
+      )
     }
-    terms[[k]] <- list(
-      type = term$type, idx = free_idx, weight = weight, target = target,
-      lambda = term$lambda, n_scaled = term$n_scaled, mult = mult
-    )
+  }
+  if (length(terms) == 0L) {
+    return(NULL)
   }
 
   list(terms = terms, npar = npar)
@@ -538,4 +658,255 @@ lav_penalty_nvcov <- function(nvar_cov = NULL, lavmodel = NULL,
     attr(out, name) <- nvar_attr[[name]]
   }
   out
+}
+
+
+# ---------------------------------------------------------------------------
+# the pen() modifier in the model syntax
+#
+#     y ~ pen()*x1 + pen(weight = 2)*x2 + pen(ridge, target = 1)*x3
+#     f ~~ pen(log)*f
+#     y ~ pen(group = a)*x1 + pen(group = b)*x2
+#
+# arguments: type ("ridge", "log"; may be the first, unnamed, argument),
+# weight (default 1), target (default 0), group (default: "default"); in a
+# multiple group analysis, c() can be used to specify a value per group
+#
+# the parser keeps the arguments as text; in the parameter table, they are
+# stored in the 'pen' column in a canonical form: an empty string (not
+# penalized), or a call, eg pen(type = "log", weight = 2), where only the
+# arguments that differ from the defaults are shown
+#
+# the value of lambda is not part of the model syntax: it is a tuning
+# parameter, specified in the estimator list:
+#
+#     estimator = list("ML", penalty = list(lambda = 0.1))
+#     estimator = list("ML", penalty = list(list(group = "a", lambda = 0.1),
+#                                           list(group = "b", lambda = 1)))
+#
+# the parameters in a group share a single lambda (per parameter weights
+# play the role of the penalty factors in glmnet)
+# ---------------------------------------------------------------------------
+
+# the arguments of pen()
+lav_penalty_mod_names <- function() {
+  c("type", "weight", "target", "group")
+}
+
+# expand the arguments of a single pen() modifier (as text) to n canonical
+# strings (n > 1: multiple groups)
+lav_penalty_mod_expand <- function(mod_text = "", n = 1L, par_name = "") {
+  mod_text <- paste(mod_text, collapse = "")
+  mod_call <- try(str2lang(paste0("pen(", mod_text, ")")), silent = TRUE)
+  if (inherits(mod_call, "try-error") || !is.call(mod_call)) {
+    lav_msg_stop(gettextf(
+      "invalid pen() modifier for %1$s: pen(%2$s)", par_name, mod_text))
+  }
+  args <- as.list(mod_call)[-1L]
+  arg_names <- names(args)
+  if (is.null(arg_names)) {
+    arg_names <- character(length(args))
+  }
+  # the first argument may be the type (without a name)
+  if (length(args) > 0L && arg_names[1L] == "") {
+    arg_names[1L] <- "type"
+  }
+  arg_names <- gsub(".", "_", arg_names, fixed = TRUE)
+  bad_idx <- which(!arg_names %in% lav_penalty_mod_names() |
+                     duplicated(arg_names))
+  if (length(bad_idx) > 0L) {
+    lav_msg_stop(gettextf(
+      "invalid pen() modifier for %1$s: pen(%2$s); the available arguments
+       are: %3$s.", par_name, mod_text,
+      lav_msg_view(lav_penalty_mod_names(), log_sep = "none")))
+  }
+  names(args) <- arg_names
+
+  # a name, a string, or c() of names/strings
+  as_text <- function(x) {
+    if (is.call(x) && identical(x[[1L]], as.name("c"))) {
+      return(unlist(lapply(as.list(x)[-1L], as_text)))
+    }
+    if (is.name(x) || is.character(x)) {
+      return(as.character(x))
+    }
+    NA_character_
+  }
+  # a number (or an expression that results in numbers)
+  as_num <- function(x) {
+    out <- try(eval(x, envir = baseenv()), silent = TRUE)
+    if (inherits(out, "try-error") || !is.numeric(out)) {
+      return(NA_real_)
+    }
+    as.numeric(out)
+  }
+  out <- list(
+    type   = if (is.null(args$type)) NA_character_ else
+      tolower(as_text(args$type)),
+    weight = if (is.null(args$weight)) 1 else as_num(args$weight),
+    target = if (is.null(args$target)) 0 else as_num(args$target),
+    group  = if (is.null(args$group)) "default" else as_text(args$group)
+  )
+  ok <- all(lengths(out) %in% c(1L, n)) &&
+    (is.null(args$type) || all(out$type %in% lav_penalty_types())) &&
+    all(is.finite(out$weight)) && all(out$weight >= 0) &&
+    all(is.finite(out$target)) &&
+    !anyNA(out$group) && all(nchar(out$group) > 0L)
+  if (!ok) {
+    lav_msg_stop(gettextf(
+      "invalid pen() modifier for %1$s: pen(%2$s); type must be \"ridge\"
+       or \"log\", weight a non-negative number, target a number, and
+       group a name; in a multiple group analysis, use c() to specify a
+       value per group.", par_name, mod_text))
+  }
+  out <- lapply(out, rep, length.out = n)
+
+  # canonical form
+  vapply(seq_len(n), function(i) {
+    txt <- character(0L)
+    if (!is.na(out$type[i])) {
+      txt <- c(txt, paste0("type = \"", out$type[i], "\""))
+    }
+    if (out$weight[i] != 1) {
+      txt <- c(txt, paste0("weight = ", format(out$weight[i], digits = 15L)))
+    }
+    if (out$target[i] != 0) {
+      txt <- c(txt, paste0("target = ", format(out$target[i], digits = 15L)))
+    }
+    if (out$group[i] != "default") {
+      txt <- c(txt, paste0("group = \"", out$group[i], "\""))
+    }
+    paste0("pen(", paste(txt, collapse = ", "), ")")
+  }, character(1L))
+}
+
+# parse the (canonical) strings in the pen column of the parameter table
+lav_penalty_mod_parse <- function(pen = character(0L)) {
+  out <- data.frame(
+    type = rep(NA_character_, length(pen)), weight = rep(1, length(pen)),
+    target = rep(0, length(pen)), group = rep("default", length(pen)),
+    stringsAsFactors = FALSE
+  )
+  for (i in seq_along(pen)) {
+    mod_call <- try(str2lang(pen[i]), silent = TRUE)
+    ok <- !inherits(mod_call, "try-error") && is.call(mod_call) &&
+      identical(mod_call[[1L]], as.name("pen"))
+    if (ok) {
+      args <- as.list(mod_call)[-1L]
+      ok <- length(args) == 0L ||
+        (!is.null(names(args)) &&
+         all(names(args) %in% lav_penalty_mod_names()) &&
+         all(vapply(args, function(x) {
+           (is.character(x) || is.numeric(x)) && length(x) == 1L
+         }, logical(1L))))
+    }
+    if (ok) {
+      for (name in names(args)) {
+        out[[name]][i] <- args[[name]]
+      }
+      ok <- (is.na(out$type[i]) || out$type[i] %in% lav_penalty_types()) &&
+        is.finite(out$weight[i]) && out$weight[i] >= 0 &&
+        is.finite(out$target[i])
+    }
+    if (!ok) {
+      lav_msg_stop(gettextf(
+        "invalid entry in the pen column of the parameter table: %s; an
+         entry is either empty, or a call like pen(), pen(weight = 2) or
+         pen(type = \"log\").", dQuote(pen[i])))
+    }
+  }
+  out
+}
+
+# the parameter table contains parameters with a pen() modifier: make sure
+# that every group of these parameters has a penalty term in the options
+# (if not: add a term without a type and without a value for lambda)
+lav_penalty_options_partable <- function(lavoptions = NULL,
+                                         lavpartable = NULL) {
+  pen_rows <- which(nchar(lavpartable$pen) > 0L & lavpartable$free > 0L)
+  # (no estimation: nothing to do)
+  if (length(pen_rows) == 0L || identical(lavoptions$optim.method, "none") ||
+      identical(tolower(lavoptions$estimator), "none")) {
+    return(lavoptions)
+  }
+  pen_info <- lav_penalty_mod_parse(lavpartable$pen[pen_rows])
+  penalty <- lav_penalty_check(lavoptions$estimator.args$penalty)
+  if (is.null(penalty)) {
+    penalty <- list()
+  }
+  claimed <- unlist(lapply(penalty, "[[", "group"))
+  for (group in setdiff(unique(pen_info$group), claimed)) {
+    penalty <- c(penalty, lav_penalty_check(list(list(group = group))))
+  }
+  if (is.null(lavoptions$estimator.args)) {
+    lavoptions$estimator.args <- list()
+  }
+  lavoptions$estimator.args$penalty <- penalty
+  lav_penalty_check_options(lavoptions)
+}
+
+# the options: are penalty terms available for this setting?
+lav_penalty_check_options <- function(opt = NULL) {
+  if (is.null(opt$estimator.args$penalty)) {
+    return(opt)
+  }
+  if (lav_options_estimatorgroup(tolower(opt$estimator)) != "ML" ||
+      isTRUE(opt$.categorical) || isTRUE(opt$.multilevel) ||
+      !is.null(opt$estimator.args$rbm_method)) {
+    lav_msg_stop(gettext(
+      "penalty terms are (for now) only available for estimator ML
+       (or MLR, MLM, ...), in combination with continuous data and
+       single-level models."))
+  }
+  if (opt$optim.method %in% c("gn", "em", "noniter")) {
+    lav_msg_stop(gettextf(
+      "penalty terms are not available if optim_method = %s; use
+       optim_method = \"nlminb\" instead.", dQuote(opt$optim.method)))
+  }
+  # standard errors: how are the penalty terms taken into account?
+  if (is.null(opt$estimator.args$pen_se)) {
+    opt$estimator.args$pen_se <- "none"
+  }
+  pen_se <- opt$estimator.args$pen_se
+  if (!is.character(pen_se) || length(pen_se) != 1L ||
+      !tolower(pen_se) %in% c("sandwich", "bread", "none")) {
+    lav_msg_stop(gettextf(
+      "pen_se must be one of %s.",
+      lav_msg_view(c("sandwich", "bread", "none"), log_sep = "or")))
+  }
+  opt$estimator.args$pen_se <- tolower(pen_se)
+  opt
+}
+
+# a penalty term in the options refers to the parameters with a pen()
+# modifier in the model syntax (with an explicit value for lambda), but
+# there are no such parameters: warn
+lav_penalty_check_partable <- function(lavoptions = NULL,
+                                       lavpartable = NULL) {
+  penalty <- lavoptions$estimator.args[["penalty"]]
+  groups <- character(0L)
+  if (!is.null(lavpartable$pen)) {
+    pen_rows <- which(nchar(lavpartable$pen) > 0L & lavpartable$free > 0L)
+    groups <- unique(lav_penalty_mod_parse(lavpartable$pen[pen_rows])$group)
+  }
+  for (k in seq_along(penalty)) {
+    term <- penalty[[k]]
+    if (is.list(term) && !is.null(term$group) && !is.na(term$group) &&
+        !is.null(term$lambda) && !is.na(term$lambda) &&
+        !term$group %in% groups) {
+      if (term$group == "default") {
+        lav_msg_warn(gettextf(
+          "penalty term %s does not select any parameters, and is ignored:
+           use the par element (eg par = \"loadings\"), or add the pen()
+           modifier to (free) parameters in the model syntax (eg
+           y ~ pen()*x).", k))
+      } else {
+        lav_msg_warn(gettextf(
+          "penalty term %1$s is ignored: the model syntax does not contain
+           (free) parameters with the modifier pen(group = %2$s).", k,
+          term$group))
+      }
+    }
+  }
+  invisible(NULL)
 }

@@ -481,6 +481,13 @@ lavaan <- function(
   )
   lavoptions <- temp$lavoptions
   lavpartable <- temp$lavpartable
+  # penalty terms that refer to pen() modifiers in the model syntax: do
+  # they exist? (only checked if the options were specified by the user)
+  if (is.null(slot_options) &&
+      !is.null(lavoptions$estimator.args[["penalty"]])) {
+    lav_penalty_check_partable(lavoptions = lavoptions,
+                               lavpartable = lavpartable)
+  }
   timing <- lav_add_timing(timing, "ParTable")
 
   # ------------ lavpta ------------------------

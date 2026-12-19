@@ -1215,6 +1215,20 @@ lavParameterEstimates <- function(object,                      # nolint
       tmp_list$fmi <- 1 - (se_comp * se_comp) / (se_orig * se_orig)
     }
 
+    # penalty terms: flag the penalized parameters
+    if (inherits(object, "lavaan") &&
+        !is.null(object@Options$estimator.args[["penalty"]]) &&
+        !is.null(tmp_list$free)) {
+      lavpenalty <- try(lav_penalty_setup(
+        lavmodel = object@Model, lavpartable = object@ParTable,
+        lavsamplestats = object@SampleStats, lavoptions = object@Options
+      ), silent = TRUE)
+      if (!inherits(lavpenalty, "try-error") && !is.null(lavpenalty)) {
+        pen_idx <- unique(unlist(lapply(lavpenalty$terms, "[[", "idx")))
+        tmp_list$pen <- tmp_list$free > 0L & tmp_list$free %in% pen_idx
+      }
+    }
+
     # if single level, remove level column
     if (object@Data@nlevels == 1L) tmp_list$level <- NULL
 

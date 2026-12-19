@@ -487,6 +487,49 @@ also label that parameter, you can use something like:
 \preformatted{ f1 =~ x1 + x2 + 4*x3 + x3.loading*x3}
 }
 
+\section{Penalized parameters (the pen() modifier)}{
+The \code{pen()} modifier marks a (free) parameter as penalized: a penalty
+term for this parameter is added to the discrepancy function (penalized
+maximum likelihood; see the \code{estimator} option in
+\code{\link{lavOptions}}). For example,
+\preformatted{
+y ~ pen()*x1 + pen()*x2 + pen(weight = 2)*x3 + x4
+}
+adds a ridge penalty \eqn{\lambda (b_1^2 + b_2^2 + 2 b_3^2)} for the first
+three regression coefficients. The value of \eqn{\lambda} is not part of
+the model syntax: it is specified in the estimator list, as in
+\code{sem(model, data, estimator = list("ML", penalty = list(lambda = 0.1)))}.
+The arguments of \code{pen()} are:
+\itemize{
+\item \code{type}: either \code{ridge} (the squared difference between
+  the parameter and its target; the default) or \code{log} (minus the
+  logarithm of the parameter; only for parameters that must be positive,
+  like variances: the estimate can not be zero or negative). The type can
+  also be given as the first argument: \code{f ~~ pen(log)*f}. For
+  \code{type = log}, the default value of \eqn{\lambda} is 1 (divided by
+  the sample size), and no value for \eqn{\lambda} is needed.
+\item \code{weight}: the weight of this parameter in the penalty term
+  (default 1); a weight of zero means that the parameter is not penalized.
+\item \code{target}: the value towards which the parameter is shrunken
+  (default 0; only for \code{type = ridge}).
+\item \code{group}: the name of a group of penalized parameters. All the
+  parameters in a group share the same value of \eqn{\lambda} (multiplied
+  by their weights). Parameters without a group name belong to the group
+  \code{default}. If several groups are used, a value for \eqn{\lambda} is
+  specified for each group:
+  \code{penalty = list(list(group = "a", lambda = 0.1),
+  list(group = "b", lambda = 1))}.
+}
+In a multiple group analysis, \code{c()} can be used to specify a different
+value per group, as in \code{pen(weight = c(1, 0))*x1}. The \code{pen()}
+modifier can be combined with other modifiers (see Multiple modifiers),
+as in \code{y ~ pen()*b1*x1}. Parameters that are constrained to be equal
+are penalized only once. The modifier is stored in the \code{pen} column of
+the parameter table (this column is only present if the modifier is used).
+Note that a ridge penalty is not scale invariant: the result depends on the
+scale of the variables.
+}
+
 \section{Variable series (the ++ operator)}{
 Long lists of variable names that only differ by a number or a letter can be
 abbreviated with the \code{"++"} operator. The expression \code{"x1 ++ x5"}

@@ -976,6 +976,9 @@ lav_syntax_get_modifier <- function(mod) {
       lav_msg_stop(gettextf("lavaan ERROR: some rv() labels are NA"))
     }
     list(rv = rv)
+  } else if (mod[[1L]] == "pen") {
+    lav_msg_stop(gettext(
+      "the pen() modifier is not available if parser = \"old\"."))
   } else if (mod[[1L]] == "prior") {
     prior <- unlist(lapply(as.list(mod)[-1],
       eval,

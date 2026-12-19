@@ -582,6 +582,15 @@ Estimation options:
       \code{weight}: a weight for each selected parameter (default 1);
       \code{target}: the target values (default 0; only for
       \code{type = "ridge"}).
+      \code{group}: instead of \code{par}, the name of a group of
+      parameters that are marked with the \code{pen()} modifier in the
+      model syntax (see \code{\link{model.syntax}}); for these parameters,
+      the type, the weights and the targets are specified in the model
+      syntax, and only \code{lambda} is needed here. If both \code{par}
+      and \code{group} are omitted, the term refers to the parameters with
+      a \code{pen()} modifier (without a group name), as in
+      \code{penalty = list(lambda = 0.1)}; the exception is
+      \code{type = "log"}, where all the variances are selected.
       To specify several penalty terms, use a list of such lists.
       Parameters that are equal by construction (the same label, or a
       simple equality constraint) are penalized only once. The test

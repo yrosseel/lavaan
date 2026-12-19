@@ -246,6 +246,11 @@ lav_options_set <- function(opt = NULL) {
       # is passed directly (eg via efa()), rather than as part of OPT.
       if (is.list(opt[[optname_args]])) {
         opt[[optname_args]] <- modifyList(opt[[optname_args]], new_args)
+        # penalty terms: the new specification replaces the old one (and
+        # is not merged with it)
+        if (optname == "estimator" && !is.null(new_args[["penalty"]])) {
+          opt[[optname_args]][["penalty"]] <- new_args[["penalty"]]
+        }
       } else {
         opt[[optname_args]] <- new_args
       }
@@ -1283,33 +1288,7 @@ lav_options_set <- function(opt = NULL) {
   if (!is.null(opt$estimator.args$penalty)) {
     opt$estimator.args$penalty <-
       lav_penalty_check(opt$estimator.args$penalty)
-    if (!is.null(opt$estimator.args$penalty)) {
-      if (lav_options_estimatorgroup(opt$estimator) != "ML" ||
-          opt$.categorical || opt$.multilevel ||
-          !is.null(opt$estimator.args$rbm_method)) {
-        lav_msg_stop(gettext(
-          "penalty terms are (for now) only available for estimator ML
-           (or MLR, MLM, ...), in combination with continuous data and
-           single-level models."))
-      }
-      if (opt$optim.method %in% c("gn", "em", "noniter")) {
-        lav_msg_stop(gettextf(
-          "penalty terms are not available if optim_method = %s; use
-           optim_method = \"nlminb\" instead.", dQuote(opt$optim.method)))
-      }
-      # standard errors: how are the penalty terms taken into account?
-      if (is.null(opt$estimator.args$pen_se)) {
-        opt$estimator.args$pen_se <- "none"
-      }
-      pen_se <- opt$estimator.args$pen_se
-      if (!is.character(pen_se) || length(pen_se) != 1L ||
-          !tolower(pen_se) %in% c("sandwich", "bread", "none")) {
-        lav_msg_stop(gettextf(
-          "pen_se must be one of %s.",
-          lav_msg_view(c("sandwich", "bread", "none"), log_sep = "or")))
-      }
-      opt$estimator.args$pen_se <- tolower(pen_se)
-    }
+    opt <- lav_penalty_check_options(opt)
   }
 
   # after code specific to estimator types                          ####

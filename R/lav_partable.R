@@ -388,6 +388,7 @@ lav_model_pt  <- function(
           if (!is.null(flat_block$upper)) tmp$upper <- ""
           if (!is.null(flat_block$label)) tmp$label <- ""
           if (!is.null(flat_block$prior)) tmp$prior <- ""
+          if (!is.null(flat_block$pen)) tmp$pen <- ""
           if (!is.null(flat_block$efa)) tmp$efa <- ""
           tmp$rv <- lv_names_rv[i]
           flat_block <- rbind(flat_block, tmp, deparse.level = 0L)
@@ -684,6 +685,16 @@ lav_model_pt  <- function(
       tmp_mod_prior <- tmp_mod[[el]]$prior
       tmp_mod_efa <- tmp_mod[[el]]$efa
       tmp_mod_rv <- tmp_mod[[el]]$rv
+      # pen(): the arguments (as text); one canonical string per element
+      # (see lav_penalty.R)
+      tmp_mod_pen <- tmp_mod[[el]]$pen
+      if (!is.null(tmp_mod_pen)) {
+        tmp_mod_pen <- lav_penalty_mod_expand(
+          tmp_mod_pen, n = length(idx),
+          par_name = paste(tmp_list$lhs[idx[1L]], tmp_list$op[idx[1L]],
+                           tmp_list$rhs[idx[1L]])
+        )
+      }
       # not a user modifier: the parser stores the lag of indexed names here
       tmp_mod_lag <- tmp_mod[[el]]$lag
 
@@ -783,6 +794,13 @@ lav_model_pt  <- function(
           tmp_list$prior <- character(length(tmp_list$lhs))
         }
         tmp_list$prior[idx] <- tmp_mod_prior
+      }
+      if (!is.null(tmp_mod_pen)) {
+        # do we already have a `pen' column? if not, create one
+        if (is.null(tmp_list$pen)) {
+          tmp_list$pen <- character(length(tmp_list$lhs))
+        }
+        tmp_list$pen[idx] <- tmp_mod_pen
       }
       if (!is.null(tmp_mod_efa)) {
         # do we already have a `efa' column? if not, create one

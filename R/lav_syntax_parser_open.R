@@ -25,11 +25,12 @@ lav_parse_options <- function(
     )
     mods = data.frame(
       mod = c("efa", "fixed", "label", "start",
-      "lower", "upper", "rv", "equal"),
+      "lower", "upper", "rv", "equal", "pen"),
       side = c("l", "r", "r", "r",
-        "r", "r", "r", "r"),
+        "r", "r", "r", "r", "r"),
+      # pen(): the arguments are kept as text (see lav_penalty.R)
       expect = c("char", "num", "char", "num",
-        "num", "num", "char", "char"),
+        "num", "num", "char", "char", "raw"),
       pkg = "lavaan"
     )
     groups = data.frame(
@@ -706,7 +707,9 @@ lav_parse_modenv <- function(config, side) {
     mod1 <- config$modifiers$mod[j]
     src <- paste0("assign('", mod1, "', function(...) {\n",
     if (config$modifiers$expect[j] == "raw") {
-      "x <- sub('^.*?\\\\(', '', sub('\\\\)$', '', deparse(sys.call())))\n"
+      paste0("x <- paste(deparse(sys.call(), width.cutoff = 500L), ",
+             "collapse = '')\n",
+             "x <- sub('^.*?\\\\(', '', sub('\\\\)$', '', x))\n")
     } else {
       "x <- do.call('c', args = list(...))\n"
     },

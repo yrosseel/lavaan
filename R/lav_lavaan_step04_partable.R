@@ -224,6 +224,14 @@ lav_step04_pt <- function(slot_par_table = NULL,
     lavoptions$meanstructure <- FALSE
   }
 
+  # pen() modifiers in the model syntax: add the (implicit) penalty terms
+  # to the options (see lav_penalty.R)
+  if (!is.null(lavpartable$pen) && any(nchar(lavpartable$pen) > 0L)) {
+    lavoptions <- lav_penalty_options_partable(
+      lavoptions = lavoptions, lavpartable = lavpartable
+    )
+  }
+
   list(
     lavoptions  = lavoptions,
     lavpartable = lavpartable

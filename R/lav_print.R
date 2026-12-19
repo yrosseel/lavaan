@@ -575,6 +575,21 @@ lav_parameterestimates_print <- function(x, ..., nd = 3L) {
   }
 
 
+  # penalized parameters: flag them in the label column
+  if (!is.null(x$pen)) {
+    p_idx <- which(as.logical(x$pen))
+    if (length(p_idx) > 0L) {
+      if (is.null(x$label)) {
+        x$label <- rep("", length(x$lhs))
+      }
+      x$label[p_idx] <- ifelse(nchar(x$label[p_idx]) > 0L,
+        paste(x$label[p_idx], "+pen", sep = ""),
+        "pen"
+      )
+    }
+    m <- m[, colnames(m) != "pen", drop = FALSE]
+  }
+
   # handle fmi
   if (!is.null(x$fmi)) {
     se_idx <- which(x$se == 0)
