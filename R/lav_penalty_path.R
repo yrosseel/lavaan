@@ -1,0 +1,436 @@
+# penalized ML estimation: refit a model for a sequence of lambda values
+# (the 'regularization path')
+#
+# - the model is refitted for a decreasing sequence of lambda values, where
+#   every fit uses the estimates of the previous fit as starting values
+#   ('warm starts')
+# - by default, all the ridge penalty terms with a lambda that is not
+#   divided by N (the 'tuning' terms) share the lambda of the path; the
+#   other terms keep their own lambda; use the term= argument to select the
+#   terms (by number, or by the name of the group in the pen() modifiers)
+# - if no lambda values are given, the sequence is log-spaced, and starts
+#   at the smallest lambda (lambda_max) for which every penalized quantity
+#   (a parameter minus its target, or the difference between the two sides
+#   of a penalized equality) is (in absolute value) smaller than tol; for a
+#   smooth penalty, these quantities are never exactly zero, but for large
+#   values of lambda they are proportional to 1/lambda: lambda_max is found
+#   by fitting the model once with a very large lambda
+# - for every lambda, we report the (unpenalized) chi-square statistic, the
+#   effective number of parameters (edf), and the information criteria that
+#   are based on it; edf = trace[(I + D)^{-1} I], where I is the information
+#   matrix, and D is the hessian of the penalty
+#
+# YR/Claude Dec 2026: first version
+
+lavPenaltyPath <- function(object, # nolint
+                           lambda = NULL,
+                           n_lambda = 30L,
+                           lambda_min_ratio = 1e-03,
+                           tol = 0.01,
+                           term = NULL,
+                           store_fits = FALSE,
+                           verbose = FALSE,
+                           ...) {
+  dotdotdot <- list(...)
+  lav_adapt_func(environment(), dotdotdot, NULL)
+
+  # check object
+  object <- lav_object_check_version(object)
+  if (!inherits(object, "lavaan")) {
+    lav_msg_stop(gettext("object must be a fitted lavaan object."))
+  }
+  penalty <- object@Options$estimator.args[["penalty"]]
+  if (is.null(penalty) || length(penalty) == 0L) {
+    lav_msg_stop(gettext(
+      "the model does not contain penalty terms; use the pen() modifier in
+       the model syntax, and/or the penalty element of the estimator list,
+       eg estimator = list(\"ML\", penalty = list(lambda = 1))."))
+  }
+  if (object@Data@data.type == "none") {
+    lav_msg_stop(gettext("the model has not been fitted to data."))
+  }
+  lavpenalty <- lav_penalty_setup(
+    lavmodel = object@Model, lavpartable = object@ParTable,
+    lavsamplestats = object@SampleStats, lavoptions = object@Options
+  )
+  if (is.null(lavpenalty)) {
+    lav_msg_stop(gettext("the penalty terms do not select any parameters."))
+  }
+
+  # which terms (of the penalty list in the options) follow the path?
+  groups <- vapply(penalty, function(x) x$group, character(1L))
+  # the type(s) and the scaling of each term, as compiled for this model
+  term_group <- vapply(lavpenalty$terms, function(x) x$group, character(1L))
+  compiled <- lapply(seq_along(penalty), function(k) {
+    if (is.na(groups[k])) {
+      # a term that selects its parameters with par=
+      list(type = penalty[[k]]$type, n_scaled = penalty[[k]]$n_scaled)
+    } else {
+      sel <- which(!is.na(term_group) & term_group == groups[k])
+      list(
+        type = unique(vapply(lavpenalty$terms[sel], function(x) x$type,
+                             character(1L))),
+        n_scaled = any(vapply(lavpenalty$terms[sel],
+                              function(x) x$n_scaled, logical(1L)))
+      )
+    }
+  })
+  is_ridge <- vapply(compiled, function(x) {
+    length(x$type) > 0L && all(x$type == "ridge")
+  }, logical(1L))
+  is_tuning <- is_ridge & !vapply(compiled, function(x) {
+    isTRUE(x$n_scaled)
+  }, logical(1L))
+  if (is.null(term)) {
+    vary <- which(is_tuning)
+    if (length(vary) == 0L) {
+      vary <- which(is_ridge)
+    }
+    if (length(vary) == 0L) {
+      lav_msg_stop(gettext(
+        "the model does not contain ridge penalty terms; use the term=
+         argument to select the penalty term(s), and the lambda= argument
+         to specify the values of lambda."))
+    }
+  } else if (is.numeric(term)) {
+    vary <- as.integer(term)
+    if (anyNA(vary) || any(vary < 1L) || any(vary > length(penalty))) {
+      lav_msg_stop(gettextf(
+        "term must contain the number(s) of the penalty term(s); the model
+         has %s penalty term(s).", length(penalty)))
+    }
+  } else if (is.character(term)) {
+    vary <- match(term, groups)
+    if (anyNA(vary)) {
+      lav_msg_stop(gettextf(
+        "unknown group name in the term argument: %1$s; the group names
+         are: %2$s.", lav_msg_view(term[is.na(vary)], log_sep = "none"),
+        lav_msg_view(groups[!is.na(groups)], log_sep = "none")))
+    }
+  } else {
+    lav_msg_stop(gettext(
+      "term must be NULL, a vector of integers, or a character vector."))
+  }
+  vary <- unique(vary)
+
+  # check the other arguments
+  if (!is.null(lambda)) {
+    if (!is.numeric(lambda) || length(lambda) == 0L ||
+        !all(is.finite(lambda)) || any(lambda < 0)) {
+      lav_msg_stop(gettext(
+        "lambda must be a vector of non-negative numbers."))
+    }
+    lambda <- sort(unique(lambda), decreasing = TRUE)
+  } else {
+    if (!all(is_ridge[vary])) {
+      lav_msg_stop(gettext(
+        "a default sequence of lambda values is only available for ridge
+         penalty terms; use the lambda= argument."))
+    }
+    if (!is.numeric(n_lambda) || length(n_lambda) != 1L || n_lambda < 2L) {
+      lav_msg_stop(gettext("n_lambda must be an integer (at least 2)."))
+    }
+    if (!is.numeric(lambda_min_ratio) || length(lambda_min_ratio) != 1L ||
+        lambda_min_ratio <= 0 || lambda_min_ratio >= 1) {
+      lav_msg_stop(gettext(
+        "lambda_min_ratio must be a number between 0 and 1."))
+    }
+    if (!is.numeric(tol) || length(tol) != 1L || tol <= 0) {
+      lav_msg_stop(gettext("tol must be a positive number."))
+    }
+  }
+
+  # refit the model for a single value of lambda
+  fit_lambda <- function(lambda_1, start) {
+    penalty_1 <- penalty
+    for (k in vary) {
+      penalty_1[[k]]$lambda <- lambda_1
+    }
+    lavoptions <- object@Options
+    lavoptions$estimator.args[["penalty"]] <- penalty_1
+    lavoptions$se <- "none"
+    lavoptions$baseline <- FALSE
+    lavoptions$test <- "standard"
+    lavoptions$start <- "default"
+    lavoptions$check.post <- FALSE
+    lavoptions$fit.by.level <- FALSE
+    lavpartable <- object@ParTable
+    lavpartable$est <- lavpartable$start <- start
+    lavpartable$se <- NULL
+    suppressWarnings(try(lavaan(
+      slot_options = lavoptions, slot_par_table = lavpartable,
+      slot_sample_stats = object@SampleStats, slot_data = object@Data,
+      slot_cache = object@Cache, sloth1 = object@h1
+    ), silent = TRUE))
+  }
+  # the penalized quantities of the terms that follow the path
+  vary_groups <- groups[vary]
+  u_fit <- function(fit) {
+    lp <- lav_penalty_setup(
+      lavmodel = fit@Model, lavpartable = fit@ParTable,
+      lavsamplestats = fit@SampleStats, lavoptions = fit@Options
+    )
+    lav_penalty_u(lp, x = lav_model_get_parameters(fit@Model),
+                  lavpartable = fit@ParTable, penalty = fit@Options$
+                    estimator.args[["penalty"]], vary = vary)
+  }
+
+  # default sequence of lambda values
+  start <- object@ParTable$est
+  if (is.null(lambda)) {
+    lambda_big <- 1e+06
+    fit_big <- fit_lambda(lambda_big, start = start)
+    if (inherits(fit_big, "try-error") || !fit_big@optim$converged) {
+      lav_msg_stop(gettext(
+        "could not determine a default sequence of lambda values (the model
+         with a very large value of lambda did not converge); use the
+         lambda= argument."))
+    }
+    u_big <- u_fit(fit_big)
+    lambda_max <- lambda_big * max(abs(u_big)) / tol
+    if (!is.finite(lambda_max) || lambda_max <= 0) {
+      lambda_max <- 1
+    }
+    lambda <- exp(seq(log(lambda_max), log(lambda_max * lambda_min_ratio),
+                      length.out = as.integer(n_lambda)))
+    start <- fit_big@ParTable$est
+  }
+
+  # the path
+  nlam <- length(lambda)
+  free_idx <- which(object@ParTable$free > 0L &
+                      !duplicated(object@ParTable$free))
+  coef_names <- lav_pt_labels(object@ParTable, type = "free")
+  coef_mat <- matrix(NA_real_, nlam, length(free_idx))
+  if (length(coef_names) == ncol(coef_mat)) {
+    colnames(coef_mat) <- coef_names
+  }
+  pen_mat <- NULL
+  out_fit <- data.frame(
+    lambda = lambda, converged = FALSE, iterations = NA_integer_,
+    chisq = NA_real_, df = NA_real_, penalty = NA_real_, edf = NA_real_,
+    logl = NA_real_, aic = NA_real_, bic = NA_real_
+  )
+  fits <- vector("list", if (store_fits) nlam else 0L)
+  ntotal <- object@SampleStats@ntotal
+  for (i in seq_len(nlam)) {
+    fit <- fit_lambda(lambda[i], start = start)
+    if (inherits(fit, "try-error")) {
+      if (verbose) {
+        cat(sprintf("lambda = %12.6g  failed\n", lambda[i]))
+      }
+      next
+    }
+    out_fit$converged[i] <- fit@optim$converged
+    out_fit$iterations[i] <- fit@optim$iterations
+    if (store_fits) {
+      fits[[i]] <- fit
+    }
+    if (!fit@optim$converged) {
+      if (verbose) {
+        cat(sprintf("lambda = %12.6g  not converged\n", lambda[i]))
+      }
+      next
+    }
+    # warm start for the next value
+    start <- fit@ParTable$est
+    coef_mat[i, ] <- fit@ParTable$est[free_idx]
+    u <- u_fit(fit)
+    if (is.null(pen_mat)) {
+      pen_mat <- matrix(NA_real_, nlam, length(u),
+                        dimnames = list(NULL, names(u)))
+    }
+    pen_mat[i, ] <- u
+    out_fit$chisq[i] <- fit@test[[1]]$stat
+    out_fit$df[i] <- fit@test[[1]]$df
+    out_fit$penalty[i] <- sum(fit@optim$penalty)
+    edf <- lav_penalty_edf(fit)
+    out_fit$edf[i] <- edf
+    logl <- fit@loglik$loglik
+    if (!is.null(logl) && length(logl) == 1L && is.finite(logl)) {
+      out_fit$logl[i] <- logl
+      out_fit$aic[i] <- -2 * logl + 2 * edf
+      out_fit$bic[i] <- -2 * logl + log(ntotal) * edf
+    }
+    if (verbose) {
+      cat(sprintf("lambda = %12.6g  chisq = %10.3f  edf = %7.3f\n",
+                  lambda[i], out_fit$chisq[i], edf))
+    }
+  }
+  if (all(!out_fit$converged)) {
+    lav_msg_warn(gettext(
+      "the model did not converge for any of the lambda values."))
+  }
+
+  out <- list(
+    lambda = lambda, fit = out_fit, coef = coef_mat, pen = pen_mat,
+    term = vary, group = vary_groups, ntotal = ntotal
+  )
+  if (store_fits) {
+    out$fits <- fits
+  }
+  class(out) <- c("lavaan.penalty.path", "list")
+  out
+}
+
+# the penalized quantities (a parameter minus its target, or lhs - rhs minus
+# the target for a penalized equality) of the penalty terms in 'vary' (the
+# positions in the penalty list of the options)
+lav_penalty_u <- function(lavpenalty = NULL, x = NULL, lavpartable = NULL,
+                          penalty = NULL, vary = integer(0L)) {
+  out <- numeric(0L)
+  row_names <- lav_pt_labels(lavpartable, type = "user")
+  con_rows <- which(lavpartable$op == "=p=")
+  con_val <- NULL
+  # compiled terms that belong to the selected terms of the options; a term
+  # that selects its parameters with par= is compiled to a single term, in
+  # the same order; the terms that refer to a group may be split by type
+  opt_group <- vapply(penalty, function(el) el$group, character(1L))
+  term_group <- vapply(lavpenalty$terms, function(el) el$group,
+                       character(1L))
+  term_origin <- integer(length(lavpenalty$terms))
+  pos <- 0L
+  for (k in seq_along(penalty)) {
+    if (is.na(opt_group[k])) {
+      pos <- pos + 1L
+      term_origin[pos] <- k
+    } else {
+      nsub <- sum(!is.na(term_group) & term_group == opt_group[k])
+      if (nsub > 0L) {
+        term_origin[pos + seq_len(nsub)] <- k
+        pos <- pos + nsub
+      }
+    }
+  }
+  for (j in which(term_origin %in% vary)) {
+    term <- lavpenalty$terms[[j]]
+    if (length(term$idx) > 0L) {
+      u <- x[term$idx] - term$target
+      names(u) <- row_names[match(term$idx, lavpartable$free)]
+      out <- c(out, u)
+    }
+    if (length(term$con_idx) > 0L) {
+      if (is.null(con_val)) {
+        con_val <- lavpenalty$con_fun(x)
+      }
+      u <- con_val[term$con_idx] - term$con_target
+      rows <- con_rows[term$con_idx]
+      names(u) <- paste(lavpartable$lhs[rows], "=p=", lavpartable$rhs[rows])
+      out <- c(out, u)
+    }
+  }
+  out
+}
+
+# the effective number of parameters of a penalized fit:
+# trace[(I + D)^{-1} I] (taking the equality constraints into account)
+lav_penalty_edf <- function(object) {
+  lavpenalty <- lav_penalty_setup(
+    lavmodel = object@Model, lavpartable = object@ParTable,
+    lavsamplestats = object@SampleStats, lavoptions = object@Options
+  )
+  info <- try(lav_model_info(
+    lavmodel = object@Model, lavsamplestats = object@SampleStats,
+    lavdata = object@Data, lavcache = object@Cache,
+    lavimplied = object@implied, lavh1 = object@h1,
+    lavoptions = object@Options, extra = FALSE, augmented = FALSE,
+    inverted = FALSE
+  ), silent = TRUE)
+  if (inherits(info, "try-error")) {
+    return(NA_real_)
+  }
+  info <- unclass(info)
+  attributes(info) <- list(dim = dim(info))
+  hx <- matrix(0, nrow(info), ncol(info))
+  if (!is.null(lavpenalty)) {
+    hx_free <- lav_penalty_hessian(
+      lavpenalty, x = lav_model_get_parameters(object@Model)
+    )
+    if (nrow(hx_free) == nrow(info)) {
+      hx <- hx_free
+    } else if (object@Model@ceq.simple.only &&
+               nrow(object@Model@ceq.simple.K) == nrow(info)) {
+      rep_idx <- apply(object@Model@ceq.simple.K, 2L,
+                       function(col) which(col != 0)[1L])
+      hx[rep_idx, rep_idx] <- hx_free
+    } else {
+      return(NA_real_)
+    }
+  }
+  if (!all(is.finite(hx))) {
+    return(NA_real_)
+  }
+  bread_inv <- lav_model_info_augment_invert(
+    lavmodel = object@Model, information = info + hx, inverted = TRUE,
+    check_pd = FALSE
+  )
+  if (inherits(bread_inv, "try-error")) {
+    return(NA_real_)
+  }
+  sum(bread_inv * info)
+}
+
+# print method
+lav_penalty_path_print <- function(x, ..., nd = 3L) {
+  cat("\nPenalized ML estimation: regularization path\n\n")
+  nlam <- length(x$lambda)
+  c1 <- c("Number of lambda values", "Number of converged fits",
+          "Penalty term(s)")
+  c2 <- c(nlam, sum(x$fit$converged), paste(x$term, collapse = " "))
+  if (any(!is.na(x$group))) {
+    c1 <- c(c1, "Group(s)")
+    c2 <- c(c2, paste(x$group[!is.na(x$group)], collapse = " "))
+  }
+  if (!is.null(x$pen)) {
+    c1 <- c(c1, "Number of penalized quantities")
+    c2 <- c(c2, ncol(x$pen))
+  }
+  m <- cbind(format(c1, width = 40L), format(c2, width = 11L,
+                                             justify = "right"))
+  colnames(m) <- rep("", 2L)
+  rownames(m) <- rep(" ", nrow(m))
+  write.table(m, row.names = TRUE, col.names = FALSE, quote = FALSE)
+  cat("\n")
+  tab <- x$fit[, c("lambda", "chisq", "edf", "aic", "bic")]
+  tab$max_abs <- if (is.null(x$pen)) {
+    NA_real_
+  } else {
+    suppressWarnings(apply(abs(x$pen), 1L, max))
+  }
+  tab$lambda <- signif(tab$lambda, 4L)
+  for (name in c("chisq", "edf", "aic", "bic", "max_abs")) {
+    tab[[name]] <- round(tab[[name]], nd)
+  }
+  tab$converged <- x$fit$converged
+  print(tab, row.names = FALSE)
+  cat("\n")
+  best <- which.min(x$fit$bic)
+  if (length(best) == 1L) {
+    cat("Smallest BIC: lambda = ", signif(x$lambda[best], 4L), "\n\n",
+        sep = "")
+  }
+  invisible(x)
+}
+
+# plot method: the penalized quantities (or all the estimates) as a
+# function of lambda
+lav_penalty_path_plot <- function(x, what = "pen", ...) {
+  what <- tolower(what[1L])
+  if (!what %in% c("pen", "coef")) {
+    lav_msg_stop(gettext("what must be \"pen\" or \"coef\"."))
+  }
+  y <- if (what == "pen") x$pen else x$coef
+  if (is.null(y)) {
+    lav_msg_stop(gettext("nothing to plot."))
+  }
+  ok <- x$fit$converged & x$lambda > 0
+  if (sum(ok) < 2L) {
+    lav_msg_stop(gettext(
+      "at least two converged fits (with lambda > 0) are needed."))
+  }
+  graphics::matplot(x$lambda[ok], y[ok, , drop = FALSE], type = "l",
+    log = "x", lty = 1L, xlab = "lambda",
+    ylab = if (what == "pen") "penalized quantity" else "estimate", ...)
+  graphics::abline(h = 0, lty = 3L)
+  invisible(x)
+}

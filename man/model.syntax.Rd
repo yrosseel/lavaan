@@ -553,7 +553,9 @@ given as in \code{a2 =p= pen(weight = 2)*a3}). In the parameter table, these
 rows have the operator \code{=p=}. They are not constraints: the number of
 free parameters and the degrees of freedom of the model do not change. In the
 summary output, they are shown in the section `Penalized Equalities',
-together with the (estimated) difference between the two sides.
+together with the (estimated) difference between the two sides. To refit
+the model for a sequence of values of \eqn{\lambda}, see
+\code{\link{lavPenaltyPath}}.
 }
 
 \section{Variable series (the ++ operator)}{
