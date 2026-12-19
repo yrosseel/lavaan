@@ -169,7 +169,7 @@ lav_pt_vnames <- function(partable, type = NULL, ...,
             "%1$s column does not contain value `%2$s'", block_var, block_val))
         }
         row_select <- (row_select &
-          !partable$op %in% c("==", "<", ">", ":=") &
+          !partable$op %in% c("==", "<", ">", ":=", "=p=") &
           partable[[block_var]] %in% block_val)
       }
     } # dot

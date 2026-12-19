@@ -141,7 +141,7 @@ lav_model <- function(lavpartable = NULL,
   # FIXME: check for non-existing parameters
   bad_idx <-
     which((tmp_rep$mat == "" | is.na(tmp_rep$row) | is.na(tmp_rep$col)) &
-          !lavpartable$op %in% c("==", "<", ">", ":=", ":~", "|~"))
+          !lavpartable$op %in% c("==", "<", ">", ":=", ":~", "|~", "=p="))
 
   if (length(bad_idx) > 0L) {
     this_formula <- paste(lavpartable$lhs[bad_idx[1]],
@@ -177,7 +177,7 @@ lav_model <- function(lavpartable = NULL,
     dv_cell_idx <- lapply(dv_pt_idx, function(ii) {
       lab <- lavpartable$lhs[ii]
       host <- which(!lavpartable$op %in%
-                      c("==", "<", ">", ":=", ":~", "dp") &
+                      c("==", "<", ">", ":=", ":~", "dp", "=p=") &
                     lavpartable$label == lab)
       list(label = lab,
            pt.idx = host,

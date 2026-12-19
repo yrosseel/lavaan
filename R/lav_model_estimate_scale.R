@@ -38,7 +38,7 @@ lav_model_est_parscale <- function(lavmodel = NULL,
   # only the parameter rows are needed (the constraint and := rows would
   # be 'standardized' too, which is pointless here, and fails when the
   # model's inequality function also holds the box-bound rows)
-  con_idx <- which(lavpartable$op %in% c("==", "<", ">", ":="))
+  con_idx <- which(lavpartable$op %in% c("==", "<", ">", ":=", "=p="))
   if (length(con_idx) > 0L) {
     n_rows <- length(lavpartable$lhs)
     lavpartable <- lapply(lavpartable, function(col) {

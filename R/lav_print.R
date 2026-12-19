@@ -175,7 +175,8 @@ lav_parameterestimates_print <- function(x, ..., nd = 3L) {
   asections <- c(
     "Defined Parameters",
     "Data-Defined Parameters",
-    "Constraints"
+    "Constraints",
+    "Penalized Equalities"
   )
 
   # header?
@@ -487,7 +488,7 @@ lav_parameterestimates_print <- function(x, ..., nd = 3L) {
   dv_lhs <- x$lhs[x$op == ":~"]
   if (length(dv_lhs) > 0L && !is.null(x$label)) {
     host_idx <- which(x$label %in% dv_lhs &
-                      !x$op %in% c(":~", "dp", ":=", "==", "<", ">"))
+                      !x$op %in% c(":~", "dp", ":=", "==", "<", ">", "=p="))
     if (length(host_idx) > 0L) {
       m[host_idx, -1L] <- ""
       m[host_idx, "est"] <- sprintf(char_format, "(:~)")
@@ -599,7 +600,7 @@ lav_parameterestimates_print <- function(x, ..., nd = 3L) {
       if (!is.null(x$riv)) m[se_idx, "riv"] <- ""
     }
 
-    not_idx <- which(x$op %in% c(":=", "<", ">", "=="))
+    not_idx <- which(x$op %in% c(":=", "<", ">", "==", "=p="))
     if (length(not_idx) > 0L) {
       if (!is.null(x$fmi)) {
         m[not_idx, "fmi"] <- ""
@@ -623,7 +624,7 @@ lav_parameterestimates_print <- function(x, ..., nd = 3L) {
     }
 
     # handle psrf for defined parameters
-    not_idx <- which(x$op %in% c(":=", "<", ">", "=="))
+    not_idx <- which(x$op %in% c(":=", "<", ">", "==", "=p="))
     if (length(not_idx) > 0L) {
       if (!is.null(x$psrf)) {
         m[not_idx, "psrf"] <- ""
@@ -916,6 +917,15 @@ lav_parameterestimates_print <- function(x, ..., nd = 3L) {
       m[row_idx, 2] <- sprintf(num_format, abs(x$est[row_idx]))
       m_1 <- m[row_idx, 1:2, drop = FALSE]
       colnames(m_1) <- c("", sprintf(char_format, "|Slack|"))
+    } else if (s == "Penalized Equalities") {
+      # op "=p=": the difference lhs - rhs (shrunken towards zero)
+      row_idx <- which(x$op == "=p=")
+      if (length(row_idx) == 0) next
+      m[row_idx, 1] <- lav_print_format_con(x$lhs[row_idx],
+                          rep("==", length(row_idx)), x$rhs[row_idx], nd = nd)
+      m[row_idx, 2] <- sprintf(num_format, x$est[row_idx])
+      m_1 <- m[row_idx, 1:2, drop = FALSE]
+      colnames(m_1) <- c("", sprintf(char_format, "Diff"))
     } else {
       row_idx <- integer(0L)
     }
@@ -1119,11 +1129,20 @@ lav_summary_print <- function(x, ..., nd = 3L) {
         prefix <- if (nterms > 1L) paste0("Penalty ", k) else "Penalty"
         c1 <- c(c1, paste(prefix, "type"),
           paste(prefix, if (term$n_scaled) "lambda (divided by N)"
-                        else "lambda"),
-          if (nterms > 1L) paste(prefix, "number of parameters")
-          else "Number of penalized parameters")
+                        else "lambda"))
         c2 <- c(c2, lav_print_capitalize(term$type),
-          format(term$lambda, digits = 4L), term$npar)
+          format(term$lambda, digits = 4L))
+        ncon <- if (is.null(term$ncon)) 0L else term$ncon
+        if (term$npar > 0L || ncon == 0L) {
+          c1 <- c(c1, if (nterms > 1L) paste(prefix, "number of parameters")
+                      else "Number of penalized parameters")
+          c2 <- c(c2, term$npar)
+        }
+        if (ncon > 0L) {
+          c1 <- c(c1, if (nterms > 1L) paste(prefix, "number of equalities")
+                      else "Number of penalized equalities")
+          c2 <- c(c2, ncon)
+        }
       }
     }
 

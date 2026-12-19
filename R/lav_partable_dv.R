@@ -115,7 +115,7 @@ lav_pt_dv <- function(partable, var_table = NULL, data_names = NULL) {
     return(partable)
   }
 
-  con_ops <- c("==", "<", ">", ":=", ":~")
+  con_ops <- c("==", "<", ">", ":=", ":~", "=p=")
   dv_lhs <- partable$lhs[dv_idx]
 
   # each parameter can have only one definition
@@ -338,7 +338,7 @@ lav_pt_dv <- function(partable, var_table = NULL, data_names = NULL) {
 
   # references from other constraints (==, <, >, :=) to a moderated
   # parameter are not allowed: no single scalar value exists
-  other_con_idx <- which(partable$op %in% c("==", "<", ">", ":="))
+  other_con_idx <- which(partable$op %in% c("==", "<", ">", ":=", "=p="))
   for (i in other_con_idx) {
     txt <- c(if (partable$op[i] == ":=") character(0L) else partable$lhs[i],
              partable$rhs[i])
@@ -491,7 +491,7 @@ lav_start_dv <- function(lavpartable, lavdata = NULL) {
                                gettext("parameter definition(s)"))[[1L]]
       expr <- lav_dv_expr_sub_data(expr, data_means)
       host_idx <- which(!lavpartable$op %in%
-                          c("==", "<", ">", ":=", ":~", "dp") &
+                          c("==", "<", ">", ":=", ":~", "dp", "=p=") &
                         lavpartable$label == dv_lhs[i])
       # try to seed a location component to match the lav_start value
       # of the host (candidate: first component unique to this definition)
@@ -660,7 +660,7 @@ lav_pt_dv_unmoderated <- function(partable) {
   # start/est/se columns (the host rows have no scalar value); constraints
   # and definitions (:=) that refer to a component parameter go too
   dp_labels <- partable$lhs[partable$op == "dp"]
-  con_idx <- which(partable$op %in% c("==", "<", ">", ":="))
+  con_idx <- which(partable$op %in% c("==", "<", ">", ":=", "=p="))
   con_drop <- con_idx[vapply(con_idx, function(i) {
     txt <- c(if (partable$op[i] == ":=") character(0L) else partable$lhs[i],
              partable$rhs[i])
@@ -680,7 +680,7 @@ lav_pt_dv_unmoderated <- function(partable) {
   # hosts of the same definition (shared label): add equality constraints
   if (!is.null(partable$plabel)) {
     host_idx <- which(partable$label %in% dv_lhs &
-                      !partable$op %in% c("==", "<", ">", ":="))
+                      !partable$op %in% c("==", "<", ">", ":=", "=p="))
     new_con <- list()
     for (lab in dv_lhs) {
       this_idx <- host_idx[partable$label[host_idx] == lab]

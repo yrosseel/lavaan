@@ -839,6 +839,17 @@ lav_step11_estoptim <- function(lavdata = NULL,
       lavmodel = lavmodel,
       type = "user", extra = TRUE
     )
+    # penalized equalities (op "=p="): store lhs - rhs
+    pen_con_idx <- which(lavpartable$op == "=p=")
+    if (length(pen_con_idx) > 0L) {
+      pen_con_val <- try(lav_penalty_con_function(lavpartable)(
+        lav_model_get_parameters(lavmodel = lavmodel, type = "free")
+      ), silent = TRUE)
+      if (!inherits(pen_con_val, "try-error") &&
+          length(pen_con_val) == length(pen_con_idx)) {
+        lavpartable$est[pen_con_idx] <- pen_con_val
+      }
+    }
 
     if (lav_verbose()) {
       cat("lavoptim    ... done.\n")
@@ -888,7 +899,7 @@ lav_step11_estoptim <- function(lavdata = NULL,
       est_user <- lav_model_get_parameters(
         lavmodel = lavmodel, type = "user", extra = FALSE
       )
-      par_idx <- which(!lavpartable$op %in% c("==", "<", ">", ":="))
+      par_idx <- which(!lavpartable$op %in% c("==", "<", ">", ":=", "=p="))
       lavpartable$est[par_idx] <- est_user[par_idx]
     }
   }

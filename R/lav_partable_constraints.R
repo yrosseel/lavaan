@@ -604,9 +604,9 @@ lav_pt_con_label_id <- function(partable, con = NULL,
 
   # get constraints
   if (def) {
-    con_idx <- which(partable$op %in% c("==", "<", ">", ":="))
+    con_idx <- which(partable$op %in% c("==", "<", ">", ":=", "=p="))
   } else {
-    con_idx <- which(partable$op %in% c("==", "<", ">"))
+    con_idx <- which(partable$op %in% c("==", "<", ">", "=p="))
   }
 
   # catch empty con

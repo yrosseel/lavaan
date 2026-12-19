@@ -287,7 +287,7 @@ lav_lavaanlist_summary <- function(object,
     }
 
     # remove ==,<,>
-    rm_idx <- which(pe$op %in% c("==", "<", ">"))
+    rm_idx <- which(pe$op %in% c("==", "<", ">", "=p="))
     if (length(rm_idx) > 0L) {
       pe <- pe[-rm_idx, ]
     }
@@ -301,7 +301,8 @@ lav_lavaanlist_summary <- function(object,
 
     # standardized estimates (simulation only)
     if (!is.null(out$pe_std)) {
-      rm_idx <- which(out$pe_std$op %in% c("==", "<", ">"))
+      rm_idx <- which(out$pe_std$op %in%
+                        c("==", "<", ">", "=p="))
       if (length(rm_idx) > 0L) {
         out$pe_std <- out$pe_std[-rm_idx, ]
       }

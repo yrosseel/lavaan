@@ -128,10 +128,10 @@ lavTestScore <- function(object, add = NULL, release = NULL,       # nolint
           add_pt <- lav_model_pt(add, ngroups = fit_pa@Data@ngroups,
                                  warn = FALSE)
         }
-        par_idx <- which(!add_pt$op %in% c("==", "<", ">", ":="))
+        par_idx <- which(!add_pt$op %in% c("==", "<", ">", ":=", "=p="))
         add_names <- unique(c(add_pt$lhs[par_idx], add_pt$rhs[par_idx]))
         pt_pa <- fit_pa@ParTable
-        pa_idx <- which(!pt_pa$op %in% c("==", "<", ">", ":="))
+        pa_idx <- which(!pt_pa$op %in% c("==", "<", ">", ":=", "=p="))
         pa_names <- unique(c(pt_pa$lhs[pa_idx], pt_pa$rhs[pa_idx]))
         bad_names <- add_names[nchar(add_names) > 0L &
                                !add_names %in% pa_names]
@@ -505,7 +505,7 @@ lavTestScore <- function(object, add = NULL, release = NULL,       # nolint
     if (lav_pt_ngroups(list_1) == 1L) {
       list_1$group <- NULL
     }
-    nonpar_idx <- which(list_1$op %in% c("==", ":=", "<", ">"))
+    nonpar_idx <- which(list_1$op %in% c("==", ":=", "<", ">", "=p="))
     if (length(nonpar_idx) > 0L) {
       list_1 <- list_1[-nonpar_idx, ]
     }

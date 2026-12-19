@@ -290,7 +290,7 @@ lav_sam_step2 <- function(step1 = NULL, fit = NULL,
     pts <- pt_1
 
     # remove constraints we don't need
-    con_idx <- which(pts$op %in% c("==", "<", ">", ":="))
+    con_idx <- which(pts$op %in% c("==", "<", ">", ":=", "=p="))
     if (length(con_idx) > 0L) {
       needed_idx <- which(con_idx %in% reg_idx)
       if (length(needed_idx) > 0L) {

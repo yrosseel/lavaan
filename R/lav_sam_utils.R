@@ -2311,7 +2311,7 @@ lav_sam_mmlist_merge_con <- function(fit = NULL, mm_list = NULL,
     return(mm_list)
   }
   pt_1 <- fit@ParTable
-  con_ops <- c("==", "<", ">", ":=")
+  con_ops <- c("==", "<", ">", ":=", "=p=")
 
   # the parameter rows of each measurement block
   rows <- lapply(mm_list, function(lv_names) {
@@ -2335,7 +2335,7 @@ lav_sam_mmlist_merge_con <- function(fit = NULL, mm_list = NULL,
     }
   }
   # 1. explicit (in)equality constraints
-  for (i in which(pt_1$op %in% c("==", "<", ">"))) {
+  for (i in which(pt_1$op %in% c("==", "<", ">", "=p="))) {
     labels <- unique(c(
       all.vars(as.formula(paste("~", pt_1$lhs[i]))),
       all.vars(as.formula(paste("~", pt_1$rhs[i])))

@@ -1102,6 +1102,25 @@ lav_model_pt  <- function(
     tmp_list$rhs[tmp_idx] <- unlist(lapply(tmp_con, "[[", "rhs"))
     tmp_list$user[tmp_idx] <- unlist(lapply(tmp_con, "[[", "user"))
 
+    # penalized equalities (op "=p="): the arguments of pen() go to the
+    # pen column (in a canonical form; see lav_penalty.R)
+    pen_con <- which(unlist(lapply(tmp_con, "[[", "op")) == "=p=")
+    if (length(pen_con) > 0L) {
+      if (is.null(tmp_list$pen)) {
+        tmp_list$pen <- character(length(tmp_list$lhs))
+      }
+      for (i in pen_con) {
+        pen_txt <- tmp_con[[i]]$pen
+        if (is.null(pen_txt)) {
+          pen_txt <- ""
+        }
+        tmp_list$pen[tmp_idx[i]] <- lav_penalty_mod_expand(
+          pen_txt, n = 1L,
+          par_name = paste(tmp_con[[i]]$lhs, "=p=", tmp_con[[i]]$rhs)
+        )
+      }
+    }
+
     # zero is nicer?
     tmp_list$free[tmp_idx] <- rep(0L, n_con)
     tmp_list$exo[tmp_idx] <- rep(0L, n_con)

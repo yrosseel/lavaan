@@ -330,7 +330,8 @@ lav_object_summary <- function(object, header = TRUE,
         if (!inherits(lavpenalty, "try-error") && !is.null(lavpenalty)) {
           res$optim$penalty <- lapply(lavpenalty$terms, function(term) {
             list(type = term$type, lambda = term$lambda,
-                 n_scaled = term$n_scaled, npar = length(term$idx))
+                 n_scaled = term$n_scaled, npar = length(term$idx),
+                 ncon = length(term$con_idx))
           })
         }
       }

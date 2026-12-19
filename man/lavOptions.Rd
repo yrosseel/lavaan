@@ -589,7 +589,8 @@ Estimation options:
       syntax, and only \code{lambda} is needed here. If both \code{par}
       and \code{group} are omitted, the term refers to the parameters with
       a \code{pen()} modifier (without a group name), as in
-      \code{penalty = list(lambda = 0.1)}; the exception is
+      \code{penalty = list(lambda = 0.1)}; this includes the penalized
+      equalities (\code{a == pen()*b}, or \code{a =p= b}); the exception is
       \code{type = "log"}, where all the variances are selected.
       To specify several penalty terms, use a list of such lists.
       Parameters that are equal by construction (the same label, or a

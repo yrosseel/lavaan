@@ -248,7 +248,7 @@ lav_pt_partial_saturation <- function(lavobject, level_keep = 1L,
     pt_keep$level <- level_values[pt_keep$level]
   }
 
-  con_ops <- c("==", "<", ">", ":=")
+  con_ops <- c("==", "<", ">", ":=", "=p=")
   keep_rows <- pt_keep[pt_keep$level %in% level_keep_val &
                        !pt_keep$op %in% con_ops, core, drop = FALSE]
   sat_rows <- pt_sat[!pt_sat$level %in% level_keep_val, core, drop = FALSE]

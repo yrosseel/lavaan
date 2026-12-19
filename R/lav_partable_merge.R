@@ -177,7 +177,7 @@ lav_pt_merge <- function(pt1 = NULL, pt2 = NULL,        # nolint start
 
   # make sure group/block/level are zero (or "") if
   # op %in% c("==", "<", ">", ":=")
-  op_idx <- which(new_1$op %in% c("==", "<", ">", ":="))
+  op_idx <- which(new_1$op %in% c("==", "<", ">", ":=", "=p="))
   if (length(op_idx) > 0L) {
     if (!is.null(new_1$block)) {
       # ALWAYS integer

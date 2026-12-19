@@ -170,7 +170,7 @@ lav_pt_subset_mm <- function(pt_1 = NULL,
     keep_idx <- c(keep_idx, sc_idx)
 
     # defined/constraints
-    if (any(pt_1$op %in% c("==", "<", ">", ":="))) {
+    if (any(pt_1$op %in% c("==", "<", ">", ":=", "=p="))) {
       # get the 'id' numbers and the labels involved in def/constraints
       pt2 <- pt_1
       pt2$free <- pt_1$id # use 'id' numbers instead of 'free' indices
@@ -209,7 +209,7 @@ lav_pt_subset_mm <- function(pt_1 = NULL,
     }
 
     # (in)equality constraints
-    con_idx <- which(pt_1$op %in% c("==", "<", ">"))
+    con_idx <- which(pt_1$op %in% c("==", "<", ">", "=p="))
     if (length(con_idx) > 0L) {
       con_keep <- logical(length(con_idx))
       for (con in seq_along(con_idx)) {
@@ -703,7 +703,7 @@ lav_pt_subset_sm <- function(pt_1 = NULL,
     )
 
     # defined/constraints
-    if (any(pt_1$op %in% c("==", "<", ">", ":="))) {
+    if (any(pt_1$op %in% c("==", "<", ">", ":=", "=p="))) {
       # get the 'id' numbers and the labels involved in def/constraints
       pt2 <- pt_1
       pt2$free <- pt_1$id # use 'id' numbers instead of 'free' indices
@@ -742,7 +742,7 @@ lav_pt_subset_sm <- function(pt_1 = NULL,
     }
 
     # (in)equality constraints
-    con_idx <- which(pt_1$op %in% c("==", "<", ">"))
+    con_idx <- which(pt_1$op %in% c("==", "<", ">", "=p="))
     if (length(con_idx) > 0L) {
       con_keep <- logical(length(con_idx))
       for (con in seq_along(con_idx)) {

@@ -38,7 +38,7 @@ lav_export_mplus <- function(object, data_file = "data.raw") {
   # model statements (in lav_export_mplus_block), *after* label/constraint
   # resolution, so that plabel references keep matching.
 
-  is_con <- pt$op %in% c("==", "<", ">", ":=")
+  is_con <- pt$op %in% c("==", "<", ">", ":=", "=p=")
   display_label <- lav_export_lavaan_labels(pt, is_con)
   mlabel <- vapply(display_label, lav_export_mplus_label, character(1L),
                    USE.NAMES = FALSE)
@@ -81,6 +81,8 @@ lav_export_mplus <- function(object, data_file = "data.raw") {
 
   # ---- MODEL CONSTRAINT block ----
   con_df <- lav_export_constraints_df(pt, is_con, display_label)
+  # (penalized equalities can not be exported)
+  con_df <- con_df[con_df$op != "=p=", , drop = FALSE]
   con_block <- ""
   if (nrow(con_df)) {
     lines <- character(0L)

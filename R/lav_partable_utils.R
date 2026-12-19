@@ -5,7 +5,7 @@ lav_pt_block_values <- function(partable) {
   } else {
     # always integers
     tmp <- partable$block[partable$block > 0L & # non-zero only
-      !partable$op %in% c("==", "<", ">", ":=")]
+      !partable$op %in% c("==", "<", ">", ":=", "=p=")]
     block_values <- unique(na.omit(tmp)) # could be, eg, '2' only
   }
 
@@ -31,11 +31,11 @@ lav_pt_group_values <- function(partable) {
     group_values <- 1L
   } else if (is.numeric(partable$group)) {
     tmp <- partable$group[partable$group > 0L &
-      !partable$op %in% c("==", "<", ">", ":=")]
+      !partable$op %in% c("==", "<", ">", ":=", "=p=")]
     group_values <- unique(na.omit(tmp))
   } else { # character
     tmp <- partable$group[nchar(partable$group) > 0L &
-      !partable$op %in% c("==", "<", ">", ":=")]
+      !partable$op %in% c("==", "<", ">", ":=", "=p=")]
     group_values <- unique(na.omit(tmp))
   }
 
@@ -62,11 +62,11 @@ lav_pt_level_values <- function(partable) {
     level_values <- 1L
   } else if (is.numeric(partable$level)) {
     tmp <- partable$level[partable$level > 0L &
-      !partable$op %in% c("==", "<", ">", ":=")]
+      !partable$op %in% c("==", "<", ">", ":=", "=p=")]
     level_values <- unique(na.omit(tmp))
   } else { # character
     tmp <- partable$level[nchar(partable$level) > 0L &
-      !partable$op %in% c("==", "<", ">", ":=")]
+      !partable$op %in% c("==", "<", ">", ":=", "=p=")]
     level_values <- unique(na.omit(tmp))
   }
 
@@ -85,7 +85,7 @@ lav_pt_efa_values <- function(partable) {
   } else { # should be character
     tmp_efa <- as.character(partable$efa)
     tmp <- tmp_efa[nchar(tmp_efa) > 0L &
-      !partable$op %in% c("==", "<", ">", ":=")]
+      !partable$op %in% c("==", "<", ">", ":=", "=p=")]
     efa_values <- unique(na.omit(tmp))
   }
 

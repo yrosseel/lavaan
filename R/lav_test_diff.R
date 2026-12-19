@@ -591,7 +591,10 @@ lav_test_diff_af_h1 <- function(m1, m0) {
     group <- p1$group[i]
 
     # ignore '==', '<', '>' and ':=' for now
-    if (op == "==" || op == ">" || op == "<" || op == ":=") next
+    if (op == "==" || op == ">" || op == "<" || op == ":=" ||
+        op == "=p=") {
+      next
+    }
 
     # search for corresponding parameter in p0
     p0_idx <- which(p0$lhs == lhs & p0$op == op & p0$rhs == rhs &

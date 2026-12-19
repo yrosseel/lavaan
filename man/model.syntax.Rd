@@ -528,6 +528,32 @@ are penalized only once. The modifier is stored in the \code{pen} column of
 the parameter table (this column is only present if the modifier is used).
 Note that a ridge penalty is not scale invariant: the result depends on the
 scale of the variables.
+
+The \code{pen()} modifier can also be used to penalize an equality
+constraint. If it is the first element of the right-hand side of the
+\code{==} operator, the constraint is not imposed: instead, the difference
+between the left-hand side and the right-hand side is penalized (shrunken
+towards zero). For example,
+\preformatted{
+y2 ~ a2*y1
+y3 ~ a3*y2
+y4 ~ a4*y3
+a2 == pen()*a3
+a3 == pen()*a4
+}
+adds the penalty \eqn{\lambda ((a_2 - a_3)^2 + (a_3 - a_4)^2)}. If
+\eqn{\lambda} is zero, the three coefficients are estimated freely; if
+\eqn{\lambda} is large, the estimates are those of the model with the
+equality constraints. The same arguments (\code{type}, \code{weight},
+\code{target}, \code{group}) are available, and both sides may be
+expressions: \code{a2 + a3 == pen(weight = 2)*2*a4}. An equivalent way to
+write a penalized equality is the \code{=p=} operator:
+\code{a2 =p= a3} is the same as \code{a2 == pen()*a3} (and arguments can be
+given as in \code{a2 =p= pen(weight = 2)*a3}). In the parameter table, these
+rows have the operator \code{=p=}. They are not constraints: the number of
+free parameters and the degrees of freedom of the model do not change. In the
+summary output, they are shown in the section `Penalized Equalities',
+together with the (estimated) difference between the two sides.
 }
 
 \section{Variable series (the ++ operator)}{

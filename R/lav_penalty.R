@@ -322,9 +322,25 @@ lav_penalty_setup <- function(lavmodel = NULL, lavpartable = NULL,
   # the parameters with a pen() modifier in the model syntax
   pen_rows <- integer(0L)
   if (!is.null(lavpartable$pen)) {
-    pen_rows <- which(nchar(lavpartable$pen) > 0L & lavpartable$free > 0L)
+    pen_rows <- lav_penalty_pen_rows(lavpartable)
   }
   pen_info <- lav_penalty_mod_parse(lavpartable$pen[pen_rows])
+  # penalized equalities (op "=p="): con_fun(x) returns lhs - rhs for
+  # every "=p=" row; if this function is linear, the jacobian is constant
+  pen_con <- lavpartable$op[pen_rows] == "=p="
+  con_fun <- con_jac <- NULL
+  con_pos <- rep(NA_integer_, length(pen_rows))
+  if (any(pen_con)) {
+    con_fun <- lav_penalty_con_function(lavpartable)
+    con_pos <- match(pen_rows, which(lavpartable$op == "=p="))
+    x_1 <- seq_len(npar) / (npar + 1)
+    x_2 <- rev(x_1)^2 + 0.1
+    jac_1 <- lav_func_jacobian_complex(func = con_fun, x = x_1)
+    jac_2 <- lav_func_jacobian_complex(func = con_fun, x = x_2)
+    if (max(abs(jac_1 - jac_2)) < 1e-10) {
+      con_jac <- jac_1
+    }
+  }
 
   terms <- list()
   for (k in seq_along(penalty)) {
@@ -343,10 +359,14 @@ lav_penalty_setup <- function(lavmodel = NULL, lavpartable = NULL,
       row_type[is.na(row_type)] <-
         if (is.na(term$type)) "ridge" else term$type
       sub_terms <- lapply(unique(row_type), function(type) {
-        sel_1 <- sel[row_type == type]
+        sel_1 <- sel[row_type == type & !pen_con[sel]]
+        sel_2 <- sel[row_type == type & pen_con[sel]]
         list(type = type, free_idx = lavpartable$free[pen_rows[sel_1]],
              weight = pen_info$weight[sel_1],
-             target = pen_info$target[sel_1])
+             target = pen_info$target[sel_1],
+             con_idx = con_pos[sel_2],
+             con_weight = pen_info$weight[sel_2],
+             con_target = pen_info$target[sel_2])
       })
     } else {
       # 1b. select the rows of the parameter table
@@ -429,7 +449,8 @@ lav_penalty_setup <- function(lavmodel = NULL, lavpartable = NULL,
       if (is.na(n_scaled)) {
         n_scaled <- (sub$type == "log")
       }
-      if (sub$type == "log" && any(target != 0)) {
+      if (sub$type == "log" && any(target != 0) &&
+          length(sub$con_idx) == 0L) {
         lav_msg_stop(gettext(
           "a target is not available for a penalty with type = \"log\"."))
       }
@@ -454,7 +475,9 @@ lav_penalty_setup <- function(lavmodel = NULL, lavpartable = NULL,
       terms[[length(terms) + 1L]] <- list(
         type = sub$type, idx = free_idx, weight = weight, target = target,
         lambda = lambda, n_scaled = n_scaled, mult = mult,
-        group = term$group
+        group = term$group,
+        con_idx = if (is.null(sub$con_idx)) integer(0L) else sub$con_idx,
+        con_weight = sub$con_weight, con_target = sub$con_target
       )
     }
   }
@@ -462,7 +485,24 @@ lav_penalty_setup <- function(lavmodel = NULL, lavpartable = NULL,
     return(NULL)
   }
 
-  list(terms = terms, npar = npar)
+  list(terms = terms, npar = npar, con_fun = con_fun, con_jac = con_jac)
+}
+
+# the shapes: rho(u), and its first and second derivative
+lav_penalty_rho <- function(u, type = "ridge", deriv = 0L) {
+  if (type == "ridge") {
+    switch(deriv + 1L, u * u, 2 * u, rep(2, length(u)))
+  } else if (type == "log") {
+    switch(deriv + 1L, -log(u), -1 / u, 1 / (u * u))
+  }
+}
+
+# the values of the penalized equalities (lhs - rhs), and their jacobian
+lav_penalty_con_jac <- function(lavpenalty = NULL, x = NULL) {
+  if (!is.null(lavpenalty$con_jac)) {
+    return(lavpenalty$con_jac)
+  }
+  lav_func_jacobian_complex(func = lavpenalty$con_fun, x = x)
 }
 
 # the value of the penalty (on the scale of fx: 0.5 * F); x is the vector of
@@ -471,21 +511,28 @@ lav_penalty_setup <- function(lavmodel = NULL, lavpartable = NULL,
 # by_term = TRUE: return the value of each term
 lav_penalty_value <- function(lavpenalty = NULL, x = NULL, by_term = FALSE) {
   out <- numeric(length(lavpenalty$terms))
+  con_val <- NULL
   for (k in seq_along(lavpenalty$terms)) {
     term <- lavpenalty$terms[[k]]
-    if (length(term$idx) == 0L) {
+    # u: the parameters, followed by the penalized equalities
+    u <- x[term$idx] - term$target
+    weight <- term$weight
+    if (length(term$con_idx) > 0L) {
+      if (is.null(con_val)) {
+        con_val <- lavpenalty$con_fun(x)
+      }
+      u <- c(u, con_val[term$con_idx] - term$con_target)
+      weight <- c(weight, term$con_weight)
+    }
+    active <- weight > 0
+    if (!any(active)) {
       next
     }
-    u <- x[term$idx] - term$target
-    if (term$type == "ridge") {
-      out[k] <- term$mult * sum(term$weight * u * u)
-    } else if (term$type == "log") {
-      active <- term$weight > 0
-      if (anyNA(u[active]) || any(u[active] <= 0)) {
-        out[k] <- Inf
-      } else {
-        out[k] <- -term$mult * sum((term$weight * log(u))[active])
-      }
+    if (term$type == "log" && (anyNA(u[active]) || any(u[active] <= 0))) {
+      out[k] <- Inf
+    } else {
+      out[k] <- term$mult *
+        sum((weight * lav_penalty_rho(u, term$type))[active])
     }
   }
   if (by_term) {
@@ -498,37 +545,63 @@ lav_penalty_value <- function(lavpenalty = NULL, x = NULL, by_term = FALSE) {
 # the gradient of the penalty (with respect to x)
 lav_penalty_gradient <- function(lavpenalty = NULL, x = NULL) {
   dx <- numeric(length(x))
+  con_val <- con_jac <- NULL
   for (term in lavpenalty$terms) {
-    if (length(term$idx) == 0L) {
-      next
+    if (length(term$idx) > 0L) {
+      active <- term$weight > 0
+      u <- x[term$idx] - term$target
+      dx_term <- numeric(length(u))
+      dx_term[active] <- (term$mult * term$weight *
+        lav_penalty_rho(u, term$type, deriv = 1L))[active]
+      # (the same parameter may appear in several terms)
+      dx[term$idx] <- dx[term$idx] + dx_term
     }
-    u <- x[term$idx] - term$target
-    if (term$type == "ridge") {
-      dx_term <- 2 * term$mult * term$weight * u
-    } else if (term$type == "log") {
-      dx_term <- -term$mult * term$weight / u
+    if (length(term$con_idx) > 0L) {
+      if (is.null(con_val)) {
+        con_val <- lavpenalty$con_fun(x)
+        con_jac <- lav_penalty_con_jac(lavpenalty, x = x)
+      }
+      active <- term$con_weight > 0
+      u <- con_val[term$con_idx] - term$con_target
+      du <- numeric(length(u))
+      du[active] <- (term$mult * term$con_weight *
+        lav_penalty_rho(u, term$type, deriv = 1L))[active]
+      dx <- dx + as.numeric(crossprod(
+        con_jac[term$con_idx, , drop = FALSE], du))
     }
-    # (the same parameter may appear in several terms)
-    dx[term$idx] <- dx[term$idx] + dx_term
   }
   dx
 }
 
-# the hessian of the penalty (with respect to x): a diagonal matrix (for
-# now); we return the diagonal only
-lav_penalty_hessian_diag <- function(lavpenalty = NULL, x = NULL) {
-  hx <- numeric(length(x))
+# the hessian of the penalty (with respect to x); for the penalized
+# equalities, the second derivatives of lhs - rhs are ignored (they are
+# zero if the equalities are linear in the parameters)
+lav_penalty_hessian <- function(lavpenalty = NULL, x = NULL) {
+  hx <- matrix(0, length(x), length(x))
+  con_val <- con_jac <- NULL
   for (term in lavpenalty$terms) {
-    if (length(term$idx) == 0L) {
-      next
+    if (length(term$idx) > 0L) {
+      active <- term$weight > 0
+      u <- x[term$idx] - term$target
+      hx_term <- numeric(length(u))
+      hx_term[active] <- (term$mult * term$weight *
+        lav_penalty_rho(u, term$type, deriv = 2L))[active]
+      d_idx <- cbind(term$idx, term$idx)
+      hx[d_idx] <- hx[d_idx] + hx_term
     }
-    u <- x[term$idx] - term$target
-    if (term$type == "ridge") {
-      hx_term <- 2 * term$mult * term$weight
-    } else if (term$type == "log") {
-      hx_term <- term$mult * term$weight / (u * u)
+    if (length(term$con_idx) > 0L) {
+      if (is.null(con_val)) {
+        con_val <- lavpenalty$con_fun(x)
+        con_jac <- lav_penalty_con_jac(lavpenalty, x = x)
+      }
+      active <- term$con_weight > 0
+      u <- con_val[term$con_idx] - term$con_target
+      d2u <- numeric(length(u))
+      d2u[active] <- (term$mult * term$con_weight *
+        lav_penalty_rho(u, term$type, deriv = 2L))[active]
+      jac <- con_jac[term$con_idx, , drop = FALSE]
+      hx <- hx + crossprod(jac, d2u * jac)
     }
-    hx[term$idx] <- hx[term$idx] + hx_term
   }
   hx
 }
@@ -580,9 +653,9 @@ lav_penalty_nvcov <- function(nvar_cov = NULL, lavmodel = NULL,
     return(nvar_cov)
   }
 
-  # the hessian of the penalty (diagonal)
+  # the hessian of the penalty
   x <- lav_model_get_parameters(lavmodel, type = "free")
-  hx <- lav_penalty_hessian_diag(lavpenalty, x = x)
+  hx <- lav_penalty_hessian(lavpenalty, x = x)
   if (all(hx == 0)) {
     return(nvar_cov)
   }
@@ -598,11 +671,12 @@ lav_penalty_nvcov <- function(nvar_cov = NULL, lavmodel = NULL,
       nrow(nvar_cov) == nrow(lavmodel@ceq.simple.K)) {
     rep_idx <- apply(lavmodel@ceq.simple.K, 2L,
                      function(col) which(col != 0)[1L])
-    hx_unco <- numeric(nrow(lavmodel@ceq.simple.K))
-    hx_unco[rep_idx] <- hx
+    hx_unco <- matrix(0, nrow(lavmodel@ceq.simple.K),
+                      nrow(lavmodel@ceq.simple.K))
+    hx_unco[rep_idx, rep_idx] <- hx
     hx <- hx_unco
   }
-  if (length(hx) != nrow(nvar_cov)) {
+  if (nrow(hx) != nrow(nvar_cov)) {
     lav_msg_warn(gettext(
       "the standard errors do not take the penalty terms into account."))
     return(nvar_cov)
@@ -634,8 +708,7 @@ lav_penalty_nvcov <- function(nvar_cov = NULL, lavmodel = NULL,
   attributes(info) <- list(dim = dim(info))
 
   # the inverse of the penalized bread
-  bread <- info
-  diag(bread) <- diag(bread) + hx
+  bread <- info + hx
   bread_inv <- lav_model_info_augment_invert(
     lavmodel = lavmodel, information = bread, inverted = TRUE,
     check_pd = FALSE, use_ginv = use_ginv
@@ -823,7 +896,7 @@ lav_penalty_mod_parse <- function(pen = character(0L)) {
 # (if not: add a term without a type and without a value for lambda)
 lav_penalty_options_partable <- function(lavoptions = NULL,
                                          lavpartable = NULL) {
-  pen_rows <- which(nchar(lavpartable$pen) > 0L & lavpartable$free > 0L)
+  pen_rows <- lav_penalty_pen_rows(lavpartable)
   # (no estimation: nothing to do)
   if (length(pen_rows) == 0L || identical(lavoptions$optim.method, "none") ||
       identical(tolower(lavoptions$estimator), "none")) {
@@ -886,7 +959,7 @@ lav_penalty_check_partable <- function(lavoptions = NULL,
   penalty <- lavoptions$estimator.args[["penalty"]]
   groups <- character(0L)
   if (!is.null(lavpartable$pen)) {
-    pen_rows <- which(nchar(lavpartable$pen) > 0L & lavpartable$free > 0L)
+    pen_rows <- lav_penalty_pen_rows(lavpartable)
     groups <- unique(lav_penalty_mod_parse(lavpartable$pen[pen_rows])$group)
   }
   for (k in seq_along(penalty)) {
@@ -909,4 +982,39 @@ lav_penalty_check_partable <- function(lavoptions = NULL,
     }
   }
   invisible(NULL)
+}
+
+# ---------------------------------------------------------------------------
+# penalized equalities
+#
+#     a == pen()*b            or:  a =p= b
+#     a =p= pen(weight = 2)*b
+#     a1 + a2 =p= pen()*2*a3
+#
+# the difference between the left-hand side and the right-hand side (minus
+# the target, if any) is penalized; if lambda is large, the result is the
+# model where the equality constraints hold; in the parameter table, these
+# rows have the operator "=p=" (they are not constraints, and they do not
+# change the degrees of freedom), and the arguments of pen() are stored in
+# the pen column
+# ---------------------------------------------------------------------------
+
+# the rows of the parameter table that are penalized (the pen column): free
+# parameters and penalized equalities
+lav_penalty_pen_rows <- function(lavpartable = NULL) {
+  if (is.null(lavpartable$pen)) {
+    return(integer(0L))
+  }
+  which(nchar(lavpartable$pen) > 0L &
+          (lavpartable$free > 0L | lavpartable$op == "=p="))
+}
+
+# a function of x (the free parameters) that returns lhs - rhs for all
+# the "=p=" rows of the parameter table; we reuse the function that does
+# this for the (true) equality constraints
+lav_penalty_con_function <- function(lavpartable = NULL) {
+  pt <- as.list(lavpartable)
+  pt$op[pt$op == "=="] <- "(==)" # ignore the equality constraints
+  pt$op[pt$op == "=p="] <- "=="
+  lav_pt_con_ceq(pt)
 }

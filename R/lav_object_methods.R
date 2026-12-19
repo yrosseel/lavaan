@@ -183,7 +183,7 @@ lav_partable_check_std_def <- function(partable, est.std = NULL,
 
   # labels attached to 2+ *model* parameters (these are the equality
   # constraints); exclude ==/</>/:= rows (the latter carries the def name)
-  model_idx <- which(!partable$op %in% c("==", "<", ">", ":=") &
+  model_idx <- which(!partable$op %in% c("==", "<", ">", ":=", "=p=") &
                        nzchar(partable$label))
   if (length(model_idx) == 0L) {
     return(invisible(NULL))
@@ -1225,7 +1225,8 @@ lavParameterEstimates <- function(object,                      # nolint
       ), silent = TRUE)
       if (!inherits(lavpenalty, "try-error") && !is.null(lavpenalty)) {
         pen_idx <- unique(unlist(lapply(lavpenalty$terms, "[[", "idx")))
-        tmp_list$pen <- tmp_list$free > 0L & tmp_list$free %in% pen_idx
+        tmp_list$pen <- (tmp_list$free > 0L & tmp_list$free %in% pen_idx) |
+          tmp_list$op == "=p="
       }
     }
 
@@ -1263,7 +1264,7 @@ lavParameterEstimates <- function(object,                      # nolint
     # remove non-free parameters? (but keep ==, >, < and :=)
     if (remove_nonfree) {
       nonfree_idx <- which(tmp_list$free == 0L &
-        !tmp_list$op %in% c("==", ">", "<", ":="))
+        !tmp_list$op %in% c("==", ">", "<", ":=", "=p="))
       if (length(nonfree_idx) > 0L) {
         tmp_list <- tmp_list[-nonfree_idx, ]
       }

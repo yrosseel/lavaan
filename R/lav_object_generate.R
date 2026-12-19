@@ -273,7 +273,7 @@ lav_object_extended <- function(object, add = NULL,
   )]
 
   # new in 0.6-3: check for non-parameters
-  nonpar_idx <- which(partable$op %in% c("==", ":=", "<", ">"))
+  nonpar_idx <- which(partable$op %in% c("==", ":=", "<", ">", "=p="))
 
   # always add block/group/level
   if (!is.null(object@ParTable$group)) {
@@ -466,7 +466,7 @@ lav_object_catml <- function(lavobject = NULL, allow_refit = TRUE) {
   if (any(nchar(th_int_labels) == 0L)) {
     th_int_labels <- th_int_labels[-which(nchar(th_int_labels) == 0L)]
   }
-  con_idx <- which(partable_catml$op %in% c("==", "<", ">", ":=") &
+  con_idx <- which(partable_catml$op %in% c("==", "<", ">", ":=", "=p=") &
     (partable_catml$lhs %in% th_int_labels |
       partable_catml$rhs %in% th_int_labels))
   partable_catml <- partable_catml[-c(rm_idx, con_idx), ]

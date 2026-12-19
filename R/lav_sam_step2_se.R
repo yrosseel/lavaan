@@ -487,7 +487,7 @@ lav_sam_step2_se <- function(fit = NULL, joint = NULL,
       length(step2$pts.idx) == length(step2$pt.idx) &&
       !is.null(pt_free_joint)) {
     freed_idx <- step2$pt.idx[fit_pa@ParTable$free[step2$pts.idx] > 0L &
-      !fit_pa@ParTable$op[step2$pts.idx] %in% c(":=", "==", "<", ">")]
+      !fit_pa@ParTable$op[step2$pts.idx] %in% c(":=", "==", "<", ">", "=p=")]
     freed_idx <- freed_idx[!is.na(freed_idx)]
     # only the (residual) variances of the regular latent variables
     lv_names <- setdiff(unlist(fit@pta$vnames$lv.regular),
@@ -720,7 +720,8 @@ lav_sam_step2_se <- function(fit = NULL, joint = NULL,
     # order rows/cols of VCOV, so that they correspond with the (step 2)
     # parameters of the JOINT model, but remove := parameters first
     pt_idx <- step2$pt.idx
-    nonpar_id <- fit@ParTable$id[fit@ParTable$op %in% c(":=", "==", "<", ">")]
+    nonpar_id <- fit@ParTable$id[fit@ParTable$op %in%
+                                   c(":=", "==", "<", ">", "=p=")]
     rm_idx <- which(step2$pt.idx %in% nonpar_id)
     if (length(rm_idx) > 0L) {
       pt_idx <- step2$pt.idx[-rm_idx]

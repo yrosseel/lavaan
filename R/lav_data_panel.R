@@ -184,7 +184,7 @@ lav_data_panel_model_names <- function(flat_model) {
   if (is.null(flat_model) || is.null(flat_model$lhs)) {
     return(character(0L))
   }
-  rel <- !flat_model$op %in% c(":", "==", "<", ">", ":=", ":~")
+  rel <- !flat_model$op %in% c(":", "==", "<", ">", ":=", ":~", "=p=")
   nms <- c(flat_model$lhs[rel], flat_model$rhs[rel])
   nms <- unlist(strsplit(nms, ":", fixed = TRUE))
   unique(nms[nzchar(nms)])

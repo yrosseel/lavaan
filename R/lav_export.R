@@ -184,7 +184,7 @@ lav_export_lavaan <- function(object, ...) {
   pt$label[is.na(pt$label)] <- ""
 
   # operator categories
-  con_op <- c("==", "<", ">", ":=")
+  con_op <- c("==", "<", ">", ":=", "=p=")
   is_con <- pt$op %in% con_op
 
   # ---- 1. resolve equality classes -> clean display labels -----------------
@@ -366,10 +366,13 @@ lav_export_lavaan_block <- function(pt, block_idx, display_label) {
       }
       return(paste0(val, "*", rhs))
     }
+    # the pen() modifier (penalized parameters)
+    pen <- if (is.null(pt$pen) || !nzchar(pt$pen[i])) "" else
+      paste0(pt$pen[i], "*")
     if (nzchar(lab)) {
-      return(paste0(lab, "*", rhs))
+      return(paste0(pen, lab, "*", rhs))
     }
-    rhs
+    paste0(pen, rhs)
   }
 
   # ordered operator groups for stable, readable output
@@ -390,6 +393,9 @@ lav_export_lavaan_block <- function(pt, block_idx, display_label) {
           if (nzchar(lab)) mod <- paste0(mod, lab, "*")
         } else {
           mod <- if (nzchar(lab)) paste0(lab, "*") else ""
+          if (!is.null(pt$pen) && nzchar(pt$pen[i])) {
+            mod <- paste0(pt$pen[i], "*", mod)
+          }
         }
         out <- c(out, paste0(lhs, " ~ ", mod, "1"))
       }
@@ -420,7 +426,8 @@ lav_export_lavaan_block <- function(pt, block_idx, display_label) {
 lav_export_constraints_df <- function(pt, is_con, display_label) {
   con_idx <- which(is_con)
   empty <- data.frame(lhs = character(0L), op = character(0L),
-                      rhs = character(0L), stringsAsFactors = FALSE)
+                      rhs = character(0L), pen = character(0L),
+                      stringsAsFactors = FALSE)
   if (length(con_idx) == 0L) {
     return(empty)
   }
@@ -459,7 +466,7 @@ lav_export_constraints_df <- function(pt, is_con, display_label) {
       token %in% pt$label[!is_con & nzchar(pt$label)]
   }
 
-  lhs <- rhs <- op <- character(0L)
+  lhs <- rhs <- op <- pen <- character(0L)
   for (i in con_idx) {
     o <- pt$op[i]
     if (o == "==" &&
@@ -470,8 +477,12 @@ lav_export_constraints_df <- function(pt, is_con, display_label) {
     op  <- c(op, o)
     lhs <- c(lhs, if (o == ":=") pt$lhs[i] else rewrite(pt$lhs[i]))
     rhs <- c(rhs, rewrite(pt$rhs[i]))
+    # penalized equalities: the arguments of pen() (if any)
+    pen <- c(pen, if (o == "=p=" && !is.null(pt$pen) &&
+                      !pt$pen[i] %in% c("", "pen()")) pt$pen[i] else "")
   }
-  data.frame(lhs = lhs, op = op, rhs = rhs, stringsAsFactors = FALSE)
+  data.frame(lhs = lhs, op = op, rhs = rhs, pen = pen,
+             stringsAsFactors = FALSE)
 }
 
 # emit lavaan-syntax lines for defined parameters and constraints
@@ -480,7 +491,8 @@ lav_export_lavaan_constraints <- function(pt, is_con, display_label) {
   if (nrow(con_df) == 0L) {
     return(character(0L))
   }
-  paste0(con_df$lhs, " ", con_df$op, " ", con_df$rhs)
+  paste0(con_df$lhs, " ", con_df$op, " ",
+         ifelse(nzchar(con_df$pen), paste0(con_df$pen, "*"), ""), con_df$rhs)
 }
 
 # escape regex metacharacters in a literal token (eg the dots in plabels)

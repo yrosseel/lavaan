@@ -19,7 +19,8 @@ lav_parse_options <- function(
   config <- get0("mdl_config", lavaan_cache_env)
   if (is.null(config)) {
     ops = data.frame(
-      op = c("=~", "<~", "~*~", "~~", "~", "|~", "==",
+      # ("=p=": a penalized equality, see lav_penalty.R)
+      op = c("=p=", "=~", "<~", "~*~", "~~", "~", "|~", "==",
       "<=", ">=", "<", ">", ":=", ":", "|", "%", ":~"),
       pkg = "lavaan"
     )
@@ -461,7 +462,7 @@ lav_parse_formulas_open <- function(modellist, modelsrc, types) {
   config <- lav_parse_options()
   group_operator <- ":"
   define_operators <- c(":=", ":~")
-  conditional_operators <- c("==", "<", ">", "<=", ">=")
+  conditional_operators <- c("==", "<", ">", "<=", ">=", "=p=")
   non_relational <- config$operators$op %in%
                       c(group_operator, define_operators, conditional_operators)
   relational_operators <- config$operators$op[!non_relational]
@@ -808,7 +809,7 @@ lav_parse_handle_formule <- function(formule, tmplist, types, modelsrc,
   modlist <- tmplist$modlist
   block <- tmplist$block
   block_op <- tmplist$block_op
-  constraint_operators <- c("==", "<", ">", ":=", ":~")
+  constraint_operators <- c("==", "<", ">", ":=", ":~", "=p=")
   if (lav_debug()) {
     cat(vapply(seq_along(formule$elem_type), function(j) {
       if (formule$elem_type[j] == types$stringliteral) {
@@ -850,12 +851,74 @@ lav_parse_handle_formule <- function(formule, tmplist, types, modelsrc,
         tl[1L], footer = tl[2L]
       )
     }
+    # a penalized equality: a == pen()*b (or a =p= b, a =p= pen()*b): the
+    # difference between the two sides is penalized (shrunken towards
+    # zero), instead of constrained to be zero; the row gets the operator
+    # "=p=", and the arguments of pen() are kept as text
+    pen_txt <- NULL
+    pen_idx <- integer(0L)
+    rhs_start <- opi + 1L
+    if (any(op == c("==", "=p="))) {
+      k <- opi + 1L
+      if (formule$elem_type[k] == types$identifier &&
+          formule$elem_text[k] == "pen" && k < nelem &&
+          formule$elem_text[k + 1L] == "(") {
+        depth <- 0L
+        close_idx <- 0L
+        for (j in seq.int(k + 1L, nelem)) {
+          if (formule$elem_type[j] != types$symbol) next
+          if (formule$elem_text[j] == "(") {
+            depth <- depth + 1L
+          } else if (formule$elem_text[j] == ")") {
+            depth <- depth - 1L
+            if (depth == 0L) {
+              close_idx <- j
+              break
+            }
+          }
+        }
+        if (close_idx == 0L || close_idx + 2L > nelem ||
+            formule$elem_text[close_idx + 1L] != "*") {
+          tl <- lav_parse_txtloc(modelsrc, formule$elem_pos[k])
+          lav_msg_stop(
+            gettext("invalid pen() modifier in a constraint; the correct
+                    syntax is: a == pen()*b"),
+            tl[1L], footer = tl[2L])
+        }
+        pen_idx <- seq.int(k, close_idx + 1L)
+        pen_txt <- ""
+        if (close_idx > k + 2L) {
+          arg_idx <- seq.int(k + 2L, close_idx - 1L)
+          pen_txt <- paste(ifelse(
+            formule$elem_type[arg_idx] == types$stringliteral,
+            paste0("\"", formule$elem_text[arg_idx], "\""),
+            formule$elem_text[arg_idx]), collapse = "")
+        }
+        rhs_start <- close_idx + 2L
+        op <- "=p="
+      } else if (op == "=p=") {
+        pen_txt <- ""
+      }
+    }
+    # pen() is not available for the other operators
+    pen_tok <- which(formule$elem_type == types$identifier &
+                       formule$elem_text == "pen")
+    pen_tok <- setdiff(pen_tok[pen_tok < nelem], pen_idx)
+    pen_tok <- pen_tok[formule$elem_text[pen_tok + 1L] == "("]
+    if (length(pen_tok) > 0L) {
+      tl <- lav_parse_txtloc(modelsrc, formule$elem_pos[pen_tok[1L]])
+      lav_msg_stop(
+        gettext("the pen() modifier can only be used to penalize an
+                equality constraint, as the first element of the right-hand
+                side: a == pen()*b"),
+        tl[1L], footer = tl[2L])
+    }
     # what can not appear in a constraint or definition expression: another
     # lavaan operator, a string (except the quoted variable name in data()
     # after ":~"), Inf, a lone '=' outside a call
     depth <- 0L
     for (j in seq.int(1L, nelem)) {
-      if (j == opi) next
+      if (j == opi || j %in% pen_idx) next
       txt <- formule$elem_text[j]
       tp <- formule$elem_type[j]
       tl <- lav_parse_txtloc(modelsrc, formule$elem_pos[j])
@@ -889,16 +952,17 @@ lav_parse_handle_formule <- function(formule, tmplist, types, modelsrc,
       }
     }
     lhs <- paste(formule$elem_text[seq.int(1L, opi - 1L)], collapse = "")
-    rhs <- paste(formule$elem_text[seq.int(opi + 1L, nelem)], collapse = "")
-    constraints <- c(
-      constraints,
-      list(list(
-        op = op,
-        lhs = lhs,
-        rhs = rhs,
-        user = 1L
-      ))
+    rhs <- paste(formule$elem_text[seq.int(rhs_start, nelem)], collapse = "")
+    new_con <- list(
+      op = op,
+      lhs = lhs,
+      rhs = rhs,
+      user = 1L
     )
+    if (!is.null(pen_txt)) {
+      new_con$pen <- pen_txt
+    }
+    constraints <- c(constraints, list(new_con))
     tmplist$constraints <- constraints
     return(tmplist)
   }

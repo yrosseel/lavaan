@@ -257,7 +257,7 @@ lav_rescale_mono <- function(lavpartable = NULL, cj = NULL) {
                     !is.na(lavpartable$plabel) &
                     lavpartable$plabel == lab))
       # exclude the constraint/def rows themselves
-      idx <- idx[!lavpartable$op[idx] %in% c("==", "<", ">", ":=")]
+      idx <- idx[!lavpartable$op[idx] %in% c("==", "<", ">", ":=", "=p=")]
       if (length(idx) == 0L) {
         return(NULL) # references a := definition (or unknown): skip
       }
