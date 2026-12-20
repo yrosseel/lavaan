@@ -169,11 +169,19 @@ posterior means given all the observed data (new in 0.7-1).}
 If \code{"nlminb"} (the default in 0.5), the \code{"nlminb()"} function is used
 for the optimization. If \code{"bfgs"} or \code{"BFGS"} (the default in 0.6),
 the \code{"optim()"} function is used with the BFGS method.}
-\item{eta}{An optional matrix or list, containing latent variable values
-  for each observation. Used for computations when \code{type = "ov"},
+\item{eta}{An optional matrix, vector or list, containing latent variable
+  values. Used for computations when \code{type = "ov"},
   \code{"yhat"}, \code{"resid"} or \code{"fy"}; if not provided, the factor
   scores are computed first. Ignored (with a warning) if
-  \code{type = "lv"}.}
+  \code{type = "lv"}. A vector (or a matrix with a single row) contains
+  a single set of values, which is used for all the cases. Otherwise, a
+  matrix must have a row for every case that is used in the analysis (so
+  without the cases that were removed by listwise deletion), in the order
+  of the rows of the data (or of \code{newdata}, if provided), with the
+  latent variables in the columns; in a multiple group analysis, the rows
+  are assigned to the groups automatically. A list must contain a matrix
+  per group; for \code{type = "ov"} and \code{"yhat"}, these matrices can
+  have any number of rows (for example, a grid of latent variable values).}
 \item{parallel}{Character. Only used in the categorical case, where factor
   scores are computed by a per-observation numerical optimization. The options
   are \code{"no"} (serial), \code{"multicore"} (fork-based, not available on

@@ -350,6 +350,19 @@ lav_predict_internal <- function(lavmodel = NULL,
     }
   }
 
+  # user-specified values for the latent variables: convert a matrix or a
+  # vector to a list (one matrix per group); if newdata is given, the rows
+  # of the matrix correspond to the (used) rows of newdata, and not to the
+  # rows of the original data (issue #667)
+  if (!is.null(eta) && type != "lv") {
+    if (is.null(newdata)) {
+      eta_case_idx <- lavdata@case.idx
+    } else {
+      eta_case_idx <- new_data@case.idx
+    }
+    eta <- lav_predict_eta_user(eta = eta, case_idx = eta_case_idx)
+  }
+
   # categorical data + mdist: expected (squared) M-distances of the latent
   # responses, via Monte Carlo integration (Mansolf & Reise, 2017)
   if (mdist_cat_flag) {
@@ -2395,26 +2408,10 @@ lav_predict_yhat <- function(lavobject = NULL, # for convience
     )
     fsm_1 <- attr(eta, "fsm")
   } else {
-    # matrix
-    if (is.matrix(eta)) { # user-specified?
-      if (nrow(eta) == 1L) {
-        tmp <- matrix(eta, lavsamplestats@ntotal, length(eta),
-          byrow = TRUE
-        )
-      } else if (nrow(eta) != lavsamplestats@ntotal) {
-        lav_msg_stop(gettext("nrow(eta) != lavsamplestats@ntotal"))
-      } else {
-        tmp <- eta
-      }
-      eta <- lapply(1:lavdata@ngroups, function(i) tmp[lavdata@case.idx[[i]], ])
-      # vector: just 1 row of factor-scores
-    } else if (is.numeric(eta)) {
-      # convert to matrix
-      tmp <- matrix(eta, lavsamplestats@ntotal, length(eta), byrow = TRUE)
-      eta <- lapply(1:lavdata@ngroups, function(i) tmp[lavdata@case.idx[[i]], ])
-    } else if (is.list(eta)) {
-      stopifnot(lavdata@ngroups == length(eta))
-    }
+    # user-specified values: a matrix or a vector is converted to a list
+    # (one matrix per group); lav_predict_internal() has already done this
+    # (using the case indices of newdata, if needed)
+    eta <- lav_predict_eta_user(eta = eta, case_idx = lavdata@case.idx)
   }
 
   # ov.x dummies (conditional.x = FALSE): the factor scores do not contain
@@ -2464,6 +2461,51 @@ lav_predict_yhat <- function(lavobject = NULL, # for convience
   }
 
   res
+}
+
+# user-specified values for the latent variables (the eta= argument):
+# return a list with a matrix per group
+#
+# - a list is returned as is (one element per group)
+# - a vector is a single row: the same values are used for all the cases
+# - a matrix has either a single row, or a row for every case that is used
+#   in the analysis (so after listwise deletion), in the order of the rows
+#   of the data; case_idx contains (per group) the row numbers of these
+#   cases in the (original) data; they are converted to positions among the
+#   used cases, as rows may have been removed (issue #667)
+lav_predict_eta_user <- function(eta = NULL, case_idx = NULL) {
+  ngroups <- length(case_idx)
+  if (is.list(eta) && !is.data.frame(eta)) {
+    if (length(eta) != ngroups) {
+      lav_msg_stop(gettextf(
+        "eta is a list with %1$s elements, but the number of groups is %2$s.",
+        length(eta), ngroups))
+    }
+    return(eta)
+  }
+  if (is.data.frame(eta)) {
+    eta <- as.matrix(eta)
+  }
+  if (!is.numeric(eta)) {
+    lav_msg_stop(gettext(
+      "eta must be a numeric matrix, a numeric vector, or a list with a
+      matrix per group."))
+  }
+  if (!is.matrix(eta)) {
+    eta <- matrix(eta, nrow = 1L)
+  }
+
+  all_idx <- sort(unlist(case_idx))
+  ntotal <- length(all_idx)
+  if (nrow(eta) == 1L) {
+    eta <- eta[rep(1L, ntotal), , drop = FALSE]
+  } else if (nrow(eta) != ntotal) {
+    lav_msg_stop(gettextf(
+      "eta has %1$s rows, but the number of rows must be 1, or the number
+      of cases that are used in the analysis (%2$s).", nrow(eta), ntotal))
+  }
+
+  lapply(case_idx, function(idx) eta[match(idx, all_idx), , drop = FALSE])
 }
 
 # conditional density y -- assuming independence!!
