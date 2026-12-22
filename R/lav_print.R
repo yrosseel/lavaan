@@ -1133,7 +1133,9 @@ lav_summary_print <- function(x, ..., nd = 3L) {
         c2 <- c(c2,
           if (isTRUE(term$user)) paste0(term$type, " (user)")
           else lav_print_capitalize(term$type),
-          format(term$lambda, digits = 4L))
+          # (refit: the held quantities are held, the others are free)
+          if (isTRUE(term$refit)) "(refit)"
+          else format(term$lambda, digits = 4L))
         if (!is.null(term$alpha)) {
           c1 <- c(c1, paste(prefix, "alpha"))
           c2 <- c(c2, format(term$alpha, digits = 4L))

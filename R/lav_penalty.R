@@ -607,8 +607,20 @@ lav_penalty_setup <- function(lavmodel = NULL, lavpartable = NULL,
            (the =p= operator) that are linear in the parameters.",
           dQuote(sub$type)))
       }
+      # refit (see lav_penalty_refit()): the quantities that were held are
+      # held (a very large threshold), and the others are not penalized
+      refit <- FALSE
+      con_weight <- sub$con_weight
+      if (kink > 0 && !is.null(lavoptions$.pen_refit)) {
+        refit <- TRUE
+        weight <- as.numeric(free_idx %in% lavoptions$.pen_refit$par)
+        con_weight <- as.numeric(sub$con_idx %in% lavoptions$.pen_refit$con)
+        mult <- 1e+08
+        sub$con_weight <- con_weight
+      }
       terms[[length(terms) + 1L]] <- list(
         type = sub$type, fun = fun, alpha = alpha, kink = kink,
+        refit = refit,
         idx = free_idx, weight = weight, target = target,
         lambda = lambda, n_scaled = n_scaled, mult = mult,
         group = term$group,
@@ -1072,6 +1084,33 @@ lav_penalty_held_jac <- function(jac = NULL, lavmodel = NULL,
 # parameters/equality constraints: degrees of freedom, number of parameters
 lav_penalty_nheld <- function(lavmodel = NULL) {
   length(attr(lavmodel@con.jac, "pen.idx"))
+}
+
+# refit a model with lasso/enet penalty terms: the penalized quantities that
+# are held (parameters at their target, penalized equalities that hold)
+# stay where they are, and the other quantities are no longer penalized by
+# these terms (a 'relaxed' fit); the other penalty terms (ridge, log, ...)
+# are not changed; the result is a fitted lavaan object, where the held
+# quantities are treated as fixed parameters (or equality constraints)
+lav_penalty_refit <- function(object = NULL) {
+  if (is.null(object@optim$pen_kink)) {
+    lav_msg_stop(gettext(
+      "a refit is only available for models with lasso (or enet) penalty
+       terms."))
+  }
+  lavoptions <- object@Options
+  lavoptions$.pen_refit <- list(par = object@optim$pen_held,
+                                con = object@optim$pen_held_con)
+  lavoptions$.pen_warm <- TRUE
+  lavoptions$start <- "default"
+  lavpartable <- object@ParTable
+  lavpartable$start <- lavpartable$est
+  lavpartable$se <- NULL
+  lavaan(
+    slot_options = lavoptions, slot_par_table = lavpartable,
+    slot_sample_stats = object@SampleStats, slot_data = object@Data,
+    slot_cache = object@Cache, sloth1 = object@h1
+  )
 }
 
 # the hessian of the penalty, with the dimensions of the (unit) information

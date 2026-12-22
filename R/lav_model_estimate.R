@@ -1586,6 +1586,14 @@ lav_model_est <- function(lavmodel = NULL,
 
   fx <- objective_function(x) # to get "fx.group" attribute
 
+  # lasso/enet: the gradient for the penalized quantities (for a quantity
+  # that is held: the gradient of the smooth part of the objective
+  # function, to be compared with the threshold)
+  kink_grad <- NULL
+  if (kink_flag) {
+    kink_grad <- gradient_function(x)[kink$zidx] * scale[kink$zidx]
+  }
+
   # penalty terms: fx is the penalized objective (this is what is compared
   # across attempts in lav_step11_estoptim()); fx_model is the unpenalized
   # objective at the solution (used for everything else)
@@ -1743,6 +1751,11 @@ lav_model_est <- function(lavmodel = NULL,
     attr(x, "pen_held") <- kink$par[held & is_par]
     attr(x, "pen_held_con") <- kink$con[held & !is_par]
     attr(x, "pen_held_jac") <- kink$jac[held, , drop = FALSE]
+    attr(x, "pen_kink") <- data.frame(
+      par = kink$par, con = kink$con, held = held,
+      grad = if (is.null(kink_grad)) NA_real_ else kink_grad,
+      thr = kink$thr
+    )
   }
   attr(x, "dx") <- dx
   attr(x, "parscale") <- parscale

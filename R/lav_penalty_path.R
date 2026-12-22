@@ -28,6 +28,8 @@ lavPenaltyPath <- function(object, # nolint
                            lambda_min_ratio = 1e-03,
                            tol = 0.01,
                            term = NULL,
+                           select = "bic",
+                           refit = FALSE,
                            store_fits = FALSE,
                            verbose = FALSE,
                            ...) {
@@ -82,6 +84,10 @@ lavPenaltyPath <- function(object, # nolint
   is_shape <- vapply(compiled, function(x) {
     length(x$type) > 0L && all(x$type != "log")
   }, logical(1L))
+  # (lasso/enet: a kink at zero)
+  is_kink <- vapply(compiled, function(x) {
+    length(x$type) > 0L && all(x$type %in% lav_penalty_types_kink())
+  }, logical(1L))
   is_tuning <- is_shape & !vapply(compiled, function(x) {
     isTRUE(x$n_scaled)
   }, logical(1L))
@@ -127,10 +133,11 @@ lavPenaltyPath <- function(object, # nolint
     }
     lambda <- sort(unique(lambda), decreasing = TRUE)
   } else {
-    if (!all(is_ridge[vary])) {
+    if (!all(is_ridge[vary]) && !all(is_kink[vary])) {
       lav_msg_stop(gettext(
-        "a default sequence of lambda values is only available for ridge
-         penalty terms; use the lambda= argument."))
+        "a default sequence of lambda values is only available if the
+         selected penalty terms are either all ridge terms, or all lasso
+         (or enet) terms; use the lambda= argument."))
     }
     if (!is.numeric(n_lambda) || length(n_lambda) != 1L || n_lambda < 2L) {
       lav_msg_stop(gettext("n_lambda must be an integer (at least 2)."))
@@ -143,6 +150,20 @@ lavPenaltyPath <- function(object, # nolint
     if (!is.numeric(tol) || length(tol) != 1L || tol <= 0) {
       lav_msg_stop(gettext("tol must be a positive number."))
     }
+  }
+
+  select <- tolower(select[1L])
+  if (!select %in% c("bic", "aic", "none")) {
+    lav_msg_stop(gettext("select must be \"bic\", \"aic\" or \"none\"."))
+  }
+  if (!is.logical(refit) || length(refit) != 1L || is.na(refit)) {
+    lav_msg_stop(gettext("refit must be TRUE or FALSE."))
+  }
+  if (refit && (select == "none" || is.null(lav_penalty_kink_info(
+        lavpenalty)))) {
+    lav_msg_stop(gettext(
+      "refit = TRUE needs lasso (or enet) penalty terms, and select =
+       \"bic\" or \"aic\"."))
   }
 
   # refit the model for a single value of lambda
@@ -194,10 +215,46 @@ lavPenaltyPath <- function(object, # nolint
          with a very large value of lambda did not converge); use the
          lambda= argument."))
     }
-    u_big <- u_fit(fit_big)
-    lambda_max <- lambda_big * max(abs(u_big)) / tol
-    if (!is.finite(lambda_max) || lambda_max <= 0) {
-      lambda_max <- 1
+    if (all(is_kink[vary])) {
+      # lasso/enet: the smallest value of lambda for which all the
+      # penalized quantities are held: a quantity is held if |gradient| <=
+      # threshold, and the threshold is fixed + lambda * unit, where
+      # 'fixed' is the part of the terms that do not follow the path
+      kink_big <- fit_big@optim$pen_kink
+      kink_id <- function(x) ifelse(is.na(x$par), -x$con, x$par)
+      opt_0 <- fit_big@Options
+      for (k in vary) {
+        opt_0$estimator.args[["penalty"]][[k]]$lambda <- 0
+      }
+      kink_0 <- lav_penalty_kink_info(lav_penalty_setup(
+        lavmodel = fit_big@Model, lavpartable = fit_big@ParTable,
+        lavsamplestats = fit_big@SampleStats, lavoptions = opt_0
+      ))
+      thr_fixed <- numeric(nrow(kink_big))
+      if (!is.null(kink_0)) {
+        pos <- match(kink_id(kink_big), kink_id(kink_0))
+        thr_fixed[!is.na(pos)] <- kink_0$thr[pos[!is.na(pos)]]
+      }
+      thr_unit <- (kink_big$thr - thr_fixed) / lambda_big
+      ok <- thr_unit > 0
+      lambda_max <- NA_real_
+      if (any(ok) && all(kink_big$held[ok])) {
+        # (a small margin: the gradient is not exact, and for the first
+        # value of lambda all the quantities should be held)
+        lambda_max <- (1 + 1e-04) * max(
+          (abs(kink_big$grad[ok]) - thr_fixed[ok]) / thr_unit[ok])
+      }
+      if (!is.finite(lambda_max) || lambda_max <= 0) {
+        lav_msg_stop(gettext(
+          "could not determine a default sequence of lambda values; use
+           the lambda= argument."))
+      }
+    } else {
+      u_big <- u_fit(fit_big)
+      lambda_max <- lambda_big * max(abs(u_big)) / tol
+      if (!is.finite(lambda_max) || lambda_max <= 0) {
+        lambda_max <- 1
+      }
     }
     lambda <- exp(seq(log(lambda_max), log(lambda_max * lambda_min_ratio),
                       length.out = as.integer(n_lambda)))
@@ -217,8 +274,10 @@ lavPenaltyPath <- function(object, # nolint
   out_fit <- data.frame(
     lambda = lambda, converged = FALSE, iterations = NA_integer_,
     chisq = NA_real_, df = NA_real_, penalty = NA_real_, edf = NA_real_,
-    logl = NA_real_, aic = NA_real_, bic = NA_real_
+    logl = NA_real_, aic = NA_real_, bic = NA_real_, held = NA_integer_
   )
+  fit_best <- NULL
+  crit_best <- Inf
   fits <- vector("list", if (store_fits) nlam else 0L)
   ntotal <- object@SampleStats@ntotal
   for (i in seq_len(nlam)) {
@@ -260,6 +319,17 @@ lavPenaltyPath <- function(object, # nolint
       out_fit$aic[i] <- -2 * logl + 2 * edf
       out_fit$bic[i] <- -2 * logl + log(ntotal) * edf
     }
+    # lasso/enet: the number of penalized quantities that are held
+    if (!is.null(fit@optim$pen_kink)) {
+      out_fit$held[i] <- sum(fit@optim$pen_kink$held)
+    }
+    # the best fit so far (the first one, if there are ties: the largest
+    # value of lambda)
+    if (select != "none" && is.finite(out_fit[[select]][i]) &&
+        out_fit[[select]][i] < crit_best - 1e-08) {
+      crit_best <- out_fit[[select]][i]
+      fit_best <- fit
+    }
     if (verbose) {
       cat(sprintf("lambda = %12.6g  chisq = %10.3f  edf = %7.3f\n",
                   lambda[i], out_fit$chisq[i], edf))
@@ -276,6 +346,25 @@ lavPenaltyPath <- function(object, # nolint
   )
   if (store_fits) {
     out$fits <- fits
+  }
+  # selection: the value of lambda with the smallest value of the criterion
+  if (select != "none" && !is.null(fit_best)) {
+    best <- which.min(out_fit[[select]])
+    out$select <- list(criterion = select, index = best,
+                       lambda = lambda[best])
+    if (refit) {
+      # the standard errors, the test statistic, ... as for the original
+      # object
+      for (name in c("se", "test", "baseline", "check.post",
+                     "fit.by.level")) {
+        fit_best@Options[[name]] <- object@Options[[name]]
+      }
+      out$refit <- try(lav_penalty_refit(fit_best), silent = TRUE)
+      if (inherits(out$refit, "try-error")) {
+        lav_msg_warn(gettext("the refit of the selected model failed."))
+        out$refit <- NULL
+      }
+    }
   }
   class(out) <- c("lavaan.penalty.path", "list")
   out
@@ -395,22 +484,35 @@ lav_penalty_path_print <- function(x, ..., nd = 3L) {
   write.table(m, row.names = TRUE, col.names = FALSE, quote = FALSE)
   cat("\n")
   tab <- x$fit[, c("lambda", "chisq", "edf", "aic", "bic")]
+  if (!is.null(x$fit$held) && any(!is.na(x$fit$held))) {
+    tab$held <- x$fit$held
+  }
   tab$max_abs <- if (is.null(x$pen)) {
     NA_real_
   } else {
     suppressWarnings(apply(abs(x$pen), 1L, max))
   }
-  tab$lambda <- signif(tab$lambda, 4L)
+  tab$lambda <- formatC(tab$lambda, digits = 4L, format = "g")
   for (name in c("chisq", "edf", "aic", "bic", "max_abs")) {
     tab[[name]] <- round(tab[[name]], nd)
   }
   tab$converged <- x$fit$converged
   print(tab, row.names = FALSE)
   cat("\n")
-  best <- which.min(x$fit$bic)
-  if (length(best) == 1L) {
-    cat("Smallest BIC: lambda = ", signif(x$lambda[best], 4L), "\n\n",
-        sep = "")
+  if (!is.null(x$select)) {
+    cat("Smallest ", toupper(x$select$criterion), ": lambda = ",
+        signif(x$select$lambda, 4L), "\n", sep = "")
+    if (!is.null(x$refit)) {
+      cat("The refit of this model (the held quantities are fixed, the",
+          "others are not\npenalized) is in the element 'refit'.\n")
+    }
+    cat("\n")
+  } else if (is.null(x$fit$held)) { # (an object of an older version)
+    best <- which.min(x$fit$bic)
+    if (length(best) == 1L) {
+      cat("Smallest BIC: lambda = ", signif(x$lambda[best], 4L), "\n\n",
+          sep = "")
+    }
   }
   invisible(x)
 }

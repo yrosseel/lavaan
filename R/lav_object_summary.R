@@ -349,6 +349,7 @@ lav_object_summary <- function(object, header = TRUE,
                  } else {
                    NULL
                  },
+                 refit = isTRUE(term$refit),
                  target_zero = all(term$target == 0))
           })
         }

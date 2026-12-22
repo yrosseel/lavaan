@@ -1011,7 +1011,9 @@ lav_step11_estoptim <- function(lavdata = NULL,
     if (!is.null(attr(x, "pen_held"))) {
       lavoptim$pen_held <- as.integer(attr(x, "pen_held"))
       lavoptim$pen_held_con <- as.integer(attr(x, "pen_held_con"))
+      lavoptim$pen_kink <- attr(x, "pen_kink")
       attr(x, "pen_held") <- attr(x, "pen_held_con") <- NULL
+      attr(x, "pen_kink") <- NULL
     }
     attr(x, "fx") <- attr(x, "fx_model")
     attr(x, "fx_model") <- attr(x, "fx_pen") <- NULL
