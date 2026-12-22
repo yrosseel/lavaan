@@ -1419,9 +1419,11 @@ lav_model_est <- function(lavmodel = NULL,
         if (length(h1_sat_idx) > 0L) {
           bound_idx <- c(bound_idx, h1_sat_idx)
         }
-        if (length(bound_idx) > 0L) {
-          non_zero <- non_zero[-which(non_zero %in% bound_idx)]
-        }
+        # (setdiff(), and not non_zero[-which(non_zero %in% bound_idx)]:
+        # if some parameters are on a bound, but none of the non-zero
+        # elements is one of them, a negative empty index removes all the
+        # elements, and the check was silently skipped)
+        non_zero <- setdiff(non_zero, bound_idx)
 
         # this has many implications ... so should be careful to
         # avoid false alarm
