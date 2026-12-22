@@ -46,6 +46,7 @@ lav_object_baseline <- function(object = NULL,
   if (!is.null(lavoptions$estimator.args$penalty)) {
     lavoptions$estimator.args$penalty <- NULL
     lavoptions$estimator.args$pen_se <- NULL
+    lavoptions$estimator.args$pen_fun <- NULL
   }
   # the same for the shrinkage of the sample covariance matrix
   if (!is.null(lavoptions$estimator.args$shrinkage)) {

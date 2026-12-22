@@ -507,7 +507,12 @@ The arguments of \code{pen()} are:
   like variances: the estimate can not be zero or negative). The type can
   also be given as the first argument: \code{f ~~ pen(log)*f}. For
   \code{type = log}, the default value of \eqn{\lambda} is 1 (divided by
-  the sample size), and no value for \eqn{\lambda} is needed.
+  the sample size), and no value for \eqn{\lambda} is needed. The type can
+  also be the name of a user-supplied penalty function, as in
+  \code{y ~ pen(huber)*x1}; the function itself is not part of the model
+  syntax: it is added to the estimator list, as in
+  \code{estimator = list("ML", penalty = list(lambda = 0.1),
+  pen_fun = list(huber = function(u) ...))} (see \code{\link{lavOptions}}).
 \item \code{weight}: the weight of this parameter in the penalty term
   (default 1); a weight of zero means that the parameter is not penalized.
 \item \code{target}: the value towards which the parameter is shrunken

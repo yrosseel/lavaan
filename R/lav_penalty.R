@@ -16,6 +16,15 @@
 #                   penalty: the estimates of the variances can not be zero
 #                   (or negative)
 #
+# In addition, the user can supply the shape as an R function of u (see
+# lav_penalty_fun_check() and lav_penalty_rho_user()):
+#
+#     estimator = list("ML", penalty = list(type = "huber", lambda = 0.1),
+#                      pen_fun = list(huber = function(u) ...))
+#
+# The name of the function is the type, and it can be used everywhere a type
+# is expected (also in the pen() modifier in the model syntax: pen(huber)*x).
+#
 # If n_scaled = TRUE, lambda_k is divided by the (total) sample size: the
 # penalty is then a fixed term on the scale of the loglikelihood (a 'prior'),
 # and its influence vanishes if N grows. If n_scaled = FALSE, lambda_k is a
@@ -40,9 +49,74 @@ lav_penalty_term_names <- function() {
   c("type", "par", "group", "lambda", "n_scaled", "weight", "target")
 }
 
-# the available types
+# the available (built-in) types
 lav_penalty_types <- function() {
   c("ridge", "log")
+}
+
+# is this a valid name for a type? (a built-in type, or the name of a
+# user-supplied function; the names are not case sensitive, and are stored
+# in lower case)
+lav_penalty_type_valid <- function(type = character(0L)) {
+  is.character(type) & !is.na(type) & grepl("^[a-z][a-z0-9_]*$", type)
+}
+
+# user-supplied penalty functions: the pen_fun element of the estimator
+# argument is a named list of functions; the name is the type of the
+# penalty; a function has a single argument u (a numeric vector: the
+# penalized quantities, minus their targets), and returns rho(u), a numeric
+# vector of the same length; optionally, it has a second argument deriv
+# (0, 1 or 2), and then it also returns the first (deriv = 1) and the second
+# (deriv = 2) derivative of rho(u); if not, the derivatives are computed
+# numerically
+#
+# check and normalize: the result is a named list of functions (or NULL)
+lav_penalty_fun_check <- function(pen_fun = NULL) {
+  if (is.null(pen_fun) || length(pen_fun) == 0L) {
+    return(NULL)
+  }
+  if (!is.list(pen_fun) || is.null(names(pen_fun)) ||
+      !all(vapply(pen_fun, is.function, logical(1L)))) {
+    lav_msg_stop(gettext(
+      "the pen_fun element of the estimator argument must be a named list
+       of functions, eg pen_fun = list(huber = function(u) ...)."))
+  }
+  names(pen_fun) <- tolower(names(pen_fun))
+  bad_idx <- which(!lav_penalty_type_valid(names(pen_fun)) |
+                     duplicated(names(pen_fun)))
+  if (length(bad_idx) > 0L) {
+    lav_msg_stop(gettextf(
+      "pen_fun: invalid (or duplicated) name(s): %s; a name starts with a
+       letter, and contains letters, digits and underscores only (the names
+       are not case sensitive).",
+      lav_msg_view(names(pen_fun)[bad_idx], log_sep = "none")))
+  }
+  bad_idx <- which(names(pen_fun) %in% lav_penalty_types())
+  if (length(bad_idx) > 0L) {
+    lav_msg_stop(gettextf(
+      "pen_fun: %s is the name of a built-in penalty type; use another name
+       for this function.", dQuote(names(pen_fun)[bad_idx[1L]])))
+  }
+  for (name in names(pen_fun)) {
+    if (!is.primitive(pen_fun[[name]]) &&
+        length(formals(pen_fun[[name]])) == 0L) {
+      lav_msg_stop(gettextf(
+        "pen_fun: the function %s has no arguments; the first argument is
+         the vector of penalized quantities.", dQuote(name)))
+    }
+    # the function must be vectorized: one value per element (if the
+    # function fails for these values, this is checked during estimation)
+    out <- try(suppressWarnings(pen_fun[[name]](c(0.25, 0.5, 0.75))),
+               silent = TRUE)
+    if (!inherits(out, "try-error") &&
+        (!is.numeric(out) || length(out) != 3L)) {
+      lav_msg_stop(gettextf(
+        "pen_fun: the function %s must return a numeric vector with the
+         same length as its first argument (one value per penalized
+         quantity); the values are summed by lavaan.", dQuote(name)))
+    }
+  }
+  pen_fun
 }
 
 # the keywords that can be used to select a set of parameters
@@ -54,10 +128,14 @@ lav_penalty_par_keywords <- function() {
 
 # check and normalize the user-specified penalty terms; the result is always
 # a list of terms (or NULL), where every term has all its elements
-lav_penalty_check <- function(penalty = NULL) {
+#
+# pen_fun: the (named) list of user-supplied penalty functions (if any);
+# their names are valid types
+lav_penalty_check <- function(penalty = NULL, pen_fun = NULL) {
   if (is.null(penalty) || length(penalty) == 0L) {
     return(NULL)
   }
+  types <- c(lav_penalty_types(), tolower(names(pen_fun)))
   # shortcut: penalty = "log"
   if (is.character(penalty)) {
     penalty <- lapply(penalty, function(x) list(type = x))
@@ -99,10 +177,13 @@ lav_penalty_check <- function(penalty = NULL) {
           "penalty term %s: the type element must be a single string.", k))
       }
       term$type <- tolower(term$type)
-      if (!term$type %in% lav_penalty_types()) {
+      if (!term$type %in% types) {
         lav_msg_stop(gettextf(
           "penalty term %1$s: unknown type %2$s; the available types are
-           \"ridge\" and \"log\".", k, dQuote(term$type)))
+           %3$s (a user-supplied penalty function must be added to the
+           pen_fun element of the estimator argument, eg pen_fun =
+           list(%4$s = function(u) ...)).", k, dQuote(term$type),
+          lav_msg_view(types, log_sep = "and"), term$type))
       }
     }
 
@@ -149,7 +230,7 @@ lav_penalty_check <- function(penalty = NULL) {
       term$group <- NA_character_
       if (is.na(term$type)) {
         lav_msg_stop(gettextf(
-          "penalty term %s must have a type element (\"ridge\" or
+          "penalty term %s must have a type element (eg \"ridge\" or
            \"log\").", k))
       }
     }
@@ -291,7 +372,8 @@ lav_penalty_same_par <- function(idx = integer(0L), lavmodel = NULL) {
 # penalty terms
 #
 # the result is a list with elements:
-#   - terms: a list; for each term: type, idx (the positions in the vector
+#   - terms: a list; for each term: type, fun (a user-supplied penalty
+#     function, or NULL), idx (the positions in the vector
 #     of free parameters as seen by the objective function), weight, target,
 #     lambda, n_scaled, and mult: the multiplier on the scale of fx
 #     (0.5 * lambda, or 0.5 * lambda / N)
@@ -304,7 +386,8 @@ lav_penalty_setup <- function(lavmodel = NULL, lavpartable = NULL,
   }
   # (already checked in lav_options_set(), but the options may have been
   #  changed by hand)
-  penalty <- lav_penalty_check(penalty)
+  pen_fun <- lav_penalty_fun_check(lavoptions$estimator.args$pen_fun)
+  penalty <- lav_penalty_check(penalty, pen_fun = pen_fun)
 
   # the vector of free parameters: one element per (unique) number in the
   # free column of the parameter table
@@ -429,6 +512,22 @@ lav_penalty_setup <- function(lavmodel = NULL, lavpartable = NULL,
       weight <- sub$weight
       target <- sub$target
 
+      # a user-supplied penalty function?
+      fun <- NULL
+      if (!sub$type %in% lav_penalty_types()) {
+        fun <- pen_fun[[sub$type]]
+        if (is.null(fun)) {
+          lav_msg_stop(gettextf(
+            "unknown penalty type %1$s (used in a pen() modifier in the
+             model syntax); the available types are %2$s (a user-supplied
+             penalty function must be added to the pen_fun element of the
+             estimator argument, eg pen_fun = list(%3$s = function(u)
+             ...)).", dQuote(sub$type),
+            lav_msg_view(c(lav_penalty_types(), names(pen_fun)),
+                         log_sep = "and"), sub$type))
+        }
+      }
+
       # 2. lambda and n_scaled: if they are not specified (only possible
       #    for the parameters with a pen() modifier), the defaults depend
       #    on the type
@@ -473,7 +572,8 @@ lav_penalty_setup <- function(lavmodel = NULL, lavpartable = NULL,
         mult <- mult / ntotal
       }
       terms[[length(terms) + 1L]] <- list(
-        type = sub$type, idx = free_idx, weight = weight, target = target,
+        type = sub$type, fun = fun,
+        idx = free_idx, weight = weight, target = target,
         lambda = lambda, n_scaled = n_scaled, mult = mult,
         group = term$group,
         con_idx = if (is.null(sub$con_idx)) integer(0L) else sub$con_idx,
@@ -489,12 +589,69 @@ lav_penalty_setup <- function(lavmodel = NULL, lavpartable = NULL,
 }
 
 # the shapes: rho(u), and its first and second derivative
-lav_penalty_rho <- function(u, type = "ridge", deriv = 0L) {
-  if (type == "ridge") {
+#
+# fun: a user-supplied penalty function (the type is then ignored)
+lav_penalty_rho <- function(u, type = "ridge", deriv = 0L, fun = NULL) {
+  if (!is.null(fun)) {
+    lav_penalty_rho_user(u, fun = fun, deriv = deriv)
+  } else if (type == "ridge") {
     switch(deriv + 1L, u * u, 2 * u, rep(2, length(u)))
   } else if (type == "log") {
     switch(deriv + 1L, -log(u), -1 / u, 1 / (u * u))
   }
+}
+
+# a user-supplied penalty function: rho(u), and its first and second
+# derivative
+#
+# if the function has an argument deriv, it provides the derivatives itself;
+# otherwise, they are computed numerically (central differences, with an
+# error of order h^4); the complex-step method is not used: many functions
+# (abs(), comparisons, ifelse(), ...) do not work (or silently give the
+# wrong result) for complex numbers
+#
+# the step is proportional to |u| (with a lower bound, for values close to
+# zero); if a numerical derivative is not finite (u is very close to the
+# border of the domain of the function, and u +/- 2h is outside the
+# domain), we try again without the lower bound
+lav_penalty_rho_user <- function(u, fun = NULL, deriv = 0L) {
+  if (length(u) == 0L) {
+    return(numeric(0L))
+  }
+  eval_fun <- function(u_1, ...) {
+    out <- suppressWarnings(fun(u_1, ...))
+    if (!is.numeric(out) || length(out) != length(u_1)) {
+      lav_msg_stop(gettextf(
+        "a user-supplied penalty function (pen_fun) must return a numeric
+         vector with the same length as its first argument (%1$s values
+         were expected, but the result has length %2$s).",
+        length(u_1), length(out)))
+    }
+    as.numeric(out)
+  }
+  if ("deriv" %in% names(formals(fun))) {
+    return(eval_fun(u, deriv = deriv))
+  }
+  if (deriv == 0L) {
+    return(eval_fun(u))
+  }
+  num_deriv <- function(h) {
+    if (deriv == 1L) {
+      (-eval_fun(u + 2 * h) + 8 * eval_fun(u + h) -
+        8 * eval_fun(u - h) + eval_fun(u - 2 * h)) / (12 * h)
+    } else {
+      (-eval_fun(u + 2 * h) + 16 * eval_fun(u + h) - 30 * eval_fun(u) +
+        16 * eval_fun(u - h) - eval_fun(u - 2 * h)) / (12 * h * h)
+    }
+  }
+  h_0 <- if (deriv == 1L) 1e-04 else 1e-03
+  h_min <- if (deriv == 1L) 1e-03 else 1e-02
+  out <- num_deriv(h_0 * pmax(h_min, abs(u)))
+  bad_idx <- which(!is.finite(out) & is.finite(u) & u != 0)
+  if (length(bad_idx) > 0L) {
+    out[bad_idx] <- num_deriv(h_0 * abs(u))[bad_idx]
+  }
+  out
 }
 
 # the values of the penalized equalities (lhs - rhs), and their jacobian
@@ -531,8 +688,9 @@ lav_penalty_value <- function(lavpenalty = NULL, x = NULL, by_term = FALSE) {
     if (term$type == "log" && (anyNA(u[active]) || any(u[active] <= 0))) {
       out[k] <- Inf
     } else {
-      out[k] <- term$mult *
-        sum((weight * lav_penalty_rho(u, term$type))[active])
+      val <- (weight * lav_penalty_rho(u, term$type, fun = term$fun))[active]
+      # (a user-supplied function: u is outside the domain of the function)
+      out[k] <- if (all(is.finite(val))) term$mult * sum(val) else Inf
     }
   }
   if (by_term) {
@@ -552,7 +710,11 @@ lav_penalty_gradient <- function(lavpenalty = NULL, x = NULL) {
       u <- x[term$idx] - term$target
       dx_term <- numeric(length(u))
       dx_term[active] <- (term$mult * term$weight *
-        lav_penalty_rho(u, term$type, deriv = 1L))[active]
+        lav_penalty_rho(u, term$type, deriv = 1L, fun = term$fun))[active]
+      if (!is.null(term$fun)) {
+        # (outside the domain of the function: the value is Inf)
+        dx_term[!is.finite(dx_term)] <- 0
+      }
       # (the same parameter may appear in several terms)
       dx[term$idx] <- dx[term$idx] + dx_term
     }
@@ -565,7 +727,10 @@ lav_penalty_gradient <- function(lavpenalty = NULL, x = NULL) {
       u <- con_val[term$con_idx] - term$con_target
       du <- numeric(length(u))
       du[active] <- (term$mult * term$con_weight *
-        lav_penalty_rho(u, term$type, deriv = 1L))[active]
+        lav_penalty_rho(u, term$type, deriv = 1L, fun = term$fun))[active]
+      if (!is.null(term$fun)) {
+        du[!is.finite(du)] <- 0
+      }
       dx <- dx + as.numeric(crossprod(
         con_jac[term$con_idx, , drop = FALSE], du))
     }
@@ -585,7 +750,7 @@ lav_penalty_hessian <- function(lavpenalty = NULL, x = NULL) {
       u <- x[term$idx] - term$target
       hx_term <- numeric(length(u))
       hx_term[active] <- (term$mult * term$weight *
-        lav_penalty_rho(u, term$type, deriv = 2L))[active]
+        lav_penalty_rho(u, term$type, deriv = 2L, fun = term$fun))[active]
       d_idx <- cbind(term$idx, term$idx)
       hx[d_idx] <- hx[d_idx] + hx_term
     }
@@ -598,7 +763,7 @@ lav_penalty_hessian <- function(lavpenalty = NULL, x = NULL) {
       u <- con_val[term$con_idx] - term$con_target
       d2u <- numeric(length(u))
       d2u[active] <- (term$mult * term$con_weight *
-        lav_penalty_rho(u, term$type, deriv = 2L))[active]
+        lav_penalty_rho(u, term$type, deriv = 2L, fun = term$fun))[active]
       jac <- con_jac[term$con_idx, , drop = FALSE]
       hx <- hx + crossprod(jac, d2u * jac)
     }
@@ -771,7 +936,8 @@ lav_penalty_nvcov <- function(nvar_cov = NULL, lavmodel = NULL,
 #     f ~~ pen(log)*f
 #     y ~ pen(group = a)*x1 + pen(group = b)*x2
 #
-# arguments: type ("ridge", "log"; may be the first, unnamed, argument),
+# arguments: type ("ridge", "log", or the name of a user-supplied penalty
+# function (see pen_fun); may be the first, unnamed, argument),
 # weight (default 1), target (default 0), group (default: "default"); in a
 # multiple group analysis, c() can be used to specify a value per group
 #
@@ -851,16 +1017,17 @@ lav_penalty_mod_expand <- function(mod_text = "", n = 1L, par_name = "") {
     group  = if (is.null(args$group)) "default" else as_text(args$group)
   )
   ok <- all(lengths(out) %in% c(1L, n)) &&
-    (is.null(args$type) || all(out$type %in% lav_penalty_types())) &&
+    (is.null(args$type) || all(lav_penalty_type_valid(out$type))) &&
     all(is.finite(out$weight)) && all(out$weight >= 0) &&
     all(is.finite(out$target)) &&
     !anyNA(out$group) && all(nchar(out$group) > 0L)
   if (!ok) {
     lav_msg_stop(gettextf(
-      "invalid pen() modifier for %1$s: pen(%2$s); type must be \"ridge\"
-       or \"log\", weight a non-negative number, target a number, and
-       group a name; in a multiple group analysis, use c() to specify a
-       value per group.", par_name, mod_text))
+      "invalid pen() modifier for %1$s: pen(%2$s); type must be \"ridge\",
+       \"log\" or the name of a user-supplied penalty function, weight a
+       non-negative number, target a number, and group a name; in a
+       multiple group analysis, use c() to specify a value per group.",
+      par_name, mod_text))
   }
   out <- lapply(out, rep, length.out = n)
 
@@ -907,7 +1074,7 @@ lav_penalty_mod_parse <- function(pen = character(0L)) {
       for (name in names(args)) {
         out[[name]][i] <- args[[name]]
       }
-      ok <- (is.na(out$type[i]) || out$type[i] %in% lav_penalty_types()) &&
+      ok <- (is.na(out$type[i]) || lav_penalty_type_valid(out$type[i])) &&
         is.finite(out$weight[i]) && out$weight[i] >= 0 &&
         is.finite(out$target[i])
     }
@@ -933,7 +1100,9 @@ lav_penalty_options_partable <- function(lavoptions = NULL,
     return(lavoptions)
   }
   pen_info <- lav_penalty_mod_parse(lavpartable$pen[pen_rows])
-  penalty <- lav_penalty_check(lavoptions$estimator.args$penalty)
+  pen_fun <- lav_penalty_fun_check(lavoptions$estimator.args$pen_fun)
+  penalty <- lav_penalty_check(lavoptions$estimator.args$penalty,
+                               pen_fun = pen_fun)
   if (is.null(penalty)) {
     penalty <- list()
   }

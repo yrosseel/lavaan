@@ -565,7 +565,8 @@ Estimation options:
       the logarithms of the selected parameters; this keeps the estimated
       variances away from zero, and is useful in small samples) or
       \code{"ridge"} (the sum of the squared differences between the
-      selected parameters and their target values);
+      selected parameters and their target values), or the name of a
+      user-supplied penalty function (see below);
       \code{par}: the parameters that are penalized: one or more keywords
       (\code{"variances"}, \code{"ov_variances"}, \code{"lv_variances"},
       \code{"covariances"}, \code{"ov_covariances"},
@@ -580,8 +581,8 @@ Estimation options:
       in large samples (the default is \code{TRUE} if \code{type = "log"},
       and \code{FALSE} otherwise);
       \code{weight}: a weight for each selected parameter (default 1);
-      \code{target}: the target values (default 0; only for
-      \code{type = "ridge"}).
+      \code{target}: the target values (default 0; not for
+      \code{type = "log"}).
       \code{group}: instead of \code{par}, the name of a group of
       parameters that are marked with the \code{pen()} modifier in the
       model syntax (see \code{\link{model.syntax}}); for these parameters,
@@ -610,6 +611,37 @@ Estimation options:
       a ridge penalty on all the cross-loadings), the usual information
       matrix is singular, and standard errors are only available for
       \code{pen_se = "sandwich"} or \code{"bread"}.
+      User-supplied penalty functions: the shape of a penalty can be
+      specified as an R function, by adding a \code{pen_fun} element (a
+      named list of functions) to the estimator list; the name of a
+      function can then be used as the \code{type} of a penalty term (and
+      in the \code{pen()} modifier in the model syntax), for example
+      \code{estimator = list("ML", penalty = list(type = "huber",
+      par = "regressions", lambda = 0.1), pen_fun = list(huber =
+      function(u) ifelse(abs(u) < 1, u^2, 2 * abs(u) - 1)))}. The
+      function has a single argument: a numeric vector with the penalized
+      quantities (the selected parameters minus their targets, or the
+      differences between the two sides of the penalized equalities); it
+      returns a numeric vector of the same length, with the value of the
+      penalty for each element. These values are multiplied by the
+      weights and by \code{lambda}, and they are summed. As for a ridge
+      penalty, a value for \code{lambda} is needed, and it is not divided
+      by the sample size (unless \code{n_scaled = TRUE}). The names are
+      not case sensitive, and \code{"ridge"} and \code{"log"} can not be
+      used. The function should be smooth: the optimizer needs the first
+      derivative, and the second derivative is needed for
+      \code{pen_se = "sandwich"} or \code{"bread"}; functions that are not
+      differentiable (like the absolute value, for a lasso penalty) should
+      be replaced by a smooth approximation, and the estimates of the
+      penalized parameters are never exactly zero. By default, the
+      derivatives are computed numerically. To provide them, add a second
+      argument \code{deriv} to the function, which then returns the value
+      (\code{deriv = 0}), the first derivative (\code{deriv = 1}) or the
+      second derivative (\code{deriv = 2}), for example \code{function(u,
+      deriv = 0) switch(deriv + 1, u^4, 4 * u^3, 12 * u^2)}. If the
+      function returns a value that is not finite (for example, the
+      logarithm of a negative number), the penalty is infinite, and the
+      optimizer stays away from this region.
       The penalty terms are shown in the header of the summary output.
       Note that a ridge penalty depends on the scale of the
       observed variables. The penalty terms are not available in

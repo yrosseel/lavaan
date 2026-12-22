@@ -32,7 +32,7 @@ lav_options_estimator_args_names <- function() {
     # RBM
     "rbm_method",
     # penalty terms (see lav_penalty.R)
-    "penalty", "pen_se",
+    "penalty", "pen_se", "pen_fun",
     # shrinkage towards a target (see lav_shrink.R)
     "shrinkage"
   )

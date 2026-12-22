@@ -1130,7 +1130,9 @@ lav_summary_print <- function(x, ..., nd = 3L) {
         c1 <- c(c1, paste(prefix, "type"),
           paste(prefix, if (term$n_scaled) "lambda (divided by N)"
                         else "lambda"))
-        c2 <- c(c2, lav_print_capitalize(term$type),
+        c2 <- c(c2,
+          if (isTRUE(term$user)) paste0(term$type, " (user)")
+          else lav_print_capitalize(term$type),
           format(term$lambda, digits = 4L))
         ncon <- if (is.null(term$ncon)) 0L else term$ncon
         if (term$npar > 0L || ncon == 0L) {

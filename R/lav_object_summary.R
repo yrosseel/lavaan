@@ -329,7 +329,8 @@ lav_object_summary <- function(object, header = TRUE,
         ), silent = TRUE)
         if (!inherits(lavpenalty, "try-error") && !is.null(lavpenalty)) {
           res$optim$penalty <- lapply(lavpenalty$terms, function(term) {
-            list(type = term$type, lambda = term$lambda,
+            list(type = term$type, user = !is.null(term$fun),
+                 lambda = term$lambda,
                  n_scaled = term$n_scaled, npar = length(term$idx),
                  ncon = length(term$con_idx))
           })

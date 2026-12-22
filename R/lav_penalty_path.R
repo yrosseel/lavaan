@@ -78,19 +78,24 @@ lavPenaltyPath <- function(object, # nolint
   is_ridge <- vapply(compiled, function(x) {
     length(x$type) > 0L && all(x$type == "ridge")
   }, logical(1L))
-  is_tuning <- is_ridge & !vapply(compiled, function(x) {
+  # (ridge, or a user-supplied penalty function: all types, except "log")
+  is_shape <- vapply(compiled, function(x) {
+    length(x$type) > 0L && all(x$type != "log")
+  }, logical(1L))
+  is_tuning <- is_shape & !vapply(compiled, function(x) {
     isTRUE(x$n_scaled)
   }, logical(1L))
   if (is.null(term)) {
     vary <- which(is_tuning)
     if (length(vary) == 0L) {
-      vary <- which(is_ridge)
+      vary <- which(is_shape)
     }
     if (length(vary) == 0L) {
       lav_msg_stop(gettext(
-        "the model does not contain ridge penalty terms; use the term=
-         argument to select the penalty term(s), and the lambda= argument
-         to specify the values of lambda."))
+        "the model does not contain ridge penalty terms (or terms with a
+         user-supplied penalty function); use the term= argument to select
+         the penalty term(s), and the lambda= argument to specify the
+         values of lambda."))
     }
   } else if (is.numeric(term)) {
     vary <- as.integer(term)

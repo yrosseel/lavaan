@@ -1293,6 +1293,11 @@ lav_options_set <- function(opt = NULL) {
     lav_options_est_none(opt) # estimator = none
   )
 
+  # user-supplied penalty functions (if any): a named list of functions
+  if (!is.null(opt$estimator.args$pen_fun)) {
+    opt$estimator.args["pen_fun"] <-
+      list(lav_penalty_fun_check(opt$estimator.args$pen_fun))
+  }
   # shrinkage towards a target (new in 0.7-4); see lav_shrink.R
   # (before the penalty terms: shrinkage adds a log penalty term for the
   # variances, unless log_penalty = FALSE)
@@ -1303,13 +1308,15 @@ lav_options_set <- function(opt = NULL) {
     opt <- lav_shrink_inference_options(opt, user = shrink_user)
     opt$estimator.args["penalty"] <- list(lav_shrink_penalty(
       shrinkage = opt$estimator.args$shrinkage,
-      penalty = opt$estimator.args$penalty
+      penalty = opt$estimator.args$penalty,
+      pen_fun = opt$estimator.args$pen_fun
     ))
   }
   # penalty terms (new in 0.7-4): check and normalize; see lav_penalty.R
   if (!is.null(opt$estimator.args$penalty)) {
     opt$estimator.args$penalty <-
-      lav_penalty_check(opt$estimator.args$penalty)
+      lav_penalty_check(opt$estimator.args$penalty,
+                        pen_fun = opt$estimator.args$pen_fun)
     opt <- lav_penalty_check_options(opt)
   }
 

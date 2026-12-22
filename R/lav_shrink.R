@@ -239,11 +239,12 @@ lav_shrink_inference_options <- function(opt = NULL, user = list()) {
 # not converge; the term is added to the penalty terms of the estimator
 # list, unless log_penalty = FALSE, or the user has specified a log penalty
 # term (which is then used as is)
-lav_shrink_penalty <- function(shrinkage = NULL, penalty = NULL) {
+lav_shrink_penalty <- function(shrinkage = NULL, penalty = NULL,
+                               pen_fun = NULL) {
   if (is.null(shrinkage) || !isTRUE(shrinkage$log_penalty)) {
     return(penalty)
   }
-  penalty <- lav_penalty_check(penalty)
+  penalty <- lav_penalty_check(penalty, pen_fun = pen_fun)
   types <- vapply(penalty, function(term) term$type, character(1L))
   if (any(!is.na(types) & types == "log")) {
     return(penalty)

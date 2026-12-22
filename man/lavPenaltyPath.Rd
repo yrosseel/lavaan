@@ -33,8 +33,9 @@ lavPenaltyPath(object, lambda = NULL, n_lambda = 30L,
   either the number(s) of the term(s) in the penalty list, or the name(s) of
   the group(s) used in the \code{pen()} modifiers. The selected terms share
   the same value of lambda; the other penalty terms keep their own (fixed)
-  value. If \code{NULL}, all the ridge penalty terms for which lambda is not
-  divided by the sample size are selected.}
+  value. If \code{NULL}, all the ridge penalty terms (and the terms with a
+  user-supplied penalty function) for which lambda is not divided by the
+  sample size are selected.}
 \item{store_fits}{Logical. If \code{TRUE}, the fitted lavaan objects are
   stored (without standard errors) in the element \code{fits}.}
 \item{verbose}{Logical. If \code{TRUE}, show the progress.}
@@ -59,7 +60,8 @@ about \code{tol} (in absolute value): at this point, the solution is close
 to the solution of the model where the penalized parameters are fixed to
 their targets (and the penalized equalities hold). To find this value, the
 model is fitted once with a very large value of lambda. A default sequence
-is only available for ridge penalty terms.
+is only available for ridge penalty terms; for the other types (including
+the user-supplied penalty functions), use the \code{lambda} argument.
 
 For each fit, the effective number of parameters (edf) is computed as the
 trace of \eqn{(I + D)^{-1} I}, where \eqn{I} is the information matrix, and
