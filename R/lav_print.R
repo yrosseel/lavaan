@@ -1135,6 +1135,7 @@ lav_summary_print <- function(x, ..., nd = 3L) {
           else if (term$type %in% c("scad", "mcp", "lsp")) toupper(term$type)
           else if (term$type == "alasso") "Adaptive lasso"
           else if (term$type == "grlasso") "Group lasso"
+          else if (term$type == "cappedl1") "Capped L1"
           else lav_print_capitalize(term$type),
           # (refit: the held quantities are held, the others are free)
           if (isTRUE(term$refit)) "(refit)"

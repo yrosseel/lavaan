@@ -510,7 +510,8 @@ The arguments of \code{pen()} are:
   the sample size), and no value for \eqn{\lambda} is needed. Two other
   types are \code{lasso} (the absolute difference between the parameter
   and its target), \code{enet} (the elastic net), \code{scad},
-  \code{mcp}, \code{lsp}, \code{alasso} (the adaptive lasso) and
+  \code{mcp}, \code{lsp}, \code{cappedl1}, \code{alasso} (the adaptive
+  lasso) and
   \code{grlasso} (the group lasso), as in
   \code{y ~ pen(lasso)*x1}: for these types, the estimate of a penalized
   parameter can be exactly equal to its target (zero); they can also be

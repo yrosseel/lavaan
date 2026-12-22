@@ -85,8 +85,12 @@ lavPenaltyPath <- function(object, # nolint
     length(x$type) > 0L && all(x$type != "log")
   }, logical(1L))
   # (lasso/enet: a kink at zero)
+  # (or a user-supplied penalty function with a kink at zero)
+  pen_fun <- object@Options$estimator.args$pen_fun
+  kink_types <- c(lav_penalty_types_kink(), names(pen_fun)[vapply(
+    pen_fun, function(x) isTRUE(attr(x, "kink")), logical(1L))])
   is_kink <- vapply(compiled, function(x) {
-    length(x$type) > 0L && all(x$type %in% lav_penalty_types_kink())
+    length(x$type) > 0L && all(x$type %in% kink_types)
   }, logical(1L))
   is_tuning <- is_shape & !vapply(compiled, function(x) {
     isTRUE(x$n_scaled)

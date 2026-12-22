@@ -414,19 +414,44 @@ lav_model_est <- function(lavmodel = NULL,
     if (is.character(lavoptions$start) && !isTRUE(lavoptions$.pen_warm)) {
       kink$sgn <- numeric(length(kink$zidx))
     }
+    # the capped L1 penalty: a second kink at |u| = cap; a released
+    # quantity is either in the inner region (|u| <= cap, where the penalty
+    # is |u|), or in the outer region (|u| >= cap, where the penalty is
+    # constant): out = TRUE
+    kink$cap_x <- kink$cap * scale[kink$zidx]
+    kink$out <- abs(kink$sgn) == 1 & abs(u_start) > kink$cap_x
+    # (is the cap inside the bounds of the parameter?)
+    kink$cap_ok <- is.finite(kink$cap_x) &
+      kink$target_x + kink$cap_x < kink$upper0 &
+      kink$target_x - kink$cap_x > kink$lower0
+    kink$out[!kink$cap_ok] <- FALSE
     start_x[kink$zidx[kink$sgn == 0]] <- kink$target_x[kink$sgn == 0]
     lavpenalty$sgn <- numeric(lavpenalty$npar)
     lavpenalty$sgn_con <- numeric(max(c(0L, kink$con), na.rm = TRUE))
+    lavpenalty$cap_out <- logical(lavpenalty$npar)
+    lavpenalty$cap_out_con <- logical(length(lavpenalty$sgn_con))
   }
   # set the bounds for the current state
   kink_bounds <- function() {
-    lower[kink$zidx] <<- ifelse(kink$sgn >= 0 & kink$sgn < 2,
-                                kink$target_x, kink$lower0)
-    upper[kink$zidx] <<- ifelse(kink$sgn <= 0, kink$target_x, kink$upper0)
+    sgn <- kink$sgn
+    out <- kink$out & abs(sgn) == 1
+    inn <- !out & abs(sgn) == 1 & kink$cap_ok
+    lo <- ifelse(sgn >= 0 & sgn < 2, kink$target_x, kink$lower0)
+    up <- ifelse(sgn <= 0, kink$target_x, kink$upper0)
+    # inner region: the cap is the other bound; outer region: the cap
+    # replaces the target
+    up[inn & sgn > 0] <- (kink$target_x + kink$cap_x)[inn & sgn > 0]
+    lo[inn & sgn < 0] <- (kink$target_x - kink$cap_x)[inn & sgn < 0]
+    lo[out & sgn > 0] <- (kink$target_x + kink$cap_x)[out & sgn > 0]
+    up[out & sgn < 0] <- (kink$target_x - kink$cap_x)[out & sgn < 0]
+    lower[kink$zidx] <<- lo
+    upper[kink$zidx] <<- up
     is_par <- !is.na(kink$par) & kink$grp == 0L
     is_con <- is.na(kink$par) & kink$grp == 0L
     lavpenalty$sgn[kink$par[is_par]] <<- kink$sgn[is_par]
     lavpenalty$sgn_con[kink$con[is_con]] <<- kink$sgn[is_con]
+    lavpenalty$cap_out[kink$par[is_par]] <<- out[is_par]
+    lavpenalty$cap_out_con[kink$con[is_con]] <<- out[is_con]
     invisible(NULL)
   }
   if (kink_flag) {
@@ -857,6 +882,7 @@ lav_model_est <- function(lavmodel = NULL,
       hit <- sgn != 0 & sgn != 2 & u * sgn <= 0
       sgn[hit] <- 0
       kink$sgn <<- sgn
+      kink$out[sgn == 0] <<- FALSE
       kink_bounds()
       # held: first-order condition?
       dx <- gradient_function(x)[idx] * scale[idx]
@@ -879,8 +905,17 @@ lav_model_est <- function(lavmodel = NULL,
           g_tiny <- c(g_tiny, g)
         }
       }
+      # the capped L1 penalty: a released quantity that is on the cap
+      # moves to the other region if the gradient (of the current region)
+      # points to that region
+      on_cap <- abs(sgn) == 1 & kink$cap_ok &
+        abs(abs(u) - kink$cap_x) <= 1e-10 * kink$cap_x
+      to_out <- on_cap & !kink$out & sgn * dx < -tol_abs
+      to_inn <- on_cap & kink$out & sgn * dx > tol_abs
+      swap <- to_out | to_inn
+      kink$out[swap] <<- !kink$out[swap]
       tiny <- logical(length(idx))
-      if (any(viol) || length(g_viol) > 0L) {
+      if (any(viol) || length(g_viol) > 0L || any(swap)) {
         sgn[viol] <- -sign(dx[viol])
         for (g in g_viol) {
           g_idx <- which(kink$grp == g)
@@ -896,13 +931,15 @@ lav_model_est <- function(lavmodel = NULL,
           break
         }
         sgn[tiny] <- 0
+        kink$out[tiny] <<- FALSE
         pruned[tiny] <- TRUE
         x[idx[tiny]] <- kink$target_x[tiny]
       }
       if (verbose) {
         cat("  lasso/enet round ", kink_round, ": held ", sum(hit),
             ", released ", sum(viol), ", almost at target (held) ",
-            sum(tiny), "; restarting the optimizer:\n", sep = "")
+            sum(tiny), ", crossed the cap ", sum(swap),
+            "; restarting the optimizer:\n", sep = "")
       }
       kink$sgn <<- sgn
       kink_bounds()

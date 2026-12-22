@@ -43,6 +43,9 @@
 #                     sqrt(n) * sqrt(sum_j (w_j u_j)^2): either all the
 #                     quantities in a set are zero (the set is held), or
 #                     none of them; see lav_penalty_grlasso()
+#   type = "cappedl1": the capped L1 penalty: rho(u) = min(|u|, gamma),
+#                     where gamma is the cap (on the scale of u); a second
+#                     kink at |u| = gamma, see lav_penalty_cap_deriv()
 #
 # for scad and mcp, the shape depends on lam: the value of lambda (divided
 # by N if n_scaled = TRUE); in the usual notation, the penalty for a single
@@ -58,6 +61,10 @@
 #
 #     estimator = list("ML", penalty = list(type = "huber", lambda = 0.1),
 #                      pen_fun = list(huber = function(u) ...))
+#
+# A function with a (symmetric) kink at zero is declared as list(fun =
+# function(u) ..., kink = TRUE); it is handled like the lasso-type penalties
+# (see lav_penalty_fun_kink() and lav_penalty_rho_user_kink()).
 #
 # The name of the function is the type, and it can be used everywhere a type
 # is expected (also in the pen() modifier in the model syntax: pen(huber)*x).
@@ -90,12 +97,12 @@ lav_penalty_term_names <- function() {
 # the available (built-in) types
 lav_penalty_types <- function() {
   c("ridge", "log", "lasso", "enet", "scad", "mcp", "lsp", "alasso",
-    "grlasso")
+    "grlasso", "cappedl1")
 }
 
 # the types with a kink at zero (not differentiable)
 lav_penalty_types_kink <- function() {
-  c("lasso", "enet", "scad", "mcp", "lsp", "alasso", "grlasso")
+  c("lasso", "enet", "scad", "mcp", "lsp", "alasso", "grlasso", "cappedl1")
 }
 
 # the shape parameter gamma: the default value, and the lower bound
@@ -104,7 +111,7 @@ lav_penalty_gamma_default <- function(type = "scad") {
   switch(type, scad = 3.7, mcp = 3, lsp = 1, NA_real_)
 }
 lav_penalty_gamma_lower <- function(type = "scad") {
-  switch(type, scad = 2, mcp = 1, lsp = 0, -Inf)
+  switch(type, scad = 2, mcp = 1, lsp = 0, cappedl1 = 0, -Inf)
 }
 
 # is this a valid name for a type? (a built-in type, or the name of a
@@ -128,11 +135,35 @@ lav_penalty_fun_check <- function(pen_fun = NULL) {
   if (is.null(pen_fun) || length(pen_fun) == 0L) {
     return(NULL)
   }
+  if (is.list(pen_fun)) {
+    # a function with a kink at zero: list(fun = function(u) ..., kink =
+    # TRUE); this is stored as a function with an attribute "kink"
+    pen_fun <- lapply(pen_fun, function(x) {
+      if (is.list(x) && is.function(x$fun) &&
+          all(names(x) %in% c("fun", "kink")) &&
+          (is.null(x$kink) || isTRUE(x$kink) || isFALSE(x$kink))) {
+        fun <- x$fun
+        if (isTRUE(x$kink)) {
+          if (is.primitive(fun)) {
+            fun_0 <- fun
+            fun <- function(u) fun_0(u)
+          }
+          attr(fun, "kink") <- TRUE
+        }
+        fun
+      } else {
+        x
+      }
+    })
+  }
   if (!is.list(pen_fun) || is.null(names(pen_fun)) ||
       !all(vapply(pen_fun, is.function, logical(1L)))) {
     lav_msg_stop(gettext(
       "the pen_fun element of the estimator argument must be a named list
-       of functions, eg pen_fun = list(huber = function(u) ...)."))
+       of functions, eg pen_fun = list(huber = function(u) ...); for a
+       function with a kink at zero, use a list with the elements fun and
+       kink: pen_fun = list(myabs = list(fun = function(u) ..., kink =
+       TRUE))."))
   }
   names(pen_fun) <- tolower(names(pen_fun))
   bad_idx <- which(!lav_penalty_type_valid(names(pen_fun)) |
@@ -168,8 +199,46 @@ lav_penalty_fun_check <- function(pen_fun = NULL) {
          same length as its first argument (one value per penalized
          quantity); the values are summed by lavaan.", dQuote(name)))
     }
+    # a kink at zero: the slope on both sides (this stops if there is no
+    # symmetric kink)
+    if (isTRUE(attr(pen_fun[[name]], "kink"))) {
+      lav_penalty_fun_kink(pen_fun[[name]], name = name)
+    }
   }
   pen_fun
+}
+
+# a user-supplied penalty function with a kink at zero: the right derivative
+# at zero (a one-sided difference, with an error of order h^2); the function
+# must be finite at zero, the slope must be positive, and the slope on the
+# left side must be minus the slope on the right side
+lav_penalty_fun_kink <- function(fun = NULL, name = "") {
+  h <- 1e-06
+  eval_fun <- function(u) {
+    if ("deriv" %in% names(formals(fun))) {
+      suppressWarnings(fun(u, deriv = 0L))
+    } else {
+      suppressWarnings(fun(u))
+    }
+  }
+  val <- try(as.numeric(eval_fun(c(-2 * h, -h, 0, h, 2 * h))), silent = TRUE)
+  if (inherits(val, "try-error") || length(val) != 5L ||
+      !all(is.finite(val))) {
+    lav_msg_stop(gettextf(
+      "pen_fun: the function %s (kink = TRUE) must return a finite value
+       at zero, and for values close to zero.", dQuote(name)))
+  }
+  right <- (-3 * val[3L] + 4 * val[4L] - val[5L]) / (2 * h)
+  left <- (3 * val[3L] - 4 * val[2L] + val[1L]) / (2 * h)
+  if (right < 1e-06 || abs(right + left) > 1e-04 * right) {
+    lav_msg_stop(gettextf(
+      "pen_fun: the function %1$s (kink = TRUE) must have a symmetric kink
+       at zero: the slope just above zero must be positive, and the slope
+       just below zero must be its opposite (the slopes are %2$s and
+       %3$s).", dQuote(name), format(right, digits = 4L),
+      format(left, digits = 4L)))
+  }
+  right
 }
 
 # the keywords that can be used to select a set of parameters
@@ -381,7 +450,7 @@ lav_penalty_check <- function(penalty = NULL, pen_fun = NULL) {
       lav_msg_stop(gettextf(
         "penalty term %s: gamma must be a single number, larger than 2 for
          type = \"scad\", larger than 1 for type = \"mcp\", and positive for
-         type = \"lsp\".", k))
+         type = \"lsp\" and type = \"cappedl1\".", k))
     }
 
     # power and init_lambda (only used for type = "alasso")
@@ -751,8 +820,19 @@ lav_penalty_setup <- function(lavmodel = NULL, lavpartable = NULL,
            larger than %3$s).", gamma, dQuote(sub$type),
           lav_penalty_gamma_lower(sub$type)))
       }
+      if (sub$type == "cappedl1" && is.na(gamma)) {
+        lav_msg_stop(gettext(
+          "a penalty of type \"cappedl1\" needs a value for gamma (the cap:
+           the penalty is min(|u|, gamma)), eg penalty = list(type =
+           \"cappedl1\", gamma = 0.5, lambda = 0.1)."))
+      }
       kink <- switch(sub$type, lasso = 1, enet = alpha, scad = 1, mcp = 1,
-                     lsp = 1 / gamma, alasso = 1, grlasso = 1, 0)
+                     lsp = 1 / gamma, alasso = 1, grlasso = 1, cappedl1 = 1,
+                     0)
+      # a user-supplied function with a kink at zero
+      if (!is.null(fun) && isTRUE(attr(fun, "kink"))) {
+        kink <- lav_penalty_fun_kink(fun, name = sub$type)
+      }
       # the group lasso: the number of the set of each quantity (the
       # parameters, followed by the penalized equalities)
       set_idx <- con_set_idx <- integer(0L)
@@ -851,7 +931,25 @@ lav_penalty_rho <- function(u, type = "ridge", deriv = 0L, fun = NULL,
     a <- abs(u)
     switch(deriv + 1L, log1p(a / gamma), sign(u) / (gamma + a),
            -1 / ((gamma + a) * (gamma + a)))
+  } else if (type == "cappedl1") {
+    # (a second kink at |u| = gamma: see lav_penalty_cap_deriv())
+    a <- abs(u)
+    switch(deriv + 1L, pmin(a, gamma), sign(u) * (a <= gamma),
+           numeric(length(u)))
   }
+}
+
+# the capped L1 penalty: the derivative of rho(u) for the quantities that
+# are (exactly) on the cap (|u| = gamma); out: is the quantity in the outer
+# region (|u| >= gamma, derivative zero), or in the inner region (|u| <=
+# gamma, derivative sign(u)); see kink_loop() in lav_model_est()
+lav_penalty_cap_deriv <- function(du, u, gamma = NA_real_, out = NULL) {
+  if (is.null(out)) {
+    return(du)
+  }
+  cap_idx <- which(abs(abs(u) - gamma) <= 1e-10 * max(1, gamma))
+  du[cap_idx] <- sign(u[cap_idx]) * !out[cap_idx]
+  du
 }
 
 # a user-supplied penalty function: rho(u), and its first and second
@@ -888,6 +986,9 @@ lav_penalty_rho_user <- function(u, fun = NULL, deriv = 0L) {
   if (deriv == 0L) {
     return(eval_fun(u))
   }
+  if (isTRUE(attr(fun, "kink"))) {
+    return(lav_penalty_rho_user_kink(u, eval_fun = eval_fun, deriv = deriv))
+  }
   num_deriv <- function(h) {
     if (deriv == 1L) {
       (-eval_fun(u + 2 * h) + 8 * eval_fun(u + h) -
@@ -903,6 +1004,46 @@ lav_penalty_rho_user <- function(u, fun = NULL, deriv = 0L) {
   bad_idx <- which(!is.finite(out) & is.finite(u) & u != 0)
   if (length(bad_idx) > 0L) {
     out[bad_idx] <- num_deriv(h_0 * abs(u))[bad_idx]
+  }
+  out
+}
+
+# a user-supplied penalty function with a kink at zero: the numerical
+# derivatives; close to zero (|u| < 2h), central differences would use
+# values on the other side of the kink, and one-sided differences are used
+# (away from zero); at zero, the derivatives are zero (see
+# lav_penalty_gradient() for a quantity that has just been released)
+lav_penalty_rho_user_kink <- function(u, eval_fun = NULL, deriv = 1L) {
+  h_0 <- if (deriv == 1L) 1e-04 else 1e-03
+  h_min <- if (deriv == 1L) 1e-03 else 1e-02
+  h <- h_0 * pmax(h_min, abs(u))
+  s <- sign(u)
+  near <- abs(u) < 2.5 * h
+  out <- numeric(length(u))
+  far_idx <- which(!near)
+  if (length(far_idx) > 0L) {
+    u_1 <- u[far_idx]
+    h_1 <- h[far_idx]
+    out[far_idx] <- if (deriv == 1L) {
+      (-eval_fun(u_1 + 2 * h_1) + 8 * eval_fun(u_1 + h_1) -
+        8 * eval_fun(u_1 - h_1) + eval_fun(u_1 - 2 * h_1)) / (12 * h_1)
+    } else {
+      (-eval_fun(u_1 + 2 * h_1) + 16 * eval_fun(u_1 + h_1) -
+        30 * eval_fun(u_1) + 16 * eval_fun(u_1 - h_1) -
+        eval_fun(u_1 - 2 * h_1)) / (12 * h_1 * h_1)
+    }
+  }
+  near_idx <- which(near & s != 0)
+  if (length(near_idx) > 0L) {
+    u_1 <- u[near_idx]
+    h_1 <- h[near_idx] * s[near_idx]
+    out[near_idx] <- if (deriv == 1L) {
+      (-3 * eval_fun(u_1) + 4 * eval_fun(u_1 + h_1) -
+        eval_fun(u_1 + 2 * h_1)) / (2 * h_1)
+    } else {
+      (2 * eval_fun(u_1) - 5 * eval_fun(u_1 + h_1) +
+        4 * eval_fun(u_1 + 2 * h_1) - eval_fun(u_1 + 3 * h_1)) / (h_1 * h_1)
+    }
   }
   out
 }
@@ -991,10 +1132,14 @@ lav_penalty_gradient <- function(lavpenalty = NULL, x = NULL) {
       active <- term$weight > 0
       u <- x[term$idx] - term$target
       dx_term <- numeric(length(u))
-      dx_term[active] <- (term$mult * term$weight *
-        lav_penalty_rho(u, term$type, deriv = 1L, fun = term$fun,
-                        alpha = term$alpha, gamma = term$gamma,
-                        lam = term$lam))[active]
+      rho_1 <- lav_penalty_rho(u, term$type, deriv = 1L, fun = term$fun,
+                               alpha = term$alpha, gamma = term$gamma,
+                               lam = term$lam)
+      if (term$type == "cappedl1") {
+        rho_1 <- lav_penalty_cap_deriv(rho_1, u = u, gamma = term$gamma,
+                                       out = lavpenalty$cap_out[term$idx])
+      }
+      dx_term[active] <- (term$mult * term$weight * rho_1)[active]
       if (isTRUE(term$kink > 0) && !is.null(lavpenalty$sgn)) {
         # a kink at zero: a parameter that is (exactly) at its target is
         # either held (sign 0: no contribution), or it has just been
@@ -1018,10 +1163,15 @@ lav_penalty_gradient <- function(lavpenalty = NULL, x = NULL) {
       active <- term$con_weight > 0
       u <- con_val[term$con_idx] - term$con_target
       du <- numeric(length(u))
-      du[active] <- (term$mult * term$con_weight *
-        lav_penalty_rho(u, term$type, deriv = 1L, fun = term$fun,
-                        alpha = term$alpha, gamma = term$gamma,
-                        lam = term$lam))[active]
+      rho_1 <- lav_penalty_rho(u, term$type, deriv = 1L, fun = term$fun,
+                               alpha = term$alpha, gamma = term$gamma,
+                               lam = term$lam)
+      if (term$type == "cappedl1") {
+        rho_1 <- lav_penalty_cap_deriv(
+          rho_1, u = u, gamma = term$gamma,
+          out = lavpenalty$cap_out_con[term$con_idx])
+      }
+      du[active] <- (term$mult * term$con_weight * rho_1)[active]
       if (isTRUE(term$kink > 0) && !is.null(lavpenalty$sgn_con)) {
         zero_idx <- which(active & abs(u) <= 1e-12)
         du[zero_idx] <- term$mult * term$con_weight[zero_idx] * term$kink *
@@ -1186,7 +1336,7 @@ lav_penalty_has_type <- function(lavpenalty = NULL, type = "alasso") {
 # NULL if there are none
 lav_penalty_kink_info <- function(lavpenalty = NULL) {
   par <- con <- grp <- integer(0L)
-  target <- thr <- wq <- numeric(0L)
+  target <- thr <- wq <- cap <- numeric(0L)
   n_grp <- 0L
   for (term in lavpenalty$terms) {
     if (!isTRUE(term$kink > 0)) {
@@ -1207,10 +1357,13 @@ lav_penalty_kink_info <- function(lavpenalty = NULL) {
       target <- c(target, c(term$target, term$con_target)[keep])
       thr <- c(thr, term$mult * sqrt(set_n[set[keep]]))
       wq <- c(wq, weight[keep])
+      cap <- c(cap, rep(Inf, sum(keep)))
       grp <- c(grp, n_grp + set[keep])
       n_grp <- n_grp + length(set_n)
       next
     }
+    # (the capped L1 penalty: a second kink at |u| = gamma)
+    cap_term <- if (term$type == "cappedl1") term$gamma else Inf
     thr_term <- term$mult * term$weight * term$kink
     keep <- thr_term > 0
     par <- c(par, term$idx[keep])
@@ -1218,6 +1371,7 @@ lav_penalty_kink_info <- function(lavpenalty = NULL) {
     target <- c(target, term$target[keep])
     thr <- c(thr, thr_term[keep])
     wq <- c(wq, rep(1, sum(keep)))
+    cap <- c(cap, rep(cap_term, sum(keep)))
     grp <- c(grp, integer(sum(keep)))
     if (length(term$con_idx) > 0L) {
       thr_term <- term$mult * term$con_weight * term$kink
@@ -1227,6 +1381,7 @@ lav_penalty_kink_info <- function(lavpenalty = NULL) {
       target <- c(target, term$con_target[keep])
       thr <- c(thr, thr_term[keep])
       wq <- c(wq, rep(1, sum(keep)))
+      cap <- c(cap, rep(cap_term, sum(keep)))
       grp <- c(grp, integer(sum(keep)))
     }
   }
@@ -1249,9 +1404,16 @@ lav_penalty_kink_info <- function(lavpenalty = NULL) {
        not be part of another set, or of another lasso-type penalty
        term."))
   }
+  if (any(is.finite(cap)) &&
+      any(duplicated(id) & (is.finite(cap) | is.finite(cap[first][pos])))) {
+    lav_msg_stop(gettext(
+      "a parameter (or a penalized equality) with a capped L1 penalty can
+       not be part of another lasso-type penalty term."))
+  }
   par <- par[first]
   con <- con[first]
   target <- target[first]
+  cap <- cap[first]
   thr <- as.numeric(tapply(thr, pos, sum))
   wq <- wq[first]
   grp <- grp[first]
@@ -1275,7 +1437,7 @@ lav_penalty_kink_info <- function(lavpenalty = NULL) {
     const[!is_par] <- con_0 - target[!is_par]
   }
   list(par = par, con = con, target = target, thr = thr, jac = jac,
-       const = const, grp = grp, wq = wq)
+       const = const, grp = grp, wq = wq, cap = cap)
 }
 
 # the coordinates of the optimizer: every penalized quantity with a kink

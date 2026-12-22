@@ -568,7 +568,8 @@ Estimation options:
       selected parameters and their target values), \code{"lasso"} (the
       sum of the absolute differences), \code{"enet"} (the elastic net: a
       mixture of lasso and ridge; see below), \code{"scad"}, \code{"mcp"},
-      \code{"lsp"}, \code{"alasso"} (the adaptive lasso) or
+      \code{"lsp"}, \code{"cappedl1"}, \code{"alasso"} (the adaptive
+      lasso) or
       \code{"grlasso"} (the group lasso; see below), or the name of a
       user-supplied penalty function (see below);
       \code{par}: the parameters that are penalized: one or more keywords
@@ -594,7 +595,8 @@ Estimation options:
       and \code{alpha = 0} is ridge;
       \code{gamma}: only for \code{type = "scad"} (larger than 2; default
       3.7), \code{"mcp"} (larger than 1; default 3) and \code{"lsp"}
-      (positive; default 1): the shape parameter (see below);
+      (positive; default 1): the shape parameter (see below); for
+      \code{type = "cappedl1"}: the cap (positive; no default);
       \code{power} and \code{init_lambda}: only for
       \code{type = "alasso"} (see below);
       \code{set}: only for \code{type = "grlasso"} (see below).
@@ -682,7 +684,23 @@ Estimation options:
       the penalized quantities are held first, and if \code{start} is a
       fitted object, the optimizer starts from its estimates
       (\code{lavPenaltyPath()} uses the solution for the previous value of
-      lambda). The adaptive lasso (\code{type = "alasso"}) is the lasso,
+      lambda). The capped L1 penalty (\code{type = "cappedl1"}) is the
+      lasso, but the penalty for a single quantity is not larger than the
+      cap: \eqn{\lambda \min(|u|, \gamma)}, where the cap is the
+      \code{gamma} element (which must be provided; it is on the scale of
+      the penalized quantities, and it is not divided by the sample
+      size), as in \code{penalty = list(type = "cappedl1",
+      par = "regressions", lambda = 0.1, gamma = 0.5)}. A quantity that is
+      larger than the cap (in absolute value) is not shrunken at all. The
+      penalty is not differentiable at the cap either: a quantity that is
+      not held is kept either below or above the cap (using bounds), and
+      it moves to the other side if it ends on the cap. This penalty is
+      far from convex: the solution for a cold start (all quantities held
+      first) is often different from the solution that is found if the
+      optimizer starts from the unpenalized estimates (\code{start} is a
+      fitted object), and a quantity can not be part of a capped L1 term
+      and another term of these types. The adaptive lasso
+      (\code{type = "alasso"}) is the lasso,
       where the weight of each penalized quantity is divided by the
       absolute value of this quantity for an initial set of estimates,
       raised to the power \code{power} (default 1): quantities that are
@@ -742,7 +760,21 @@ Estimation options:
       \code{pen_se = "sandwich"} or \code{"bread"}; functions that are not
       differentiable (like the absolute value, for a lasso penalty) should
       be replaced by a smooth approximation, and the estimates of the
-      penalized parameters are never exactly zero. By default, the
+      penalized parameters are never exactly zero. The exception is a
+      function with a kink at zero (like the absolute value), which is
+      declared by providing a list with the elements \code{fun} and
+      \code{kink} instead of the function: \code{pen_fun = list(myabs =
+      list(fun = function(u) abs(u), kink = TRUE))}. Such a function is
+      handled like the lasso-type penalties above: the estimates of the
+      penalized parameters can be exactly zero (and penalized equalities,
+      if they are linear in the parameters, can hold exactly), with the
+      same consequences for the standard errors and the degrees of
+      freedom, and with the same restrictions; \code{lavPenaltyPath()}
+      provides a default sequence of lambda values, and a refit. The kink
+      must be symmetric (the slope just above zero is positive, and it is
+      minus the slope just below zero; the slopes are determined
+      numerically), the function must be finite at zero, and it should be
+      smooth everywhere else. By default, the
       derivatives are computed numerically. To provide them, add a second
       argument \code{deriv} to the function, which then returns the value
       (\code{deriv = 0}), the first derivative (\code{deriv = 1}) or the
