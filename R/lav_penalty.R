@@ -16,6 +16,16 @@
 #                   penalty: the estimates of the variances can not be zero
 #                   (or negative)
 #
+# and two shapes that are not differentiable at zero (a 'kink'):
+#
+#   type = "lasso": rho(u) = |u|
+#   type = "enet":  rho(u) = alpha * |u| + (1 - alpha) * u^2  (elastic net;
+#                   alpha = 1 is the lasso, alpha = 0 is ridge)
+#
+# for these two types, the penalized parameters can be exactly equal to
+# their target (zero): they are 'held'; see the section 'penalties with a
+# kink' below, and lav_model_est() for the algorithm
+#
 # In addition, the user can supply the shape as an R function of u (see
 # lav_penalty_fun_check() and lav_penalty_rho_user()):
 #
@@ -46,12 +56,18 @@
 
 # the (canonical) names of the elements of a single penalty term
 lav_penalty_term_names <- function() {
-  c("type", "par", "group", "lambda", "n_scaled", "weight", "target")
+  c("type", "par", "group", "lambda", "n_scaled", "weight", "target",
+    "alpha")
 }
 
 # the available (built-in) types
 lav_penalty_types <- function() {
-  c("ridge", "log")
+  c("ridge", "log", "lasso", "enet")
+}
+
+# the types with a kink at zero (not differentiable)
+lav_penalty_types_kink <- function() {
+  c("lasso", "enet")
 }
 
 # is this a valid name for a type? (a built-in type, or the name of a
@@ -303,6 +319,17 @@ lav_penalty_check <- function(penalty = NULL, pen_fun = NULL) {
         any(term$target != 0)) {
       lav_msg_stop(gettextf(
         "penalty term %s: a target is not available for type = \"log\".", k))
+    }
+
+    # alpha (only used for type = "enet")
+    if (is.null(term$alpha)) {
+      term$alpha <- 0.5
+    }
+    if (!is.numeric(term$alpha) || length(term$alpha) != 1L ||
+        !is.finite(term$alpha) || term$alpha < 0 || term$alpha > 1) {
+      lav_msg_stop(gettextf(
+        "penalty term %s: alpha must be a single number between 0 and 1.",
+        k))
     }
 
     penalty[[k]] <- term[lav_penalty_term_names()]
@@ -571,8 +598,17 @@ lav_penalty_setup <- function(lavmodel = NULL, lavpartable = NULL,
       if (n_scaled) {
         mult <- mult / ntotal
       }
+      # a kink at zero: kink is the right derivative of rho(u) at zero
+      alpha <- if (is.null(term$alpha)) 0.5 else term$alpha
+      kink <- switch(sub$type, lasso = 1, enet = alpha, 0)
+      if (kink > 0 && length(sub$con_idx) > 0L && is.null(con_jac)) {
+        lav_msg_stop(gettextf(
+          "a penalty of type %s is only available for penalized equalities
+           (the =p= operator) that are linear in the parameters.",
+          dQuote(sub$type)))
+      }
       terms[[length(terms) + 1L]] <- list(
-        type = sub$type, fun = fun,
+        type = sub$type, fun = fun, alpha = alpha, kink = kink,
         idx = free_idx, weight = weight, target = target,
         lambda = lambda, n_scaled = n_scaled, mult = mult,
         group = term$group,
@@ -591,13 +627,25 @@ lav_penalty_setup <- function(lavmodel = NULL, lavpartable = NULL,
 # the shapes: rho(u), and its first and second derivative
 #
 # fun: a user-supplied penalty function (the type is then ignored)
-lav_penalty_rho <- function(u, type = "ridge", deriv = 0L, fun = NULL) {
+#
+# lasso and enet: not differentiable at zero; the 'derivative' at zero is
+# the one of the smooth part only (zero for the lasso); see
+# lav_penalty_gradient() for the sign that is used at zero
+lav_penalty_rho <- function(u, type = "ridge", deriv = 0L, fun = NULL,
+                            alpha = 0.5) {
   if (!is.null(fun)) {
     lav_penalty_rho_user(u, fun = fun, deriv = deriv)
   } else if (type == "ridge") {
     switch(deriv + 1L, u * u, 2 * u, rep(2, length(u)))
   } else if (type == "log") {
     switch(deriv + 1L, -log(u), -1 / u, 1 / (u * u))
+  } else if (type == "lasso") {
+    switch(deriv + 1L, abs(u), sign(u), numeric(length(u)))
+  } else if (type == "enet") {
+    switch(deriv + 1L,
+      alpha * abs(u) + (1 - alpha) * u * u,
+      alpha * sign(u) + 2 * (1 - alpha) * u,
+      rep(2 * (1 - alpha), length(u)))
   }
 }
 
@@ -688,7 +736,8 @@ lav_penalty_value <- function(lavpenalty = NULL, x = NULL, by_term = FALSE) {
     if (term$type == "log" && (anyNA(u[active]) || any(u[active] <= 0))) {
       out[k] <- Inf
     } else {
-      val <- (weight * lav_penalty_rho(u, term$type, fun = term$fun))[active]
+      val <- (weight * lav_penalty_rho(u, term$type, fun = term$fun,
+                                       alpha = term$alpha))[active]
       # (a user-supplied function: u is outside the domain of the function)
       out[k] <- if (all(is.finite(val))) term$mult * sum(val) else Inf
     }
@@ -710,7 +759,16 @@ lav_penalty_gradient <- function(lavpenalty = NULL, x = NULL) {
       u <- x[term$idx] - term$target
       dx_term <- numeric(length(u))
       dx_term[active] <- (term$mult * term$weight *
-        lav_penalty_rho(u, term$type, deriv = 1L, fun = term$fun))[active]
+        lav_penalty_rho(u, term$type, deriv = 1L, fun = term$fun,
+                        alpha = term$alpha))[active]
+      if (isTRUE(term$kink > 0) && !is.null(lavpenalty$sgn)) {
+        # a kink at zero: a parameter that is (exactly) at its target is
+        # either held (sign 0: no contribution), or it has just been
+        # released (sign -1/+1): use the derivative on that side
+        zero_idx <- which(active & abs(u) <= 1e-12)
+        dx_term[zero_idx] <- term$mult * term$weight[zero_idx] * term$kink *
+          lavpenalty$sgn[term$idx[zero_idx]]
+      }
       if (!is.null(term$fun)) {
         # (outside the domain of the function: the value is Inf)
         dx_term[!is.finite(dx_term)] <- 0
@@ -727,7 +785,13 @@ lav_penalty_gradient <- function(lavpenalty = NULL, x = NULL) {
       u <- con_val[term$con_idx] - term$con_target
       du <- numeric(length(u))
       du[active] <- (term$mult * term$con_weight *
-        lav_penalty_rho(u, term$type, deriv = 1L, fun = term$fun))[active]
+        lav_penalty_rho(u, term$type, deriv = 1L, fun = term$fun,
+                        alpha = term$alpha))[active]
+      if (isTRUE(term$kink > 0) && !is.null(lavpenalty$sgn_con)) {
+        zero_idx <- which(active & abs(u) <= 1e-12)
+        du[zero_idx] <- term$mult * term$con_weight[zero_idx] * term$kink *
+          lavpenalty$sgn_con[term$con_idx[zero_idx]]
+      }
       if (!is.null(term$fun)) {
         du[!is.finite(du)] <- 0
       }
@@ -750,7 +814,8 @@ lav_penalty_hessian <- function(lavpenalty = NULL, x = NULL) {
       u <- x[term$idx] - term$target
       hx_term <- numeric(length(u))
       hx_term[active] <- (term$mult * term$weight *
-        lav_penalty_rho(u, term$type, deriv = 2L, fun = term$fun))[active]
+        lav_penalty_rho(u, term$type, deriv = 2L, fun = term$fun,
+                        alpha = term$alpha))[active]
       d_idx <- cbind(term$idx, term$idx)
       hx[d_idx] <- hx[d_idx] + hx_term
     }
@@ -763,12 +828,250 @@ lav_penalty_hessian <- function(lavpenalty = NULL, x = NULL) {
       u <- con_val[term$con_idx] - term$con_target
       d2u <- numeric(length(u))
       d2u[active] <- (term$mult * term$con_weight *
-        lav_penalty_rho(u, term$type, deriv = 2L, fun = term$fun))[active]
+        lav_penalty_rho(u, term$type, deriv = 2L, fun = term$fun,
+                        alpha = term$alpha))[active]
       jac <- con_jac[term$con_idx, , drop = FALSE]
       hx <- hx + crossprod(jac, d2u * jac)
     }
   }
   hx
+}
+
+# ---------------------------------------------------------------------------
+# penalties with a kink at zero (lasso, enet)
+#
+# the penalized objective function is not differentiable where a penalized
+# parameter equals its target; in lav_model_est(), these parameters are
+# either 'held' (fixed at their target, using lower = upper bounds), or
+# 'released' with a sign (a one-sided bound keeps them on that side of the
+# target, where the penalty is smooth); the optimizer solves this smooth
+# problem, and then
+#  - a released parameter that ends on its bound is held, and
+#  - a held parameter is released if the first-order condition
+#        |gradient of the smooth part| <= mult * weight * kink
+#    does not hold; its sign is the opposite of the sign of the gradient
+# until nothing changes
+#
+# the same is done for the penalized equalities that are linear in the
+# parameters (the penalized quantity is lhs - rhs - target), and for models
+# with linear equality constraints; the optimizer then uses a vector where
+# every penalized quantity is a single element (lav_penalty_kink_coord())
+# ---------------------------------------------------------------------------
+
+# the penalized quantities with a kink (u = a parameter minus its target, or
+# lhs - rhs - target for a penalized equality); they are linear functions
+# of the vector of free parameters: u = jac %*% x + const
+#   - par: the position in the vector of free parameters (NA: an equality)
+#   - con: the number of the penalized equality (NA: a parameter)
+#   - target, thr (the threshold: mult * weight * kink, summed over the
+#     terms), jac, const
+# NULL if there are none
+lav_penalty_kink_info <- function(lavpenalty = NULL) {
+  par <- con <- integer(0L)
+  target <- thr <- numeric(0L)
+  for (term in lavpenalty$terms) {
+    if (!isTRUE(term$kink > 0)) {
+      next
+    }
+    thr_term <- term$mult * term$weight * term$kink
+    keep <- thr_term > 0
+    par <- c(par, term$idx[keep])
+    con <- c(con, rep(NA_integer_, sum(keep)))
+    target <- c(target, term$target[keep])
+    thr <- c(thr, thr_term[keep])
+    if (length(term$con_idx) > 0L) {
+      thr_term <- term$mult * term$con_weight * term$kink
+      keep <- thr_term > 0
+      par <- c(par, rep(NA_integer_, sum(keep)))
+      con <- c(con, term$con_idx[keep])
+      target <- c(target, term$con_target[keep])
+      thr <- c(thr, thr_term[keep])
+    }
+  }
+  if (length(thr) == 0L) {
+    return(NULL)
+  }
+  id <- ifelse(is.na(par), -con, par)
+  first <- !duplicated(id)
+  pos <- match(id, id[first])
+  if (any(target != target[first][pos])) {
+    lav_msg_stop(gettext(
+      "a parameter (or a penalized equality) that is selected by two (or
+       more) lasso or enet penalty terms must have the same target in all
+       these terms."))
+  }
+  par <- par[first]
+  con <- con[first]
+  target <- target[first]
+  thr <- as.numeric(tapply(thr, pos, sum))
+  npar <- lavpenalty$npar
+  jac <- matrix(0, length(par), npar)
+  const <- -target
+  is_par <- !is.na(par)
+  jac[cbind(which(is_par), par[is_par])] <- 1
+  if (any(!is_par)) {
+    if (is.null(lavpenalty$con_jac)) {
+      lav_msg_stop(gettext(
+        "lasso (and enet) penalty terms are only available for penalized
+         equalities (the =p= operator) that are linear in the
+         parameters."))
+    }
+    con_jac <- lavpenalty$con_jac[con[!is_par], , drop = FALSE]
+    x_0 <- seq_len(npar) / (npar + 1)
+    con_0 <- lavpenalty$con_fun(x_0)[con[!is_par]] -
+      as.numeric(con_jac %*% x_0)
+    jac[!is_par, ] <- con_jac
+    const[!is_par] <- con_0 - target[!is_par]
+  }
+  list(par = par, con = con, target = target, thr = thr, jac = jac,
+       const = const)
+}
+
+# the coordinates of the optimizer: every penalized quantity with a kink
+# must be an element of the vector that is seen by the optimizer
+#
+# the usual vector is p, with x = k %*% p + k0 (x: the free parameters; k
+# is the identity matrix if there are no (general) linear equality
+# constraints), and the penalized quantities are u = b %*% p + b0, with
+# b = jac %*% k
+#   - 'direct': u is a single element of p (minus its target), and this
+#     element is not involved in any other penalized quantity: nothing to do
+#   - otherwise ('mixed'): let J be the elements of p that are involved in
+#     the mixed quantities; these elements are replaced by z = (u, v), where
+#     v = c %*% p[J], and the rows of c are a basis for the null space of
+#     b[, J]; this needs the rows of b to be linearly independent
+# the result: zidx (the positions of the quantities in the new vector), and
+# (if there are mixed quantities) the new k and k0 (x = k %*% z + k0), and
+# kinv (z = kinv %*% (x - k0))
+lav_penalty_kink_coord <- function(kink = NULL, k = NULL, k0 = NULL) {
+  npar <- ncol(kink$jac)
+  if (is.null(k) || ncol(k) == 0L) {
+    k <- diag(npar)
+    k0 <- numeric(npar)
+  }
+  k <- unclass(as.matrix(k))
+  k0 <- as.numeric(k0)
+  b <- kink$jac %*% k
+  b0 <- as.numeric(kink$jac %*% k0) + kink$const
+  nq <- nrow(b)
+  nz <- abs(b) > 1e-10 * max(abs(b))
+  direct <- logical(nq)
+  zidx <- integer(nq)
+  n_col <- colSums(nz)
+  for (i in seq_len(nq)) {
+    j <- which(nz[i, ])
+    if (length(j) == 1L && n_col[j] == 1L && b[i, j] == 1 &&
+        !is.na(kink$par[i])) {
+      direct[i] <- TRUE
+      zidx[i] <- j
+    }
+  }
+  if (all(direct)) {
+    return(list(zidx = zidx, direct = direct, mix = FALSE,
+                mix_idx = integer(0L)))
+  }
+  mix_idx <- which(colSums(nz[!direct, , drop = FALSE]) > 0)
+  n_mix <- sum(!direct)
+  b_mix <- b[!direct, mix_idx, drop = FALSE]
+  b_qr <- qr(t(b_mix))
+  if (b_qr$rank < n_mix) {
+    lav_msg_stop(gettext(
+      "the parameters and the penalized equalities with a lasso (or enet)
+       penalty are not linearly independent (taking the equality
+       constraints into account): one of them is implied by the others
+       (for example, a =p= b, b =p= c and a =p= c), or it is fixed by the
+       equality constraints."))
+  }
+  c_mix <- t(qr.Q(b_qr, complete = TRUE)[, n_mix +
+    seq_len(length(mix_idx) - n_mix), drop = FALSE])
+  m <- diag(ncol(k))
+  m[mix_idx, mix_idx] <- rbind(b_mix, c_mix)
+  z0 <- numeric(ncol(k))
+  z0[mix_idx[seq_len(n_mix)]] <- b0[!direct]
+  zidx[!direct] <- mix_idx[seq_len(n_mix)]
+  k_new <- k %*% solve(m)
+  list(zidx = zidx, direct = direct, mix = TRUE, mix_idx = mix_idx,
+       k = k_new, k0 = k0 - as.numeric(k_new %*% z0), kinv = m %*% t(k))
+}
+
+# lasso/enet: is the algorithm available for this model/these options?
+#
+# if lavpenalty (and lavpartable) is provided, the coordinates are checked
+# too: the penalized quantities must be linearly independent, and the
+# parameters that are involved in a transformation can not have bounds
+lav_penalty_kink_check <- function(lavmodel = NULL, lavoptions = NULL,
+                                   lavpenalty = NULL, lavpartable = NULL) {
+  if (length(lavmodel@ceq.nonlinear.idx) > 0L ||
+      (length(lavmodel@ceq.linear.idx) > 0L && !lavmodel@eq.constraints &&
+       !lavmodel@ceq.simple.only) ||
+      !(lavmodel@cin.simple.only ||
+        (length(lavmodel@cin.linear.idx) == 0L &&
+         length(lavmodel@cin.nonlinear.idx) == 0L))) {
+    lav_msg_stop(gettext(
+      "lasso (and enet) penalty terms are not (yet) available for models
+       with nonlinear equality constraints or (general) inequality
+       constraints, or for models that combine linear equality constraints
+       with bounds."))
+  }
+  if (!is.null(lavoptions$optim.method) &&
+      !toupper(lavoptions$optim.method) %in% c("NLMINB", "NLMINB1")) {
+    lav_msg_stop(gettext(
+      "lasso (and enet) penalty terms need optim_method = \"nlminb\"."))
+  }
+  if (!(is.null(lavoptions$optim.gradient) ||
+        isTRUE(lavoptions$optim.gradient) ||
+        (is.character(lavoptions$optim.gradient) &&
+         lavoptions$optim.gradient %in% c("analytic", "analytical")))) {
+    lav_msg_stop(gettext(
+      "lasso (and enet) penalty terms need the analytic gradient."))
+  }
+  if (is.null(lavpenalty)) {
+    return(invisible(NULL))
+  }
+  kink <- lav_penalty_kink_info(lavpenalty)
+  if (is.null(kink)) {
+    return(invisible(NULL))
+  }
+  eq_flag <- lavmodel@eq.constraints
+  kink_coord <- lav_penalty_kink_coord(
+    kink,
+    k = if (eq_flag) lavmodel@eq.constraints.K else NULL,
+    k0 = if (eq_flag) lavmodel@eq.constraints.k0 else NULL
+  )
+  if (kink_coord$mix && !eq_flag && !is.null(lavpartable)) {
+    rows <- match(kink_coord$mix_idx, lavpartable$free)
+    if ((!is.null(lavpartable$lower) &&
+         any(is.finite(lavpartable$lower[rows]))) ||
+        (!is.null(lavpartable$upper) &&
+         any(is.finite(lavpartable$upper[rows])))) {
+      lav_msg_stop(gettext(
+        "a parameter that is involved in a penalized equality with a lasso
+         (or enet) penalty can not have (finite) bounds."))
+    }
+  }
+  invisible(NULL)
+}
+
+# the rows of the constraint jacobian for the penalized quantities that are
+# held (jac: one row per quantity, one column per free parameter), in the
+# space of the information matrix (see lav_penalty_hessian_unco())
+lav_penalty_held_jac <- function(jac = NULL, lavmodel = NULL,
+                                 lavpartable = NULL) {
+  if (!lavmodel@ceq.simple.only) {
+    return(jac)
+  }
+  unco_id <- lavpartable$free[lavpartable$free > 0L]
+  out <- matrix(0, nrow(jac), length(unco_id))
+  first <- match(seq_len(ncol(jac)), unco_id)
+  out[, first] <- jac
+  out
+}
+
+# the number of penalized quantities that are held (parameters at their
+# target, penalized equalities that hold); they are treated as fixed
+# parameters/equality constraints: degrees of freedom, number of parameters
+lav_penalty_nheld <- function(lavmodel = NULL) {
+  length(attr(lavmodel@con.jac, "pen.idx"))
 }
 
 # the hessian of the penalty, with the dimensions of the (unit) information
@@ -1024,7 +1327,8 @@ lav_penalty_mod_expand <- function(mod_text = "", n = 1L, par_name = "") {
   if (!ok) {
     lav_msg_stop(gettextf(
       "invalid pen() modifier for %1$s: pen(%2$s); type must be \"ridge\",
-       \"log\" or the name of a user-supplied penalty function, weight a
+       \"log\", \"lasso\", \"enet\" or the name of a user-supplied penalty
+       function, weight a
        non-negative number, target a number, and group a name; in a
        multiple group analysis, use c() to specify a value per group.",
       par_name, mod_text))

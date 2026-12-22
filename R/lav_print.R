@@ -1134,16 +1134,37 @@ lav_summary_print <- function(x, ..., nd = 3L) {
           if (isTRUE(term$user)) paste0(term$type, " (user)")
           else lav_print_capitalize(term$type),
           format(term$lambda, digits = 4L))
+        if (!is.null(term$alpha)) {
+          c1 <- c(c1, paste(prefix, "alpha"))
+          c2 <- c(c2, format(term$alpha, digits = 4L))
+        }
         ncon <- if (is.null(term$ncon)) 0L else term$ncon
         if (term$npar > 0L || ncon == 0L) {
           c1 <- c(c1, if (nterms > 1L) paste(prefix, "number of parameters")
                       else "Number of penalized parameters")
           c2 <- c(c2, term$npar)
         }
+        if (!is.null(term$nheld) && term$npar > 0L) {
+          where <- if (isFALSE(term$target_zero)) "at target" else "at zero"
+          c1 <- c(c1, if (nterms > 1L) {
+            paste(prefix, "number held", where)
+          } else {
+            paste("Number of parameters held", where)
+          })
+          c2 <- c(c2, term$nheld)
+        }
         if (ncon > 0L) {
           c1 <- c(c1, if (nterms > 1L) paste(prefix, "number of equalities")
                       else "Number of penalized equalities")
           c2 <- c(c2, ncon)
+        }
+        if (!is.null(term$nheld_con)) {
+          c1 <- c(c1, if (nterms > 1L) {
+            paste(prefix, "number of equalities held")
+          } else {
+            "Number of equalities held"
+          })
+          c2 <- c(c2, term$nheld_con)
         }
       }
     }

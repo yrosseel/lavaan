@@ -205,13 +205,72 @@ lav_model_est <- function(lavmodel = NULL,
     parscale <- lav_model_pd_parscale(parscale, pd = pd)
   }
 
-  # 2. pack (apply equality constraints)
-  if (lavmodel@eq.constraints && ncol(lavmodel@eq.constraints.K) > 0L) {
-    x_pack <- as.numeric((x_unpack - lavmodel@eq.constraints.k0) %*%
-      lavmodel@eq.constraints.K)
-  } else {
-    x_pack <- x_unpack
+  # penalty terms? (new in 0.7-4); they are added to the objective function
+  # (and its gradient) in the metric of the model: after unscaling,
+  # unpacking and the pd_lv back-transformation; see lav_penalty.R
+  lavpenalty <- lav_penalty_setup(
+    lavmodel = lavmodel, lavpartable = lavpartable,
+    lavsamplestats = lavsamplestats, lavoptions = lavoptions
+  )
+  pen_flag <- !is.null(lavpenalty)
+
+  # penalty terms with a kink at zero (lasso, enet): the penalized
+  # quantities (parameters minus their target, or the differences between
+  # the two sides of the penalized equalities) are either held at zero
+  # (lower = upper), or released on one side of zero (a one-sided bound);
+  # see kink_loop() below; to do this, every penalized quantity must be an
+  # element of the vector that is seen by the optimizer: if this is not the
+  # case (penalized equalities, or linear equality constraints), we use
+  # another basis for the (packed) parameter space, where the penalized
+  # quantities are the first elements: this replaces eq.constraints.K and
+  # eq.constraints.k0 (in this function only); see lav_penalty_kink_coord()
+  kink <- NULL
+  if (pen_flag) {
+    kink <- lav_penalty_kink_info(lavpenalty)
   }
+  kink_none <- !is.null(lavoptions$optim.method) &&
+    toupper(lavoptions$optim.method) == "NONE"
+  kink_flag <- !is.null(kink) && !kink_none
+  kink_mix <- FALSE
+  eq_orig <- lavmodel@eq.constraints
+  eq_kinv <- NULL
+  if (kink_flag) {
+    lav_penalty_kink_check(lavmodel = lavmodel, lavoptions = lavoptions)
+    if (pd_flag && any(kink$jac[, pd$x_idx] != 0)) {
+      lav_msg_stop(gettext(
+        "lasso (and enet) penalty terms are not available for the
+         (co)variances of the latent variables if pd_lv = TRUE."))
+    }
+    kink_coord <- lav_penalty_kink_coord(
+      kink,
+      k = if (eq_orig) lavmodel@eq.constraints.K else NULL,
+      k0 = if (eq_orig) lavmodel@eq.constraints.k0 else NULL
+    )
+    kink$zidx <- kink_coord$zidx
+    kink$direct <- kink_coord$direct
+    kink$mix_idx <- kink_coord$mix_idx
+    if (kink_coord$mix) {
+      kink_mix <- TRUE
+      eq_kinv <- kink_coord$kinv
+      lavmodel@eq.constraints <- TRUE
+      lavmodel@eq.constraints.K <- kink_coord$k
+      lavmodel@eq.constraints.k0 <- kink_coord$k0
+    }
+  }
+
+  # 2. pack (apply equality constraints)
+  eq_pack <- function(x) {
+    if (kink_mix) {
+      as.numeric(eq_kinv %*% (x - lavmodel@eq.constraints.k0))
+    } else if (lavmodel@eq.constraints &&
+               ncol(lavmodel@eq.constraints.K) > 0L) {
+      as.numeric((x - lavmodel@eq.constraints.k0) %*%
+        lavmodel@eq.constraints.K)
+    } else {
+      x
+    }
+  }
+  x_pack <- eq_pack(x_unpack)
 
   # 3. scale (in the packed metric)
   scale <- lav_model_est_parscale_pack(
@@ -236,7 +295,7 @@ lav_model_est <- function(lavmodel = NULL,
       free_idx <- which(lavpartable$free > 0L &
         !duplicated(lavpartable$free))
       lower <- lavpartable$lower[free_idx]
-    } else if (lavmodel@eq.constraints) {
+    } else if (eq_orig) {
       # bounds have no effect any longer....
       # 0.6-19 -> we switch to constrained estimation
       #lav_msg_warn(gettext(
@@ -254,7 +313,7 @@ lav_model_est <- function(lavmodel = NULL,
       free_idx <- which(lavpartable$free > 0L &
         !duplicated(lavpartable$free))
       upper <- lavpartable$upper[free_idx]
-    } else if (lavmodel@eq.constraints) {
+    } else if (eq_orig) {
       # bounds have no effect any longer....
       if (is.null(lavpartable$lower)) {
         # bounds have no effect any longer....
@@ -317,14 +376,54 @@ lav_model_est <- function(lavmodel = NULL,
   # replaced by this large finite value (see the L-BFGS-B branch below)
   fx_cap <- 1e20
 
-  # penalty terms? (new in 0.7-4); they are added to the objective function
-  # (and its gradient) in the metric of the model: after unscaling,
-  # unpacking and the pd_lv back-transformation; see lav_penalty.R
-  lavpenalty <- lav_penalty_setup(
-    lavmodel = lavmodel, lavpartable = lavpartable,
-    lavsamplestats = lavsamplestats, lavoptions = lavoptions
-  )
-  pen_flag <- !is.null(lavpenalty)
+  # penalty terms with a kink at zero (lasso, enet): the starting state
+  if (kink_flag) {
+    lower <- rep(lower, length.out = length(start_x))
+    upper <- rep(upper, length.out = length(start_x))
+    if (kink_mix && any(is.finite(lower[kink$mix_idx]) |
+                        is.finite(upper[kink$mix_idx]))) {
+      lav_msg_stop(gettext(
+        "a parameter that is involved in a penalized equality with a lasso
+         (or enet) penalty can not have (finite) bounds."))
+    }
+    # the position of the penalized quantities in the vector of the
+    # optimizer, and the value where they are held
+    kink$target_x <- ifelse(kink$direct, kink$target, 0) * scale[kink$zidx]
+    kink$lower0 <- lower[kink$zidx]
+    kink$upper0 <- upper[kink$zidx]
+    if (any(kink$target_x < kink$lower0 | kink$target_x > kink$upper0)) {
+      lav_msg_stop(gettext(
+        "the target of a parameter with a lasso (or enet) penalty is outside
+         the bounds of this parameter."))
+    }
+    # (declared) sign: 0 = held, -1/+1 = released on this side of zero
+    #
+    # if the starting values are estimates (a warm start: start = a fitted
+    # object, or lavPenaltyPath()), the quantities that are zero are held,
+    # and the others are released; otherwise they are all held first (the
+    # restricted model)
+    u_start <- start_x[kink$zidx] - kink$target_x
+    u_start[abs(u_start) <= 1e-10 * scale[kink$zidx]] <- 0
+    kink$sgn <- sign(u_start)
+    if (is.character(lavoptions$start) && !isTRUE(lavoptions$.pen_warm)) {
+      kink$sgn <- numeric(length(kink$zidx))
+    }
+    start_x[kink$zidx[kink$sgn == 0]] <- kink$target_x[kink$sgn == 0]
+    lavpenalty$sgn <- numeric(lavpenalty$npar)
+    lavpenalty$sgn_con <- numeric(max(c(0L, kink$con), na.rm = TRUE))
+  }
+  # set the bounds for the current state
+  kink_bounds <- function() {
+    lower[kink$zidx] <<- ifelse(kink$sgn >= 0, kink$target_x, kink$lower0)
+    upper[kink$zidx] <<- ifelse(kink$sgn <= 0, kink$target_x, kink$upper0)
+    is_par <- !is.na(kink$par)
+    lavpenalty$sgn[kink$par[is_par]] <<- kink$sgn[is_par]
+    lavpenalty$sgn_con[kink$con[!is_par]] <<- kink$sgn[!is_par]
+    invisible(NULL)
+  }
+  if (kink_flag) {
+    kink_bounds()
+  }
 
   # function to be minimized
   # penalty = FALSE: do not add the penalty terms (if any)
@@ -567,11 +666,7 @@ lav_model_est <- function(lavmodel = NULL,
     # original metric -> optimizer metric
     to_optim <- function(x) {
       x <- lav_model_pd_to_cholesky(x, pd = pd)
-      if (lavmodel@eq.constraints && ncol(lavmodel@eq.constraints.K) > 0L) {
-        x <- as.numeric((x - lavmodel@eq.constraints.k0) %*%
-          lavmodel@eq.constraints.K)
-      }
-      x * scale
+      eq_pack(x) * scale
     }
     fn <- function(x) {
       out <- as.numeric(objective_function(to_optim(x)))
@@ -672,6 +767,83 @@ lav_model_est <- function(lavmodel = NULL,
       }
     }
     optim_out$pd_iterations <- extra
+    optim_out
+  }
+
+  # penalty terms with a kink at zero (lasso, enet): when the optimizer has
+  # stopped, update the state of the penalized parameters:
+  #   - a released parameter that is on its bound (the target) is held;
+  #   - a held parameter is released if the first-order condition does not
+  #     hold: |gradient| > threshold (the gradient is the one of the smooth
+  #     part of the objective function, in the metric of the model); the
+  #     parameter moves in the direction where the objective decreases;
+  #   - if nothing changes: the released parameters that are almost at
+  #     their target are held (once): the optimizer stops when the changes
+  #     are small, and may stop just before a parameter reaches its bound;
+  #     if such a parameter should not be held, it is released again in the
+  #     next round (but only if the violation is not marginal)
+  # and start the optimizer again, until nothing changes
+  #
+  #   - optim_out: the output of nlminb()
+  #   - rerun:     function(start), runs the optimizer again (with the
+  #                current values of lower and upper)
+  #
+  # returns the (last) output of the optimizer, with an extra element
+  # kink_iterations: the number of iterations of the extra runs
+  kink_loop <- function(optim_out, rerun = NULL, max_rounds = 200L) {
+    extra <- 0L
+    kink_round <- 0L
+    idx <- kink$zidx
+    pruned <- logical(length(idx))
+    tol_rel <- 1e-07
+    tol_abs <- 1e-07
+    tol_prune <- 1e-04
+    while (optim_out$convergence == 0L) {
+      kink_round <- kink_round + 1L
+      x <- optim_out$par
+      u <- x[idx] - kink$target_x
+      sgn <- kink$sgn
+      # released, but on the bound: hold
+      hit <- sgn != 0 & u * sgn <= 0
+      sgn[hit] <- 0
+      kink$sgn <<- sgn
+      kink_bounds()
+      # held: first-order condition?
+      dx <- gradient_function(x)[idx] * scale[idx]
+      slack <- abs(dx) - kink$thr
+      viol <- sgn == 0 & slack > tol_rel * kink$thr + tol_abs
+      tiny <- logical(length(idx))
+      if (any(viol)) {
+        sgn[viol] <- -sign(dx[viol])
+      } else {
+        tiny <- sgn != 0 & !pruned & abs(u) < tol_prune * scale[idx]
+        if (!any(tiny)) {
+          break
+        }
+        sgn[tiny] <- 0
+        pruned[tiny] <- TRUE
+        x[idx[tiny]] <- kink$target_x[tiny]
+      }
+      if (verbose) {
+        cat("  lasso/enet round ", kink_round, ": held ", sum(hit),
+            ", released ", sum(viol), ", almost at target (held) ",
+            sum(tiny), "; restarting the optimizer:\n", sep = "")
+      }
+      kink$sgn <<- sgn
+      kink_bounds()
+      if (kink_round > max_rounds) {
+        optim_out$convergence <- 1L
+        optim_out$message <- "lasso/enet: too many rounds"
+        break
+      }
+      optim_out <- rerun(x)
+      extra <- extra + optim_out$iterations
+      if (verbose) {
+        cat("  convergence status (0=ok): ", optim_out$convergence, "\n")
+        cat("  optimizer message says: ", optim_out$message, "\n")
+      }
+    }
+    optim_out$kink_iterations <- extra
     optim_out
   }
 
@@ -921,6 +1093,41 @@ lav_model_est <- function(lavmodel = NULL,
           )
         })
       iterations <- iterations + optim_out$pd_iterations
+    }
+
+    # penalty terms with a kink at zero (lasso, enet)
+    if (kink_flag) {
+      optim_out <- kink_loop(optim_out, rerun = function(start) {
+        out <- nlminb(
+          start = start,
+          objective = objective_function,
+          gradient = gradient,
+          lower = lower,
+          upper = upper,
+          control = control,
+          scale = scale_1,
+          verbose = verbose, debug = debug
+        )
+        if (pd_flag) {
+          out_pd <- pd_escape_loop(out, fx_name = "objective",
+            rerun = function(start) {
+              nlminb(
+                start = start,
+                objective = objective_function,
+                gradient = gradient,
+                lower = lower,
+                upper = upper,
+                control = control,
+                scale = scale_1,
+                verbose = verbose, debug = debug
+              )
+            })
+          out_pd$iterations <- out$iterations + out_pd$pd_iterations
+          out <- out_pd
+        }
+        out
+      })
+      iterations <- iterations + optim_out$kink_iterations
     }
 
     x <- optim_out$par
@@ -1305,11 +1512,20 @@ lav_model_est <- function(lavmodel = NULL,
         dx <- gradient_function(x, model_metric = TRUE) * scale
         x_p <- lav_model_pd_to_model(x_p, pd = pd)
       }
+      if (kink_mix) {
+        # lasso/enet: back to the usual vector of free parameters
+        dx <- as.numeric(crossprod(eq_kinv, dx))
+        x_p <- as.numeric(lavmodel@eq.constraints.K %*% (x / scale)) +
+          lavmodel@eq.constraints.k0
+        if (pd_flag) {
+          x_p <- lav_model_pd_to_model(x_p, pd = pd)
+        }
+      }
       if (lavmodel@ceq.simple.only) {
         unpack_idx <- lavpartable$free[lavpartable$free > 0]
         x_unpack <- x_p[unpack_idx]
         dx_unpack <- dx[unpack_idx]
-      } else if (lavmodel@eq.constraints) {
+      } else if (lavmodel@eq.constraints && !kink_mix) {
         # unreachable via the standard pipeline: eq.constraints is a
         # packing flag that is only TRUE when equality constraints are the
         # ONLY constraints, which contradicts cin.simple.only; kept as a
@@ -1424,6 +1640,10 @@ lav_model_est <- function(lavmodel = NULL,
         # elements is one of them, a negative empty index removes all the
         # elements, and the check was silently skipped)
         non_zero <- setdiff(non_zero, bound_idx)
+        # lasso/enet: the parameters that are held at their target
+        if (kink_flag) {
+          non_zero <- setdiff(non_zero, kink$zidx[kink$sgn == 0])
+        }
 
         # this has many implications ... so should be careful to
         # avoid false alarm
@@ -1505,6 +1725,24 @@ lav_model_est <- function(lavmodel = NULL,
     attr(x, "fx_model") <- fx_model
     attr(x, "fx_pen") <- lav_penalty_value(lavpenalty, x = as.numeric(x),
                                            by_term = TRUE)
+  }
+  if (!is.null(kink)) {
+    # lasso/enet: the penalized quantities that are held: the numbers of
+    # the (free) parameters, the numbers of the penalized equalities, and
+    # the rows of the jacobian of the held quantities
+    if (kink_flag) {
+      held <- kink$sgn == 0
+    } else {
+      # (no optimization: the quantities that are zero)
+      held <- abs(as.numeric(kink$jac %*% as.numeric(x)) + kink$const) <=
+        1e-10
+    }
+    # the held parameters are exactly equal to their target
+    is_par <- !is.na(kink$par)
+    x[kink$par[held & is_par]] <- kink$target[held & is_par]
+    attr(x, "pen_held") <- kink$par[held & is_par]
+    attr(x, "pen_held_con") <- kink$con[held & !is_par]
+    attr(x, "pen_held_jac") <- kink$jac[held, , drop = FALSE]
   }
   attr(x, "dx") <- dx
   attr(x, "parscale") <- parscale

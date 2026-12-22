@@ -227,6 +227,8 @@ lav_model_loglik <- function(lavdata = NULL,
       npar <- npar - neq
     }
   }
+  # lasso/enet penalty terms: the parameters that are held at their target
+  npar <- npar - lav_penalty_nheld(lavmodel)
 
   # logl
   logl <- sum(logl_group)

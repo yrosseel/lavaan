@@ -23,6 +23,10 @@ lav_test_df <- function(lavpartable = NULL, lavmodel = NULL) {
     df <- ndat - npar
   }
 
+  # lasso/enet penalty terms: the parameters that are held at their target
+  # are treated as fixed parameters
+  df <- df + lav_penalty_nheld(lavmodel)
+
   df
 }
 

@@ -3606,6 +3606,10 @@ lav_inspect_npar <- function(object, ceq = FALSE) {
       npar <- npar - neq
     }
   }
+  # lasso/enet penalty terms: the parameters that are held at their target
+  if (ceq) {
+    npar <- npar - lav_penalty_nheld(object@Model)
+  }
 
   npar
 }

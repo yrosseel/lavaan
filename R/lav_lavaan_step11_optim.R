@@ -120,6 +120,7 @@ lav_step11_estoptim <- function(lavdata = NULL,
     # penalty terms (new in 0.7-4): only for the quasi-Newton optimizers
     # (lav_model_est()); the terms are compiled here once, so that an error
     # in their specification is not caught by the try() calls below
+    lavpenalty_check <- NULL
     if (!is.null(lavoptions$estimator.args$penalty) &&
         lavoptions$optim.method != "none") {
       if (lavoptions$optim.method %in% c("gn", "em", "noniter") ||
@@ -129,10 +130,17 @@ lav_step11_estoptim <- function(lavdata = NULL,
            optim_method = \"nlminb\" instead.",
           dQuote(lavoptions$optim.method)))
       }
-      lav_penalty_setup(
+      lavpenalty_check <- lav_penalty_setup(
         lavmodel = lavmodel, lavpartable = lavpartable,
         lavsamplestats = lavsamplestats, lavoptions = lavoptions
       )
+      # lasso/enet: not available for all models/options
+      if (!is.null(lavpenalty_check) &&
+          !is.null(lav_penalty_kink_info(lavpenalty_check))) {
+        lav_penalty_kink_check(lavmodel = lavmodel, lavoptions = lavoptions,
+                               lavpenalty = lavpenalty_check,
+                               lavpartable = lavpartable)
+      }
     }
 
     # shrinkage of the sample covariance matrix towards a target (new in
@@ -175,6 +183,19 @@ lav_step11_estoptim <- function(lavdata = NULL,
         pd <- lav_model_pd_setup(lavmodel = lavmodel,
                                  lavpartable = lavpartable,
                                  lavoptions = lavoptions)
+      }
+    }
+
+    # lasso/enet penalty terms: not for the (co)variances that are
+    # reparameterized by pd_lv
+    if (!is.null(pd) && !is.null(lavoptions$estimator.args$penalty) &&
+        !is.null(lavpenalty_check)) {
+      kink_check <- lav_penalty_kink_info(lavpenalty_check)
+      if (!is.null(kink_check) &&
+          any(kink_check$jac[, pd$x_idx] != 0)) {
+        lav_msg_stop(gettext(
+          "lasso (and enet) penalty terms are not available for the
+           (co)variances of the latent variables if pd_lv = TRUE."))
       }
     }
 
@@ -847,6 +868,48 @@ lav_step11_estoptim <- function(lavdata = NULL,
       }
     }
 
+    # lasso/enet penalty terms: the parameters that are held at their
+    # target are treated as fixed parameters: add a row (per parameter) to
+    # con.jac, so that the standard errors of the other parameters are
+    # computed as if these parameters were fixed (their own standard errors
+    # are zero); the degrees of freedom are adjusted (see lav_test_df())
+    pen_held_jac <- attr(x, "pen_held_jac")
+    attr(x, "pen_held_jac") <- NULL
+    if (!is.null(pen_held_jac) && nrow(pen_held_jac) > 0L) {
+      held_jac <- lav_penalty_held_jac(pen_held_jac, lavmodel = lavmodel,
+                                       lavpartable = lavpartable)
+      con_jac <- lavmodel@con.jac
+      if (nrow(con_jac) == 0L || ncol(con_jac) == ncol(held_jac)) {
+        n_old <- nrow(con_jac)
+        new_idx <- n_old + seq_len(nrow(held_jac))
+        if (n_old == 0L) {
+          new_jac <- held_jac
+          con_attr <- list()
+        } else {
+          new_jac <- rbind(con_jac[, , drop = FALSE], held_jac)
+          con_attr <- attributes(con_jac)
+        }
+        for (name in setdiff(names(con_attr), c("dim", "dimnames"))) {
+          attr(new_jac, name) <- con_attr[[name]]
+        }
+        for (name in c("inactive.idx", "cin.idx", "ceq.idx")) {
+          if (is.null(attr(new_jac, name))) {
+            attr(new_jac, name) <- integer(0L)
+          }
+        }
+        attr(new_jac, "pen.idx") <- as.integer(new_idx)
+        lavmodel@con.jac <- new_jac
+        lavmodel@con.lambda <- c(
+          if (length(lavmodel@con.lambda) == n_old) {
+            lavmodel@con.lambda
+          } else {
+            numeric(n_old)
+          },
+          numeric(nrow(held_jac))
+        )
+      }
+    }
+
     # store parameters in lavmodel
     lavmodel <- lav_model_set_parameters(lavmodel, x = as.numeric(x))
 
@@ -945,6 +1008,11 @@ lav_step11_estoptim <- function(lavdata = NULL,
   if (!is.null(attr(x, "fx_model"))) {
     lavoptim$fx.pen <- as.numeric(attr(x, "fx"))
     lavoptim$penalty <- attr(x, "fx_pen")
+    if (!is.null(attr(x, "pen_held"))) {
+      lavoptim$pen_held <- as.integer(attr(x, "pen_held"))
+      lavoptim$pen_held_con <- as.integer(attr(x, "pen_held_con"))
+      attr(x, "pen_held") <- attr(x, "pen_held_con") <- NULL
+    }
     attr(x, "fx") <- attr(x, "fx_model")
     attr(x, "fx_model") <- attr(x, "fx_pen") <- NULL
   }

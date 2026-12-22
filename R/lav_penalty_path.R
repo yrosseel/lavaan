@@ -157,6 +157,8 @@ lavPenaltyPath <- function(object, # nolint
     lavoptions$baseline <- FALSE
     lavoptions$test <- "standard"
     lavoptions$start <- "default"
+    # (lasso/enet: the starting values are estimates)
+    lavoptions$.pen_warm <- TRUE
     lavoptions$check.post <- FALSE
     lavoptions$fit.by.level <- FALSE
     lavpartable <- object@ParTable
@@ -177,7 +179,8 @@ lavPenaltyPath <- function(object, # nolint
     )
     lav_penalty_u(lp, x = lav_model_get_parameters(fit@Model),
                   lavpartable = fit@ParTable, penalty = fit@Options$
-                    estimator.args[["penalty"]], vary = vary)
+                    estimator.args[["penalty"]], vary = vary,
+                  held_con = fit@optim$pen_held_con)
   }
 
   # default sequence of lambda values
@@ -282,7 +285,8 @@ lavPenaltyPath <- function(object, # nolint
 # the target for a penalized equality) of the penalty terms in 'vary' (the
 # positions in the penalty list of the options)
 lav_penalty_u <- function(lavpenalty = NULL, x = NULL, lavpartable = NULL,
-                          penalty = NULL, vary = integer(0L)) {
+                          penalty = NULL, vary = integer(0L),
+                          held_con = integer(0L)) {
   out <- numeric(0L)
   row_names <- lav_pt_labels(lavpartable, type = "user")
   con_rows <- which(lavpartable$op == "=p=")
@@ -319,6 +323,8 @@ lav_penalty_u <- function(lavpenalty = NULL, x = NULL, lavpartable = NULL,
         con_val <- lavpenalty$con_fun(x)
       }
       u <- con_val[term$con_idx] - term$con_target
+      # (lasso/enet: an equality that is held is zero up to rounding)
+      u[term$con_idx %in% held_con] <- 0
       rows <- con_rows[term$con_idx]
       names(u) <- paste(lavpartable$lhs[rows], "=p=", lavpartable$rhs[rows])
       out <- c(out, u)

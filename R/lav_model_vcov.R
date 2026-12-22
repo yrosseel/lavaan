@@ -991,6 +991,8 @@ lav_model_vcov <- function(lavmodel = NULL,
         cin_idx <- attr(lavmodel@con.jac, "cin.idx")
         ina_idx <- attr(lavmodel@con.jac, "inactive.idx")
         act_idx <- c(ceq_idx, setdiff(cin_idx, ina_idx)) # only active cin
+        # lasso/enet penalty terms: the parameters that are held
+        act_idx <- c(act_idx, attr(lavmodel@con.jac, "pen.idx"))
         if (length(act_idx) > 0L) {
           neiq <- qr(lavmodel@con.jac[act_idx, , drop = FALSE])$rank
         }

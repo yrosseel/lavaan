@@ -70,6 +70,16 @@ free parameters if lambda is zero, and decreases if lambda increases. The
 information criteria use the (unpenalized) loglikelihood, evaluated at the
 penalized estimates, and the effective number of parameters:
 AIC = -2 logl + 2 edf, and BIC = -2 logl + log(N) edf.
+
+For a lasso (or elastic net) penalty, the estimates of the penalized
+parameters can be exactly equal to their target (zero), and the penalized
+equalities can hold exactly; these parameters are treated as fixed
+parameters (and these equalities as equality constraints) when the
+effective number of parameters is computed (for a lasso penalty, edf is
+the number of free parameters minus the number of penalized quantities that
+are held). For each value of
+lambda, the parameters that were held for the previous value are held at
+first, and the others start on the same side of their target.
 }
 \value{
 A list of class \code{lavaan.penalty.path} with the following elements:

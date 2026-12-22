@@ -328,11 +328,28 @@ lav_object_summary <- function(object, header = TRUE,
           lavsamplestats = object@SampleStats, lavoptions = object@Options
         ), silent = TRUE)
         if (!inherits(lavpenalty, "try-error") && !is.null(lavpenalty)) {
+          pen_held <- object@optim$pen_held
+          pen_held_con <- object@optim$pen_held_con
           res$optim$penalty <- lapply(lavpenalty$terms, function(term) {
             list(type = term$type, user = !is.null(term$fun),
                  lambda = term$lambda,
                  n_scaled = term$n_scaled, npar = length(term$idx),
-                 ncon = length(term$con_idx))
+                 ncon = length(term$con_idx),
+                 alpha = if (term$type == "enet") term$alpha else NULL,
+                 # lasso/enet: the number of parameters that are held at
+                 # their target (zero)
+                 nheld = if (isTRUE(term$kink > 0)) {
+                   sum(term$idx %in% pen_held)
+                 } else {
+                   NULL
+                 },
+                 nheld_con = if (isTRUE(term$kink > 0) &&
+                                 length(term$con_idx) > 0L) {
+                   sum(term$con_idx %in% pen_held_con)
+                 } else {
+                   NULL
+                 },
+                 target_zero = all(term$target == 0))
           })
         }
       }

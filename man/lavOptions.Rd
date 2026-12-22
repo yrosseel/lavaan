@@ -565,7 +565,9 @@ Estimation options:
       the logarithms of the selected parameters; this keeps the estimated
       variances away from zero, and is useful in small samples) or
       \code{"ridge"} (the sum of the squared differences between the
-      selected parameters and their target values), or the name of a
+      selected parameters and their target values), \code{"lasso"} (the
+      sum of the absolute differences), \code{"enet"} (the elastic net: a
+      mixture of lasso and ridge; see below), or the name of a
       user-supplied penalty function (see below);
       \code{par}: the parameters that are penalized: one or more keywords
       (\code{"variances"}, \code{"ov_variances"}, \code{"lv_variances"},
@@ -582,7 +584,12 @@ Estimation options:
       and \code{FALSE} otherwise);
       \code{weight}: a weight for each selected parameter (default 1);
       \code{target}: the target values (default 0; not for
-      \code{type = "log"}).
+      \code{type = "log"});
+      \code{alpha}: only for \code{type = "enet"}: a number between 0 and 1
+      (default 0.5); the penalty for a single parameter is
+      \code{alpha} times the absolute difference plus \code{1 - alpha}
+      times the squared difference, so that \code{alpha = 1} is the lasso,
+      and \code{alpha = 0} is ridge.
       \code{group}: instead of \code{par}, the name of a group of
       parameters that are marked with the \code{pen()} modifier in the
       model syntax (see \code{\link{model.syntax}}); for these parameters,
@@ -611,6 +618,53 @@ Estimation options:
       a ridge penalty on all the cross-loadings), the usual information
       matrix is singular, and standard errors are only available for
       \code{pen_se = "sandwich"} or \code{"bread"}.
+      Lasso and elastic net: for \code{type = "lasso"} and
+      \code{type = "enet"}, the penalty is not differentiable if a
+      parameter equals its target, and the estimates of (some of) the
+      penalized parameters are exactly equal to their target (zero) if
+      \code{lambda} is large enough, for example \code{estimator =
+      list("ML", penalty = list(type = "lasso", par = "regressions",
+      lambda = 0.1))}. As for ridge, the penalty is added to the
+      discrepancy function (the test statistic divided by the sample
+      size), without a factor one half; \code{lambda} is not divided by
+      the sample size (unless \code{n_scaled = TRUE}). During
+      optimization, a penalized parameter is either held at its target,
+      or it is released on one side of its target (where the penalty is
+      smooth); when the optimizer has stopped, a released parameter that
+      has moved back to its target is held, a held parameter is released
+      if the gradient is larger (in absolute value) than the threshold
+      that is implied by \code{lambda}, and the optimizer is started
+      again, until nothing changes. The parameters that are held at their
+      target are treated as fixed parameters: they do not count as free
+      parameters (degrees of freedom, information criteria), their
+      standard errors are zero, and the standard errors of the other
+      parameters are computed as if the held parameters were fixed in the
+      model syntax; the standard errors do not reflect the fact that the
+      set of held parameters was selected using the data. The summary
+      shows the number of parameters that are held, and their numbers (in
+      the vector of free parameters) are in the \code{pen_held} element
+      of \code{lavInspect(fit, "optim")}. These two types can also be
+      used for penalized equalities that are linear in the parameters, as
+      in \code{a =p= pen(lasso)*b} (a fused lasso; for example, the
+      difference between the intercepts of two groups): if \code{lambda}
+      is large enough, the two sides are exactly equal; such an equality
+      is treated as an equality constraint (degrees of freedom, standard
+      errors), and the numbers of the equalities that hold are in the
+      \code{pen_held_con} element. The penalized quantities (the
+      parameters and the equalities) must be linearly independent: the
+      three equalities \code{a =p= b}, \code{b =p= c} and
+      \code{a =p= c} can not be used together. For an adaptive lasso, use the
+      \code{weight} element (or the \code{weight} argument of
+      \code{pen()}), with weights that are based on an initial set of
+      estimates (for example, one over the absolute value of the
+      estimates). These two types are (for now) only available for the
+      (default) \code{nlminb} optimizer, and for models without nonlinear
+      equality constraints and without inequality constraints; linear
+      equality constraints (including \code{group.equal}) are possible,
+      but not in combination with bounds (unless \code{ceq.simple = TRUE}
+      is used), and a parameter that is involved in a penalized equality
+      can not have bounds; with \code{pd_lv = TRUE}, the (co)variances of
+      the latent variables can not be selected.
       User-supplied penalty functions: the shape of a penalty can be
       specified as an R function, by adding a \code{pen_fun} element (a
       named list of functions) to the estimator list; the name of a
@@ -627,7 +681,7 @@ Estimation options:
       weights and by \code{lambda}, and they are summed. As for a ridge
       penalty, a value for \code{lambda} is needed, and it is not divided
       by the sample size (unless \code{n_scaled = TRUE}). The names are
-      not case sensitive, and \code{"ridge"} and \code{"log"} can not be
+      not case sensitive, and the names of the built-in types can not be
       used. The function should be smooth: the optimizer needs the first
       derivative, and the second derivative is needed for
       \code{pen_se = "sandwich"} or \code{"bread"}; functions that are not
