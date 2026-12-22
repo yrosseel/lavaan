@@ -51,6 +51,7 @@ lav_step11_estoptim <- function(lavdata = NULL,
   # store optimization info in lavoptim
 
   x <- NULL
+  shrink <- NULL
   if (lavoptions$do.fit && lavoptions$estimator != "none" &&
     lavmodel@nx.free > 0L) {
     # models with data-defined (":~") parameters need a casewise
@@ -132,6 +133,21 @@ lav_step11_estoptim <- function(lavdata = NULL,
         lavmodel = lavmodel, lavpartable = lavpartable,
         lavsamplestats = lavsamplestats, lavoptions = lavoptions
       )
+    }
+
+    # shrinkage of the sample covariance matrix towards a target (new in
+    # 0.7-4): only used to find the estimates; see lav_shrink.R
+    if (!is.null(lavoptions$estimator.args$shrinkage) &&
+        lavoptions$optim.method != "none") {
+      shrink <- lav_shrink_setup(
+        lavmodel = lavmodel, lavpartable = lavpartable, lavh1 = lavh1,
+        lavsamplestats = lavsamplestats, lavdata = lavdata,
+        lavoptions = lavoptions, lavcache = lavcache
+      )
+      if (!is.null(shrink)) {
+        lavsamplestats_orig <- lavsamplestats
+        lavsamplestats <- shrink$lavsamplestats
+      }
     }
 
     # pd_lv = TRUE (new in 0.7-3): keep the variance-covariance matrix of
@@ -931,6 +947,19 @@ lav_step11_estoptim <- function(lavdata = NULL,
     lavoptim$penalty <- attr(x, "fx_pen")
     attr(x, "fx") <- attr(x, "fx_model")
     attr(x, "fx_model") <- attr(x, "fx_pen") <- NULL
+  }
+  # shrinkage: fx is the objective function for the (original) sample
+  # statistics, evaluated at the estimates
+  if (!is.null(shrink)) {
+    lavoptim$fx.shrink <- as.numeric(attr(x, "fx"))
+    lavoptim$shrinkage <- shrink$info
+    fx_orig <- try(lav_model_objective(
+      lavmodel = lavmodel, lavsamplestats = lavsamplestats_orig,
+      lavdata = lavdata, lavcache = lavcache
+    ), silent = TRUE)
+    if (!inherits(fx_orig, "try-error")) {
+      attr(x, "fx") <- fx_orig
+    }
   }
   fx_copy <- fx <- attr(x, "fx")
   attributes(fx) <- NULL

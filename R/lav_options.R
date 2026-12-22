@@ -251,6 +251,9 @@ lav_options_set <- function(opt = NULL) {
         if (optname == "estimator" && !is.null(new_args[["penalty"]])) {
           opt[[optname_args]][["penalty"]] <- new_args[["penalty"]]
         }
+        if (optname == "estimator" && !is.null(new_args[["shrinkage"]])) {
+          opt[[optname_args]][["shrinkage"]] <- new_args[["shrinkage"]]
+        }
       } else {
         opt[[optname_args]] <- new_args
       }
@@ -359,6 +362,12 @@ lav_options_set <- function(opt = NULL) {
   }
 
   # option defaults specific for mimic=...
+  # shrinkage (see lav_shrink.R): were test/information left at their
+  # default values? (needed below, before they are resolved)
+  shrink_user <- list(
+    test = !identical(opt$test[1], "default"),
+    information = !identical(opt$information[1], "default")
+  )
   opt <- lav_options_mimic(opt)
 
   # store opt$estimator as estimator.orig in upper case
@@ -1284,6 +1293,19 @@ lav_options_set <- function(opt = NULL) {
     lav_options_est_none(opt) # estimator = none
   )
 
+  # shrinkage towards a target (new in 0.7-4); see lav_shrink.R
+  # (before the penalty terms: shrinkage adds a log penalty term for the
+  # variances, unless log_penalty = FALSE)
+  if (!is.null(opt$estimator.args$shrinkage)) {
+    opt$estimator.args["shrinkage"] <-
+      list(lav_shrink_check(opt$estimator.args$shrinkage))
+    opt <- lav_shrink_check_options(opt)
+    opt <- lav_shrink_inference_options(opt, user = shrink_user)
+    opt$estimator.args["penalty"] <- list(lav_shrink_penalty(
+      shrinkage = opt$estimator.args$shrinkage,
+      penalty = opt$estimator.args$penalty
+    ))
+  }
   # penalty terms (new in 0.7-4): check and normalize; see lav_penalty.R
   if (!is.null(opt$estimator.args$penalty)) {
     opt$estimator.args$penalty <-

@@ -1146,6 +1146,23 @@ lav_summary_print <- function(x, ..., nd = 3L) {
       }
     }
 
+    # shrinkage towards a target
+    if (!is.null(y$optim$shrinkage)) {
+      shr <- y$optim$shrinkage
+      c1 <- c(c1, "Shrinkage target", "Shrinkage intensity (nu)")
+      c2 <- c(c2, paste(lav_print_capitalize(shr$target), collapse = " + "),
+        paste0(paste(format(round(shr$nu, 2L), nsmall = 0L, trim = TRUE),
+                     collapse = " "),
+               " (", switch(shr$rule, cv = "CV", analytic = "analytic",
+                            fixed = "fixed"), ")"))
+      if (length(shr$target) > 1L) {
+        c1 <- c(c1, "Shrinkage weights of the targets")
+        c2 <- c(c2, paste(vapply(shr$weights, function(w) {
+          paste(format(round(w, 3L), nsmall = 3L), collapse = "/")
+        }, character(1L)), collapse = " "))
+      }
+    }
+
     # correlation structure (full or partial)
     correlation_flag <- y$optim$correlation
     if (!is.null(correlation_flag) && !isFALSE(correlation_flag)) {
@@ -1558,6 +1575,23 @@ lav_summary_print <- function(x, ..., nd = 3L) {
     }
     cat("\n")
     lav_test_print(y$test, nd = nd)
+    # shrinkage: the standard test statistic (and its scaled versions) is
+    # too large at the shrunken estimates
+    if (!is.null(y$optim$shrinkage) && is.list(y$test) &&
+        length(y$test) > 0L && !identical(y$test[[1]]$test, "none")) {
+      test_names <- unname(vapply(y$test, function(x) {
+        as.character(x$test)[1]
+      }, character(1L)))
+      cat("\n")
+      if (any(grepl("^browne", test_names))) {
+        cat(gettext(
+          "Note: the (first) test statistic is too large if shrinkage is\n      used; Browne's residual-based test is not affected"), "\n")
+      } else {
+        cat(gettext(
+          "Note: the test statistic is too large if shrinkage is used"),
+          "\n")
+      }
+    }
   }
 
   # extra fit measures (if present)

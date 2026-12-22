@@ -65,6 +65,9 @@ lav_rescale_prep <- function(lavoptions = NULL, lavdata = NULL,
     # the penalty terms are defined in the original metric
     return(skip(gettext("penalty terms")))
   }
+  if (!is.null(lavoptions$estimator.args$shrinkage)) {
+    return(skip(gettext("shrinkage")))
+  }
   if (lavmodel@categorical) {
     return(skip(gettext("categorical data")))
   }

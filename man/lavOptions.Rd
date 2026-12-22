@@ -613,7 +613,88 @@ Estimation options:
       The penalty terms are shown in the header of the summary output.
       Note that a ridge penalty depends on the scale of the
       observed variables. The penalty terms are not available in
-      combination with \code{optim_method = "gn"} or \code{"em"}.}
+      combination with \code{optim_method = "gn"} or \code{"em"}.
+      Shrinkage towards a target: for ML estimation (complete, continuous
+      data, single-level models), the sample covariance matrix \eqn{S} can
+      be shrunken towards a (model-based) target matrix \eqn{T} during
+      estimation, by adding a \code{shrinkage} element to the estimator
+      list: \code{estimator = list("ML", shrinkage = list(target = "block",
+      nu = "cv"))}, or simply \code{shrinkage = TRUE}. The estimates are
+      those that minimize the discrepancy function for
+      \eqn{(1 - k) S + k T}, where \eqn{k = \nu / (N + \nu)}, and
+      \eqn{\nu} (the intensity) is the number of pseudo observations that
+      the target is worth. This is equivalent to adding the penalty
+      \eqn{(\nu/N) F(T, \Sigma)} to the discrepancy function, and it may
+      result in (much) more accurate estimates in small samples,
+      in particular if the indicators are not very reliable. The targets
+      are defined in the correlation metric: the sample variances are not
+      changed, and neither are the correlations that involve a variable
+      that is not an indicator of a latent variable. The elements of the
+      shrinkage list are:
+      \code{target}: \code{"block"}: the correlations among the indicators
+      of the same latent variable are replaced by their mean, and the
+      correlations between the indicators of two different latent
+      variables are replaced by their mean (the indicators of a latent
+      variable are assumed to be positively related: reverse-keyed items
+      should be recoded); \code{"factor"}: a model with one factor per set
+      of indicators (free loadings, and free factor correlations), fitted
+      by least squares to the sample correlations;
+      \code{c("block", "factor")}: both targets (only for
+      \code{nu = "analytic"}); or a matrix (a list of matrices if there
+      are multiple groups) with column names: a user-specified target.
+      \code{nu}: a non-negative number; or \code{"cv"}: the value is
+      selected by K-fold cross-validation (for a grid of values, the model
+      is fitted to the shrunken matrix of the training cases, and the
+      loglikelihood of the model-implied moments is evaluated for the
+      cases that were left out; this needs the raw data); or
+      \code{"analytic"}: the value that minimizes the expected squared
+      error of the shrunken correlations (normal theory; this needs the
+      sample covariance matrix only); if two targets are given, the
+      weights of both targets are determined jointly. The default
+      (\code{"auto"}) is \code{"cv"} (with \code{target = "block"}) if the
+      raw data are available, and \code{"analytic"} (with
+      \code{target = c("block", "factor")}) otherwise.
+      \code{cv_folds}: the number of folds (default 5).
+      \code{cv_grid}: the values of \code{nu} that are compared (default:
+      0, 2, 5, 10, 20, 40, 80, 160, 320, 640).
+      \code{cv_seed}: a seed for the random assignment of the cases to the
+      folds (by default, no seed is set, and the selected value may differ
+      from run to run).
+      \code{max_weight}: the largest (total) weight \eqn{k} of the
+      target(s) for \code{nu = "analytic"} (default 0.95).
+      \code{log_penalty}: if \code{TRUE} (the default), a log penalty for
+      the variances (\code{penalty = list(type = "log")}, see above) is
+      added to the penalty terms: without it, the shrunken estimates are
+      (much) less accurate in small samples; the term is not added if the
+      penalty terms of the estimator list already contain a term of type
+      \code{"log"} (which is then used as is); if \code{FALSE}, only the
+      penalty terms of the estimator list (if any) are used.
+      In a multiple group analysis, the targets are computed per group;
+      cross-validation selects a single value of \code{nu}, while the
+      analytic rule is applied per group. The test statistic, the fit
+      measures and the standard errors are based on the original sample
+      statistics, evaluated at the shrunken estimates; the standard errors
+      do not take the shrinkage (or the selection of \code{nu}) into
+      account. Because the shrunken estimates do not minimize the
+      discrepancy function for the original sample statistics, the
+      standard test statistic (and its scaled versions, eg
+      \code{"satorra.bentler"} or \code{"yuan.bentler.mplus"}) is too
+      large, also if the model is correct and the data are normal. Browne's
+      residual-based test statistics are not affected. Therefore, if
+      shrinkage is used (and the \code{test} argument is not specified),
+      \code{"browne.residual.nt.model"} is the test statistic that is used
+      for the fit measures (see \code{standard.test}), and if the
+      estimator implies a robust test statistic (\code{"MLR"},
+      \code{"MLM"}, \code{"MLMV"}, ...), the scaled test statistic is
+      replaced by \code{"browne.residual.adf.model"} (which may be
+      conservative in small samples). For the same reason, the observed
+      information is not reliable, and \code{information = "expected"} is
+      used (unless the \code{information} argument is specified), also for
+      the robust standard errors. The target, the selected value of \code{nu}
+      and the rule are shown in the header of the summary output, and all
+      the details (including the cross-validation table) are available in
+      \code{lavInspect(fit, "optim")$shrinkage}. Shrinkage can be combined
+      with other penalty terms (eg a ridge penalty for the regressions).}
     \item{\code{likelihood}:}{Only relevant for ML estimation. If 
       \code{"wishart"}, the Wishart likelihood approach is used. In this 
       approach, the covariance matrix has been divided by N-1, and both 

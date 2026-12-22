@@ -47,6 +47,10 @@ lav_object_baseline <- function(object = NULL,
     lavoptions$estimator.args$penalty <- NULL
     lavoptions$estimator.args$pen_se <- NULL
   }
+  # the same for the shrinkage of the sample covariance matrix
+  if (!is.null(lavoptions$estimator.args$shrinkage)) {
+    lavoptions$estimator.args$shrinkage <- NULL
+  }
 
   # if two-level, force conditional.x = FALSE (for now)
   # exception: two-level (D)WLS, where the baseline model supports (and

@@ -337,6 +337,12 @@ lav_object_summary <- function(object, header = TRUE,
       }
 
 
+      # shrinkage towards a target (if any)
+      if (!is.null(object@optim$shrinkage)) {
+        res$optim$shrinkage <- object@optim$shrinkage[
+          c("target", "rule", "nu", "weights")]
+      }
+
       # 3. if EFA/ESEM, summarize rotation info
       if (object@Model@nefa > 0L) {
         res$rotation <-
