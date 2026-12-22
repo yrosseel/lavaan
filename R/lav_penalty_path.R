@@ -343,19 +343,11 @@ lav_penalty_edf <- function(object) {
   attributes(info) <- list(dim = dim(info))
   hx <- matrix(0, nrow(info), ncol(info))
   if (!is.null(lavpenalty)) {
-    hx_free <- lav_penalty_hessian(
-      lavpenalty, x = lav_model_get_parameters(object@Model)
-    )
-    if (nrow(hx_free) == nrow(info)) {
-      hx <- hx_free
-    } else if (object@Model@ceq.simple.only &&
-               nrow(object@Model@ceq.simple.K) == nrow(info)) {
-      rep_idx <- apply(object@Model@ceq.simple.K, 2L,
-                       function(col) which(col != 0)[1L])
-      hx[rep_idx, rep_idx] <- hx_free
-    } else {
+    hx_unco <- lav_penalty_hessian_unco(lavpenalty, lavmodel = object@Model)
+    if (nrow(hx_unco) != nrow(info)) {
       return(NA_real_)
     }
+    hx <- hx_unco
   }
   if (!all(is.finite(hx))) {
     return(NA_real_)

@@ -201,7 +201,8 @@ lav_model_nvcov_robust_sem <- function(lavmodel = NULL,
       extra = TRUE,
       augmented = TRUE,
       inverted = TRUE,
-      use_ginv = use_ginv
+      use_ginv = use_ginv,
+      pen_hessian = lavoptions$.pen_hessian
     )
   } else if (info_bread != lavoptions$information[1]) {
     # bread-only substitution: E.inv is based on info_bread, but Delta and
@@ -817,6 +818,16 @@ lav_model_vcov <- function(lavmodel = NULL,
     return(matrix(0, 0, 0))
   }
 
+  # penalty terms: the standard errors take the penalty terms into account
+  # (pen_se = "sandwich" or "bread") if the hessian of the penalty is added
+  # to the bread (the information matrix), before it is inverted (see
+  # lav_penalty.R)
+  pen_hessian <- lav_penalty_vcov_hessian(
+    lavmodel = lavmodel, lavpartable = lavpartable,
+    lavsamplestats = lavsamplestats, lavoptions = lavoptions
+  )
+  lavoptions$.pen_hessian <- pen_hessian
+
   if (se == "standard") {
     nvar_cov <- lav_model_info(
       lavmodel = lavmodel,
@@ -910,15 +921,13 @@ lav_model_vcov <- function(lavmodel = NULL,
     lav_msg_warn(gettextf("unknown se type: %s", se))
   }
 
-  # penalty terms: add the hessian of the penalty to the bread (see
-  # lav_penalty.R)
-  if (!inherits(nvar_cov, "try-error") &&
-      !is.null(lavoptions$estimator.args$penalty)) {
+  # penalty terms: finalize the (penalized) sandwich
+  if (!inherits(nvar_cov, "try-error") && !is.null(pen_hessian)) {
     nvar_cov <- lav_penalty_nvcov(
-      nvar_cov = nvar_cov, lavmodel = lavmodel, lavpartable = lavpartable,
+      nvar_cov = nvar_cov, lavmodel = lavmodel,
       lavsamplestats = lavsamplestats, lavdata = lavdata,
       lavoptions = lavoptions, lavimplied = lavimplied, lavh1 = lavh1,
-      lavcache = lavcache, use_ginv = use_ginv
+      lavcache = lavcache
     )
   }
 
@@ -958,7 +967,14 @@ lav_model_vcov <- function(lavmodel = NULL,
 
     # check if VarCov is pd -- new in 0.6-2
     # mostly important if we have (in)equality constraints (MASS::ginv!)
-    if (lavmodel@ceq.simple.only) {
+    # penalty terms: the rank of the (penalized) sandwich A^{-1} B A^{-1}
+    # is the rank of the meat (B), and the bread (A) is what needs to be
+    # invertible: a singular vcov is not a symptom of non-identification
+    # (the model may be identified by the penalty terms only); if the bread
+    # is singular, we do not get here
+    pen_sandwich <- !is.null(pen_hessian) &&
+      !(se == "standard" && lavoptions$estimator.args$pen_se == "bread")
+    if (lavmodel@ceq.simple.only || pen_sandwich) {
       # do nothing
     } else if (!is.null(lavoptions$check.vcov) && lavoptions$check.vcov) {
       eigvals <- eigen(var_cov,

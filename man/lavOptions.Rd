@@ -606,6 +606,10 @@ Estimation options:
       robust standard errors) or \code{pen_se = "bread"} (the inverse of
       the penalized information matrix; only for \code{se = "standard"})
       to the estimator list; the default is \code{pen_se = "none"}.
+      If the model is only identified by the penalty terms (for example,
+      a ridge penalty on all the cross-loadings), the usual information
+      matrix is singular, and standard errors are only available for
+      \code{pen_se = "sandwich"} or \code{"bread"}.
       The penalty terms are shown in the header of the summary output.
       Note that a ridge penalty depends on the scale of the
       observed variables. The penalty terms are not available in

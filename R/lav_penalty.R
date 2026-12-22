@@ -606,8 +606,30 @@ lav_penalty_hessian <- function(lavpenalty = NULL, x = NULL) {
   hx
 }
 
-# standard errors: adjust the (unit) covariance matrix of the estimates for
-# the penalty terms
+# the hessian of the penalty, with the dimensions of the (unit) information
+# matrix: if the model has simple equality constraints (ceq.simple), the
+# information matrix has one row/column per (non-collapsed) parameter, and
+# the penalty is assigned to the first parameter of every set of equal
+# parameters
+lav_penalty_hessian_unco <- function(lavpenalty = NULL, lavmodel = NULL,
+                                     x = NULL) {
+  if (is.null(x)) {
+    x <- lav_model_get_parameters(lavmodel, type = "free")
+  }
+  hx <- lav_penalty_hessian(lavpenalty, x = x)
+  if (lavmodel@ceq.simple.only && nrow(lavmodel@ceq.simple.K) > 0L &&
+      ncol(lavmodel@ceq.simple.K) == nrow(hx)) {
+    rep_idx <- apply(lavmodel@ceq.simple.K, 2L,
+                     function(col) which(col != 0)[1L])
+    hx_unco <- matrix(0, nrow(lavmodel@ceq.simple.K),
+                      nrow(lavmodel@ceq.simple.K))
+    hx_unco[rep_idx, rep_idx] <- hx
+    hx <- hx_unco
+  }
+  hx
+}
+
+# standard errors: take the penalty terms into account
 #
 # the penalized estimator is the root of g(x) + p'(x) = 0, where g is the
 # gradient of the (unpenalized) objective function, and p is the penalty; a
@@ -618,9 +640,13 @@ lav_penalty_hessian <- function(lavpenalty = NULL, x = NULL) {
 #
 # all the (unpenalized) covariance matrices in lav_model_vcov() have the
 # form I^{-1} B I^{-1} (where I^{-1} is the inverse of the information
-# matrix, taking the equality constraints into account); as
-# A^{-1} I I^{-1} = A^{-1} (on the tangent space of the constraints), the
-# penalized version is T (I^{-1} B I^{-1}) T', with T = A^{-1} I
+# matrix, taking the equality constraints into account); for the penalized
+# version, we only need to replace I^{-1} by A^{-1}: lav_model_vcov() stores
+# D in lavoptions$.pen_hessian, and the lav_model_info*() functions add D to
+# the information matrix just before it is inverted (see
+# lav_penalty_info_add()); the (unpenalized) information matrix itself is
+# never inverted: it may be singular, if the model is only identified by
+# the penalty terms (for example, a ridge penalty on all the cross-loadings)
 #
 # pen_se:
 #   - "sandwich": A^{-1} B A^{-1}
@@ -632,101 +658,105 @@ lav_penalty_hessian <- function(lavpenalty = NULL, x = NULL) {
 #     are too small, and the coverage of the confidence intervals is best
 #     for "none", followed by "bread" and "sandwich" (the differences vanish
 #     in large samples if n_scaled = TRUE)
-lav_penalty_nvcov <- function(nvar_cov = NULL, lavmodel = NULL,
-                              lavpartable = NULL, lavsamplestats = NULL,
-                              lavdata = NULL, lavoptions = NULL,
-                              lavimplied = NULL, lavh1 = NULL,
-                              lavcache = NULL, use_ginv = FALSE) {
-  pen_se <- lavoptions$estimator.args$pen_se
-  if (is.null(pen_se)) {
-    pen_se <- "none"
+#
+# note: if the information matrix is singular, the rank of the sandwich
+# equals the rank of the meat: the covariance matrix is singular (but the
+# bread is not)
+
+# the hessian of the penalty that is added to the bread (D), or NULL if the
+# standard errors do not take the penalty terms into account
+lav_penalty_vcov_hessian <- function(lavmodel = NULL, lavpartable = NULL,
+                                     lavsamplestats = NULL,
+                                     lavoptions = NULL) {
+  if (is.null(lavoptions$estimator.args$penalty)) {
+    return(NULL)
   }
-  se <- lavoptions$se
-  if (pen_se == "none" || se == "bootstrap") {
-    return(nvar_cov)
+  pen_se <- lavoptions$estimator.args$pen_se
+  if (is.null(pen_se) || pen_se == "none" || lavoptions$se == "bootstrap") {
+    return(NULL)
   }
   lavpenalty <- lav_penalty_setup(
     lavmodel = lavmodel, lavpartable = lavpartable,
     lavsamplestats = lavsamplestats, lavoptions = lavoptions
   )
   if (is.null(lavpenalty)) {
-    return(nvar_cov)
+    return(NULL)
   }
-
-  # the hessian of the penalty
-  x <- lav_model_get_parameters(lavmodel, type = "free")
-  hx <- lav_penalty_hessian(lavpenalty, x = x)
+  hx <- lav_penalty_hessian_unco(lavpenalty, lavmodel = lavmodel)
   if (all(hx == 0)) {
-    return(nvar_cov)
+    return(NULL)
   }
   if (!all(is.finite(hx))) {
     lav_msg_warn(gettext(
       "the hessian of the penalty terms is not finite; the standard errors
        do not take the penalty terms into account."))
-    return(nvar_cov)
+    return(NULL)
   }
-  # simple equality constraints: the information matrix has one row/column
-  # per (non-collapsed) parameter; assign the penalty to the first one
-  if (lavmodel@ceq.simple.only && nrow(lavmodel@ceq.simple.K) > 0L &&
-      nrow(nvar_cov) == nrow(lavmodel@ceq.simple.K)) {
-    rep_idx <- apply(lavmodel@ceq.simple.K, 2L,
-                     function(col) which(col != 0)[1L])
-    hx_unco <- matrix(0, nrow(lavmodel@ceq.simple.K),
-                      nrow(lavmodel@ceq.simple.K))
-    hx_unco[rep_idx, rep_idx] <- hx
-    hx <- hx_unco
-  }
-  if (nrow(hx) != nrow(nvar_cov)) {
-    lav_msg_warn(gettext(
-      "the standard errors do not take the penalty terms into account."))
-    return(nvar_cov)
-  }
+  hx
+}
 
-  # the (unpenalized) information matrix that was used for the bread
-  if (se == "first.order") {
-    info <- lav_model_info_firstorder(
+# add the hessian of the penalty to the (unit) information matrix, just
+# before it is inverted; this is only done if lav_model_vcov() has stored
+# the hessian in lavoptions$.pen_hessian
+lav_penalty_info_add <- function(information = NULL, inverted = FALSE,
+                                 pen_hessian = NULL) {
+  if (!inverted || is.null(pen_hessian)) {
+    return(information)
+  }
+  if (!identical(dim(pen_hessian), dim(information))) {
+    lav_msg_stop(gettext(
+      "internal error: the hessian of the penalty terms and the information
+       matrix do not have the same dimensions."))
+  }
+  information + pen_hessian
+}
+
+# the covariance matrix (nvar_cov) that is computed by lav_model_vcov() if
+# lavoptions$.pen_hessian is set, is already the penalized version
+# A^{-1} B A^{-1}, with two exceptions, where it is the inverse of the bread
+# (A^{-1}):
+#   - se = "standard" (B = I): this is pen_se = "bread"; for pen_se =
+#     "sandwich", we still need A^{-1} I A^{-1}
+#   - se = "first.order" (B = the first-order information; the bread is
+#     B + D): A^{-1} B A^{-1} (for both "bread" and "sandwich")
+lav_penalty_nvcov <- function(nvar_cov = NULL, lavmodel = NULL,
+                              lavsamplestats = NULL, lavdata = NULL,
+                              lavoptions = NULL, lavimplied = NULL,
+                              lavh1 = NULL, lavcache = NULL) {
+  pen_se <- lavoptions$estimator.args$pen_se
+  se <- lavoptions$se
+
+  # the E.inv attribute is reused by the test statistics, but they are not
+  # affected by the penalty terms: remove it (if E.inv is needed, the
+  # inverse of the unpenalized information matrix is computed again)
+  attr(nvar_cov, "E.inv") <- NULL
+
+  meat <- NULL
+  if (se == "standard" && pen_se == "sandwich") {
+    meat <- lav_model_info(
+      lavmodel = lavmodel, lavsamplestats = lavsamplestats,
+      lavdata = lavdata, lavcache = lavcache, lavimplied = lavimplied,
+      lavh1 = lavh1, lavoptions = lavoptions, extra = FALSE,
+      augmented = FALSE, inverted = FALSE
+    )
+  } else if (se == "first.order") {
+    meat <- lav_model_info_firstorder(
       lavmodel = lavmodel, lavsamplestats = lavsamplestats,
       lavdata = lavdata, lavcache = lavcache, lavimplied = lavimplied,
       lavh1 = lavh1, lavoptions = lavoptions, extra = FALSE,
       check_pd = FALSE, augmented = FALSE, inverted = FALSE
     )
-  } else {
-    lavoptions_bread <- lavoptions
-    info_bread <- lavoptions$information.bread
-    if (!is.null(info_bread) && info_bread != "default" &&
-        se != "standard") {
-      lavoptions_bread$information[1] <- info_bread
-    }
-    info <- lav_model_info(
-      lavmodel = lavmodel, lavsamplestats = lavsamplestats,
-      lavdata = lavdata, lavcache = lavcache, lavimplied = lavimplied,
-      lavh1 = lavh1, lavoptions = lavoptions_bread, extra = FALSE,
-      augmented = FALSE, inverted = FALSE
-    )
   }
-  info <- unclass(info)
-  attributes(info) <- list(dim = dim(info))
-
-  # the inverse of the penalized bread
-  bread <- info + hx
-  bread_inv <- lav_model_info_augment_invert(
-    lavmodel = lavmodel, information = bread, inverted = TRUE,
-    check_pd = FALSE, use_ginv = use_ginv
-  )
-  if (inherits(bread_inv, "try-error")) {
-    return(bread_inv)
+  if (is.null(meat)) {
+    return(nvar_cov)
   }
+  meat <- unclass(meat)
+  attributes(meat) <- list(dim = dim(meat))
 
-  # keep the attributes (they are reused by the test statistics, and are
-  # not affected by the penalty terms)
   nvar_attr <- attributes(nvar_cov)
-  if (pen_se == "bread" && se == "standard") {
-    out <- bread_inv
-  } else {
-    tmat <- bread_inv %*% info
-    out <- tmat %*% nvar_cov %*% t(tmat)
-    out <- (out + t(out)) / 2
-  }
+  attributes(nvar_cov) <- list(dim = dim(nvar_cov))
+  out <- nvar_cov %*% meat %*% nvar_cov
+  out <- (out + t(out)) / 2
   for (name in setdiff(names(nvar_attr), c("dim", "dimnames"))) {
     attr(out, name) <- nvar_attr[[name]]
   }

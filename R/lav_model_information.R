@@ -323,6 +323,10 @@ lav_model_info_expected <- function(lavmodel = NULL,
 
   # 5. augmented information?
   if (augmented) {
+    information <- lav_penalty_info_add(
+      information, inverted = inverted,
+      pen_hessian = lavoptions$.pen_hessian
+    )
     information <-
       lav_model_info_augment_invert(
         lavmodel = lavmodel,
@@ -348,7 +352,8 @@ lav_model_info_expected_mlm <- function(lavmodel = NULL,
                                                extra = FALSE,
                                                augmented = FALSE,
                                                inverted = FALSE,
-                                               use_ginv = FALSE) {
+                                               use_ginv = FALSE,
+                                               pen_hessian = NULL) {
   if (inverted) {
     augmented <- TRUE
   }
@@ -385,6 +390,10 @@ lav_model_info_expected_mlm <- function(lavmodel = NULL,
 
   # augmented information?
   if (augmented) {
+    information <- lav_penalty_info_add(
+      information, inverted = inverted,
+      pen_hessian = pen_hessian
+    )
     information <-
       lav_model_info_augment_invert(
         lavmodel = lavmodel,
@@ -513,6 +522,10 @@ lav_model_info_observed <- function(lavmodel = NULL,
 
   # augmented information?
   if (augmented) {
+    information <- lav_penalty_info_add(
+      information, inverted = inverted,
+      pen_hessian = lavoptions$.pen_hessian
+    )
     information <-
       lav_model_info_augment_invert(
         lavmodel = lavmodel,
@@ -578,6 +591,10 @@ lav_model_info_firstorder <- function(lavmodel = NULL,
     b0_group <- list(information)
 
     if (augmented) {
+      information <- lav_penalty_info_add(
+        information, inverted = inverted,
+        pen_hessian = lavoptions$.pen_hessian
+      )
       information <-
         lav_model_info_augment_invert(
           lavmodel = lavmodel,
@@ -671,6 +688,10 @@ lav_model_info_firstorder <- function(lavmodel = NULL,
 
   # augmented information?
   if (augmented) {
+    information <- lav_penalty_info_add(
+      information, inverted = inverted,
+      pen_hessian = lavoptions$.pen_hessian
+    )
     information <-
       lav_model_info_augment_invert(
         lavmodel = lavmodel,
