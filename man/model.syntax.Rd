@@ -553,7 +553,13 @@ given as in \code{a2 =p= pen(weight = 2)*a3}). In the parameter table, these
 rows have the operator \code{=p=}. They are not constraints: the number of
 free parameters and the degrees of freedom of the model do not change. In the
 summary output, they are shown in the section `Penalized Equalities',
-together with the (estimated) difference between the two sides. To refit
+together with the (estimated) difference between the two sides. If the
+labels carry an index (see the section Indexed names), a whole family of
+penalized equalities can be written in a single statement: after
+\code{wx[t in 2:4] ~ a[t]*wx[t-1]}, the statement
+\code{a[t in 2:3] == pen()*a[t+1]} shrinks the autoregressive effects of
+adjacent waves towards each other (\code{a2 =p= a3} and \code{a3 =p= a4}).
+To refit
 the model for a sequence of values of \eqn{\lambda}, see
 \code{\link{lavPenaltyPath}}.
 }
@@ -630,6 +636,13 @@ as a number stands for its value. This gives, for example, the fixed time
 scores of a growth model: \code{s =~ (t-1)*y[t in 1:5]} fixes the loadings
 to 0, 1, 2, 3, 4. A bare index as the whole modifier (\code{t*y[t]}) would
 read as a label, and is not allowed; write \code{fixed(t)*y[t]} instead.
+The \code{pen()} modifier (see the section Penalized parameters) can be used
+in indexed statements too, both for parameters and for equalities; a
+penalized equality with an index stands for one penalized equality per value
+of the index, and the index can be used inside \code{pen()}:
+\preformatted{ wx[t in 2:4] ~ a[t]*wx[t-1] + pen()*c[t]*wy[t-1]  # c2, c3, c4 penalized
+ a[t in 2:3] == pen()*a[t+1]              # a2 =p= a3, a3 =p= a4
+ a[t in 2:3] =p= pen(weight = t)*a[t+1]   # same, with weights 2 and 3}
 
 The rules are as follows. (1) An index is bound once per statement, on any
 name of the statement; several indices may be bound, and the copies then
