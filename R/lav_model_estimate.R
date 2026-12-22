@@ -405,6 +405,12 @@ lav_model_est <- function(lavmodel = NULL,
     u_start <- start_x[kink$zidx] - kink$target_x
     u_start[abs(u_start) <= 1e-10 * scale[kink$zidx]] <- 0
     kink$sgn <- sign(u_start)
+    # the group lasso: the quantities of a set are either all held (0), or
+    # they are all free (2: no bounds)
+    for (g in unique(kink$grp[kink$grp > 0L])) {
+      g_idx <- which(kink$grp == g)
+      kink$sgn[g_idx] <- if (any(u_start[g_idx] != 0)) 2 else 0
+    }
     if (is.character(lavoptions$start) && !isTRUE(lavoptions$.pen_warm)) {
       kink$sgn <- numeric(length(kink$zidx))
     }
@@ -414,11 +420,13 @@ lav_model_est <- function(lavmodel = NULL,
   }
   # set the bounds for the current state
   kink_bounds <- function() {
-    lower[kink$zidx] <<- ifelse(kink$sgn >= 0, kink$target_x, kink$lower0)
+    lower[kink$zidx] <<- ifelse(kink$sgn >= 0 & kink$sgn < 2,
+                                kink$target_x, kink$lower0)
     upper[kink$zidx] <<- ifelse(kink$sgn <= 0, kink$target_x, kink$upper0)
-    is_par <- !is.na(kink$par)
+    is_par <- !is.na(kink$par) & kink$grp == 0L
+    is_con <- is.na(kink$par) & kink$grp == 0L
     lavpenalty$sgn[kink$par[is_par]] <<- kink$sgn[is_par]
-    lavpenalty$sgn_con[kink$con[!is_par]] <<- kink$sgn[!is_par]
+    lavpenalty$sgn_con[kink$con[is_con]] <<- kink$sgn[is_con]
     invisible(NULL)
   }
   if (kink_flag) {
@@ -784,6 +792,13 @@ lav_model_est <- function(lavmodel = NULL,
   #     next round (but only if the violation is not marginal)
   # and start the optimizer again, until nothing changes
   #
+  # the group lasso: the quantities of a set are held or released together;
+  # a set is released if the norm of the gradient (divided by the weights)
+  # is larger than the threshold; a released set has no bounds (the penalty
+  # is smooth, unless all the quantities are zero), and starts with a small
+  # step in the direction of steepest descent; a released set with a norm
+  # that is almost zero is held (once)
+  #
   #   - optim_out: the output of nlminb()
   #   - rerun:     function(start), runs the optimizer again (with the
   #                current values of lower and upper)
@@ -795,28 +810,88 @@ lav_model_est <- function(lavmodel = NULL,
     kink_round <- 0L
     idx <- kink$zidx
     pruned <- logical(length(idx))
+    grp_ids <- unique(kink$grp[kink$grp > 0L])
     tol_rel <- 1e-07
     tol_abs <- 1e-07
     tol_prune <- 1e-04
-    while (optim_out$convergence == 0L) {
+    repeat {
+      if (optim_out$convergence != 0L) {
+        # the group lasso: if the solution for a released set is zero, the
+        # optimizer converges to a point where the penalty is not
+        # differentiable, and it may fail; hold the released sets with a
+        # small norm (once), and try again
+        x <- optim_out$par
+        u <- x[idx] - kink$target_x
+        g_small <- integer(0L)
+        for (g in grp_ids) {
+          g_idx <- which(kink$grp == g)
+          if (kink$sgn[g_idx[1L]] == 2 && !pruned[g_idx[1L]] &&
+              sqrt(sum((kink$wq[g_idx] * u[g_idx] /
+                          scale[idx[g_idx]])^2)) < 0.01) {
+            g_small <- c(g_small, g)
+          }
+        }
+        if (length(g_small) == 0L || kink_round > max_rounds) {
+          break
+        }
+        kink_round <- kink_round + 1L
+        small <- kink$grp %in% g_small
+        kink$sgn[small] <<- 0
+        pruned[small] <- TRUE
+        x[idx[small]] <- kink$target_x[small]
+        kink_bounds()
+        if (verbose) {
+          cat("  lasso/enet round ", kink_round, ": the optimizer did not ",
+              "converge; holding ", length(g_small), " set(s) with a small",
+              " norm; restarting the optimizer:\n", sep = "")
+        }
+        optim_out <- rerun(x)
+        extra <- extra + optim_out$iterations
+        next
+      }
       kink_round <- kink_round + 1L
       x <- optim_out$par
       u <- x[idx] - kink$target_x
       sgn <- kink$sgn
       # released, but on the bound: hold
-      hit <- sgn != 0 & u * sgn <= 0
+      hit <- sgn != 0 & sgn != 2 & u * sgn <= 0
       sgn[hit] <- 0
       kink$sgn <<- sgn
       kink_bounds()
       # held: first-order condition?
       dx <- gradient_function(x)[idx] * scale[idx]
       slack <- abs(dx) - kink$thr
-      viol <- sgn == 0 & slack > tol_rel * kink$thr + tol_abs
+      viol <- sgn == 0 & kink$grp == 0L &
+        slack > tol_rel * kink$thr + tol_abs
+      # the group lasso: the norm per set
+      g_viol <- g_tiny <- integer(0L)
+      for (g in grp_ids) {
+        g_idx <- which(kink$grp == g)
+        if (sgn[g_idx[1L]] == 0) {
+          g_norm <- sqrt(sum((dx[g_idx] / kink$wq[g_idx])^2))
+          if (g_norm - kink$thr[g_idx[1L]] >
+              tol_rel * kink$thr[g_idx[1L]] + tol_abs) {
+            g_viol <- c(g_viol, g)
+          }
+        } else if (!pruned[g_idx[1L]] &&
+                   sqrt(sum((kink$wq[g_idx] * u[g_idx] /
+                               scale[idx[g_idx]])^2)) < tol_prune) {
+          g_tiny <- c(g_tiny, g)
+        }
+      }
       tiny <- logical(length(idx))
-      if (any(viol)) {
+      if (any(viol) || length(g_viol) > 0L) {
         sgn[viol] <- -sign(dx[viol])
+        for (g in g_viol) {
+          g_idx <- which(kink$grp == g)
+          sgn[g_idx] <- 2
+          x[idx[g_idx]] <- kink$target_x[g_idx] - 1e-03 *
+            scale[idx[g_idx]] * dx[g_idx] / sqrt(sum(dx[g_idx]^2))
+        }
+        viol <- viol | kink$grp %in% g_viol
       } else {
-        tiny <- sgn != 0 & !pruned & abs(u) < tol_prune * scale[idx]
+        tiny <- (sgn != 0 & kink$grp == 0L & !pruned &
+                   abs(u) < tol_prune * scale[idx]) | kink$grp %in% g_tiny
         if (!any(tiny)) {
           break
         }
@@ -1592,6 +1667,11 @@ lav_model_est <- function(lavmodel = NULL,
   kink_grad <- NULL
   if (kink_flag) {
     kink_grad <- gradient_function(x)[kink$zidx] * scale[kink$zidx]
+    # (the group lasso: the norm for the set)
+    for (g in unique(kink$grp[kink$grp > 0L])) {
+      g_idx <- which(kink$grp == g)
+      kink_grad[g_idx] <- sqrt(sum((kink_grad[g_idx] / kink$wq[g_idx])^2))
+    }
   }
 
   # penalty terms: fx is the penalized objective (this is what is compared
@@ -1752,7 +1832,7 @@ lav_model_est <- function(lavmodel = NULL,
     attr(x, "pen_held_con") <- kink$con[held & !is_par]
     attr(x, "pen_held_jac") <- kink$jac[held, , drop = FALSE]
     attr(x, "pen_kink") <- data.frame(
-      par = kink$par, con = kink$con, held = held,
+      par = kink$par, con = kink$con, grp = kink$grp, held = held,
       grad = if (is.null(kink_grad)) NA_real_ else kink_grad,
       thr = kink$thr
     )

@@ -336,6 +336,11 @@ lav_object_summary <- function(object, header = TRUE,
                  n_scaled = term$n_scaled, npar = length(term$idx),
                  ncon = length(term$con_idx),
                  alpha = if (term$type == "enet") term$alpha else NULL,
+                 gamma = if (term$type %in% c("scad", "mcp", "lsp")) {
+                   term$gamma
+                 } else {
+                   NULL
+                 },
                  # lasso/enet: the number of parameters that are held at
                  # their target (zero)
                  nheld = if (isTRUE(term$kink > 0)) {
@@ -346,6 +351,20 @@ lav_object_summary <- function(object, header = TRUE,
                  nheld_con = if (isTRUE(term$kink > 0) &&
                                  length(term$con_idx) > 0L) {
                    sum(term$con_idx %in% pen_held_con)
+                 } else {
+                   NULL
+                 },
+                 # the group lasso: the number of sets (held)
+                 nset = if (term$type == "grlasso") {
+                   length(unique(c(term$set_idx, term$con_set_idx)))
+                 } else {
+                   NULL
+                 },
+                 nset_held = if (term$type == "grlasso") {
+                   sum(tapply(
+                     c(term$idx %in% pen_held,
+                       term$con_idx %in% pen_held_con),
+                     c(term$set_idx, term$con_set_idx), all))
                  } else {
                    NULL
                  },

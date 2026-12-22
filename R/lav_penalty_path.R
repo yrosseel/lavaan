@@ -167,7 +167,9 @@ lavPenaltyPath <- function(object, # nolint
   }
 
   # refit the model for a single value of lambda
-  fit_lambda <- function(lambda_1, start) {
+  # warm = FALSE: lasso-type terms: all the penalized quantities are held
+  # first
+  fit_lambda <- function(lambda_1, start, warm = TRUE) {
     penalty_1 <- penalty
     for (k in vary) {
       penalty_1[[k]]$lambda <- lambda_1
@@ -179,7 +181,7 @@ lavPenaltyPath <- function(object, # nolint
     lavoptions$test <- "standard"
     lavoptions$start <- "default"
     # (lasso/enet: the starting values are estimates)
-    lavoptions$.pen_warm <- TRUE
+    lavoptions$.pen_warm <- warm
     lavoptions$check.post <- FALSE
     lavoptions$fit.by.level <- FALSE
     lavpartable <- object@ParTable
@@ -208,7 +210,7 @@ lavPenaltyPath <- function(object, # nolint
   start <- object@ParTable$est
   if (is.null(lambda)) {
     lambda_big <- 1e+06
-    fit_big <- fit_lambda(lambda_big, start = start)
+    fit_big <- fit_lambda(lambda_big, start = start, warm = FALSE)
     if (inherits(fit_big, "try-error") || !fit_big@optim$converged) {
       lav_msg_stop(gettext(
         "could not determine a default sequence of lambda values (the model

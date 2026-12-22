@@ -509,7 +509,9 @@ The arguments of \code{pen()} are:
   \code{type = log}, the default value of \eqn{\lambda} is 1 (divided by
   the sample size), and no value for \eqn{\lambda} is needed. Two other
   types are \code{lasso} (the absolute difference between the parameter
-  and its target) and \code{enet} (the elastic net), as in
+  and its target), \code{enet} (the elastic net), \code{scad},
+  \code{mcp}, \code{lsp}, \code{alasso} (the adaptive lasso) and
+  \code{grlasso} (the group lasso), as in
   \code{y ~ pen(lasso)*x1}: for these types, the estimate of a penalized
   parameter can be exactly equal to its target (zero); they can also be
   used for penalized equalities that are linear in the parameters (the
@@ -524,6 +526,9 @@ The arguments of \code{pen()} are:
   (default 1); a weight of zero means that the parameter is not penalized.
 \item \code{target}: the value towards which the parameter is shrunken
   (default 0; not for \code{type = log}).
+\item \code{set}: only for \code{type = grlasso}: the name of the set of
+  this parameter, as in \code{pen(grlasso, set = a)*x1}; the parameters of
+  a set are either all zero, or none of them is.
 \item \code{group}: the name of a group of penalized parameters. All the
   parameters in a group share the same value of \eqn{\lambda} (multiplied
   by their weights). Parameters without a group name belong to the group

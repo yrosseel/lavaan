@@ -22,7 +22,34 @@
 #   type = "enet":  rho(u) = alpha * |u| + (1 - alpha) * u^2  (elastic net;
 #                   alpha = 1 is the lasso, alpha = 0 is ridge)
 #
-# for these two types, the penalized parameters can be exactly equal to
+#   type = "scad": the smoothly clipped absolute deviation penalty: the
+#                   same as the lasso if |u| <= lam, then a quadratic
+#                   function, and constant if |u| > gamma * lam (gamma > 2;
+#                   default 3.7)
+#   type = "mcp":   the minimax concave penalty: |u| - u^2 / (2 gamma lam)
+#                   if |u| <= gamma * lam, and constant for larger values
+#                   (gamma > 1; default 3)
+#   type = "lsp":   the log-sum penalty: log(1 + |u| / gamma) (gamma > 0;
+#                   default 1)
+#
+#   type = "alasso":  the adaptive lasso: the lasso, where the weight of a
+#                     penalized quantity is divided by |u_init|^power; u_init
+#                     is the value of this quantity for an initial set of
+#                     estimates: the same model without the alasso terms
+#                     (or with a ridge penalty instead, if init_lambda > 0);
+#                     see lav_penalty_alasso_init()
+#   type = "grlasso": the group lasso: the penalized quantities are divided
+#                     in sets, and the penalty for a set of size n is
+#                     sqrt(n) * sqrt(sum_j (w_j u_j)^2): either all the
+#                     quantities in a set are zero (the set is held), or
+#                     none of them; see lav_penalty_grlasso()
+#
+# for scad and mcp, the shape depends on lam: the value of lambda (divided
+# by N if n_scaled = TRUE); in the usual notation, the penalty for a single
+# parameter is p_lam(u) = lam * rho(u); large values of |u| are not (or
+# less) penalized, and these penalties are not convex
+#
+# for these types, the penalized parameters can be exactly equal to
 # their target (zero): they are 'held'; see the section 'penalties with a
 # kink' below, and lav_model_est() for the algorithm
 #
@@ -57,17 +84,27 @@
 # the (canonical) names of the elements of a single penalty term
 lav_penalty_term_names <- function() {
   c("type", "par", "group", "lambda", "n_scaled", "weight", "target",
-    "alpha")
+    "alpha", "gamma", "power", "init_lambda", "set")
 }
 
 # the available (built-in) types
 lav_penalty_types <- function() {
-  c("ridge", "log", "lasso", "enet")
+  c("ridge", "log", "lasso", "enet", "scad", "mcp", "lsp", "alasso",
+    "grlasso")
 }
 
 # the types with a kink at zero (not differentiable)
 lav_penalty_types_kink <- function() {
-  c("lasso", "enet")
+  c("lasso", "enet", "scad", "mcp", "lsp", "alasso", "grlasso")
+}
+
+# the shape parameter gamma: the default value, and the lower bound
+# (exclusive), per type
+lav_penalty_gamma_default <- function(type = "scad") {
+  switch(type, scad = 3.7, mcp = 3, lsp = 1, NA_real_)
+}
+lav_penalty_gamma_lower <- function(type = "scad") {
+  switch(type, scad = 2, mcp = 1, lsp = 0, -Inf)
 }
 
 # is this a valid name for a type? (a built-in type, or the name of a
@@ -332,6 +369,60 @@ lav_penalty_check <- function(penalty = NULL, pen_fun = NULL) {
         k))
     }
 
+    # gamma (only used for type = "scad", "mcp" or "lsp"; NA: the default
+    # value for the type)
+    if (is.null(term$gamma) ||
+        (length(term$gamma) == 1L && is.na(term$gamma))) {
+      term$gamma <- NA_real_
+    } else if (!is.numeric(term$gamma) || length(term$gamma) != 1L ||
+               !is.finite(term$gamma) || term$gamma <= 0 ||
+               (!is.na(term$type) &&
+                term$gamma <= lav_penalty_gamma_lower(term$type))) {
+      lav_msg_stop(gettextf(
+        "penalty term %s: gamma must be a single number, larger than 2 for
+         type = \"scad\", larger than 1 for type = \"mcp\", and positive for
+         type = \"lsp\".", k))
+    }
+
+    # power and init_lambda (only used for type = "alasso")
+    if (is.null(term$power)) {
+      term$power <- 1
+    }
+    if (!is.numeric(term$power) || length(term$power) != 1L ||
+        !is.finite(term$power) || term$power <= 0) {
+      lav_msg_stop(gettextf(
+        "penalty term %s: power must be a single positive number.", k))
+    }
+    if (is.null(term$init_lambda)) {
+      term$init_lambda <- 0
+    }
+    if (!is.numeric(term$init_lambda) || length(term$init_lambda) != 1L ||
+        !is.finite(term$init_lambda) || term$init_lambda < 0) {
+      lav_msg_stop(gettextf(
+        "penalty term %s: init_lambda must be a single non-negative
+         number.", k))
+    }
+
+    # set (only used for type = "grlasso"): NA (a single set), "lhs" or
+    # "rhs" (a set per left-hand side or right-hand side variable), or a
+    # label per selected parameter
+    if (is.null(term$set) || (length(term$set) == 1L && is.na(term$set))) {
+      term$set <- NA_character_
+    } else if (!(is.character(term$set) || is.numeric(term$set)) ||
+               anyNA(term$set)) {
+      lav_msg_stop(gettextf(
+        "penalty term %s: set must be \"lhs\", \"rhs\", or a vector with a
+         label for each selected parameter.", k))
+    } else {
+      term$set <- as.character(term$set)
+      if (!is.na(term$group)) {
+        lav_msg_stop(gettextf(
+          "penalty term %s: the sets of the parameters with a pen() modifier
+           are specified in the model syntax, eg pen(grlasso, set = a)*x.",
+          k))
+      }
+    }
+
     penalty[[k]] <- term[lav_penalty_term_names()]
   }
 
@@ -474,9 +565,11 @@ lav_penalty_setup <- function(lavmodel = NULL, lavpartable = NULL,
         list(type = type, free_idx = lavpartable$free[pen_rows[sel_1]],
              weight = pen_info$weight[sel_1],
              target = pen_info$target[sel_1],
+             set = pen_info$set[sel_1],
              con_idx = con_pos[sel_2],
              con_weight = pen_info$weight[sel_2],
-             con_target = pen_info$target[sel_2])
+             con_target = pen_info$target[sel_2],
+             con_set = pen_info$set[sel_2])
       })
     } else {
       # 1b. select the rows of the parameter table
@@ -527,10 +620,25 @@ lav_penalty_setup <- function(lavmodel = NULL, lavpartable = NULL,
            equal to the number of selected parameters (%3$s).",
           k, length(term$target), nsel))
       }
+      # the sets (only used for the group lasso)
+      set <- rep("default", nsel)
+      if (!anyNA(term$set)) {
+        if (length(term$set) == 1L && term$set %in% c("lhs", "rhs")) {
+          set <- lavpartable[[term$set]][match(free_idx, lavpartable$free)]
+        } else if (length(term$set) == nsel) {
+          set <- term$set
+        } else {
+          lav_msg_stop(gettextf(
+            "penalty term %1$s: the number of set labels (%2$s) is not equal
+             to the number of selected parameters (%3$s).",
+            k, length(term$set), nsel))
+        }
+      }
       sub_terms <- list(list(
         type = term$type, free_idx = free_idx,
         weight = rep(term$weight, length.out = nsel),
-        target = rep(term$target, length.out = nsel)
+        target = rep(term$target, length.out = nsel),
+        set = set
       ))
     }
 
@@ -538,6 +646,22 @@ lav_penalty_setup <- function(lavmodel = NULL, lavpartable = NULL,
       free_idx <- sub$free_idx
       weight <- sub$weight
       target <- sub$target
+      set <- sub$set
+      if (is.null(set)) {
+        set <- rep("default", length(free_idx))
+      }
+
+      # the adaptive lasso: the initial estimates are computed for the
+      # model where the alasso terms are replaced by ridge terms (with
+      # lambda = init_lambda), or are removed (init_lambda = 0)
+      alasso_init <- FALSE
+      if (sub$type == "alasso" && isTRUE(lavoptions$.pen_alasso_init)) {
+        if (term$init_lambda == 0) {
+          next
+        }
+        alasso_init <- TRUE
+        sub$type <- "ridge"
+      }
 
       # a user-supplied penalty function?
       fun <- NULL
@@ -559,6 +683,9 @@ lav_penalty_setup <- function(lavmodel = NULL, lavpartable = NULL,
       #    for the parameters with a pen() modifier), the defaults depend
       #    on the type
       lambda <- term$lambda
+      if (alasso_init) {
+        lambda <- term$init_lambda
+      }
       if (is.na(lambda)) {
         if (sub$type == "log") {
           lambda <- 1
@@ -588,11 +715,26 @@ lav_penalty_setup <- function(lavmodel = NULL, lavpartable = NULL,
       free_idx <- free_idx[keep]
       weight <- weight[keep]
       target <- target[keep]
+      set <- set[keep]
       same <- lav_penalty_same_par(free_idx, lavmodel = lavmodel)
       keep <- same == seq_along(free_idx)
       free_idx <- free_idx[keep]
       weight <- weight[keep]
       target <- target[keep]
+      set <- set[keep]
+
+      # the adaptive lasso: divide the weights by |u_init|^power
+      if (sub$type == "alasso" && !is.null(lavoptions$.pen_alasso) &&
+          length(lavoptions$.pen_alasso) == npar) {
+        x_init <- lavoptions$.pen_alasso
+        u_init <- abs(x_init[free_idx] - target)
+        weight <- weight / pmax(u_init, 1e-08)^term$power
+        if (length(sub$con_idx) > 0L) {
+          u_init <- abs(con_fun(x_init)[sub$con_idx] - sub$con_target)
+          sub$con_weight <- sub$con_weight /
+            pmax(u_init, 1e-08)^term$power
+        }
+      }
 
       mult <- 0.5 * lambda
       if (n_scaled) {
@@ -600,7 +742,25 @@ lav_penalty_setup <- function(lavmodel = NULL, lavpartable = NULL,
       }
       # a kink at zero: kink is the right derivative of rho(u) at zero
       alpha <- if (is.null(term$alpha)) 0.5 else term$alpha
-      kink <- switch(sub$type, lasso = 1, enet = alpha, 0)
+      gamma <- if (is.null(term$gamma)) NA_real_ else term$gamma
+      if (is.na(gamma)) {
+        gamma <- lav_penalty_gamma_default(sub$type)
+      } else if (gamma <= lav_penalty_gamma_lower(sub$type)) {
+        lav_msg_stop(gettextf(
+          "gamma = %1$s is too small for a penalty of type %2$s (it must be
+           larger than %3$s).", gamma, dQuote(sub$type),
+          lav_penalty_gamma_lower(sub$type)))
+      }
+      kink <- switch(sub$type, lasso = 1, enet = alpha, scad = 1, mcp = 1,
+                     lsp = 1 / gamma, alasso = 1, grlasso = 1, 0)
+      # the group lasso: the number of the set of each quantity (the
+      # parameters, followed by the penalized equalities)
+      set_idx <- con_set_idx <- integer(0L)
+      if (sub$type == "grlasso") {
+        set_all <- c(set, sub$con_set)
+        set_idx <- match(set, unique(set_all))
+        con_set_idx <- match(sub$con_set, unique(set_all))
+      }
       if (kink > 0 && length(sub$con_idx) > 0L && is.null(con_jac)) {
         lav_msg_stop(gettextf(
           "a penalty of type %s is only available for penalized equalities
@@ -620,7 +780,10 @@ lav_penalty_setup <- function(lavmodel = NULL, lavpartable = NULL,
       }
       terms[[length(terms) + 1L]] <- list(
         type = sub$type, fun = fun, alpha = alpha, kink = kink,
-        refit = refit,
+        # (lam: the value of lambda on the scale of the discrepancy
+        # function; this is the lambda in the definition of scad and mcp)
+        gamma = gamma, lam = 2 * mult, refit = refit,
+        set_idx = set_idx, con_set_idx = con_set_idx,
         idx = free_idx, weight = weight, target = target,
         lambda = lambda, n_scaled = n_scaled, mult = mult,
         group = term$group,
@@ -640,24 +803,54 @@ lav_penalty_setup <- function(lavmodel = NULL, lavpartable = NULL,
 #
 # fun: a user-supplied penalty function (the type is then ignored)
 #
-# lasso and enet: not differentiable at zero; the 'derivative' at zero is
-# the one of the smooth part only (zero for the lasso); see
-# lav_penalty_gradient() for the sign that is used at zero
+# lasso, enet, scad, mcp and lsp: not differentiable at zero; the
+# 'derivative' at zero is the one of the smooth part only (zero for the
+# lasso); see lav_penalty_gradient() for the sign that is used at zero
+#
+# scad and mcp: lam * rho(u) is the penalty in its usual form
 lav_penalty_rho <- function(u, type = "ridge", deriv = 0L, fun = NULL,
-                            alpha = 0.5) {
+                            alpha = 0.5, gamma = NA_real_, lam = 1) {
   if (!is.null(fun)) {
     lav_penalty_rho_user(u, fun = fun, deriv = deriv)
   } else if (type == "ridge") {
     switch(deriv + 1L, u * u, 2 * u, rep(2, length(u)))
   } else if (type == "log") {
     switch(deriv + 1L, -log(u), -1 / u, 1 / (u * u))
-  } else if (type == "lasso") {
+  } else if (type == "lasso" || type == "alasso") {
     switch(deriv + 1L, abs(u), sign(u), numeric(length(u)))
   } else if (type == "enet") {
     switch(deriv + 1L,
       alpha * abs(u) + (1 - alpha) * u * u,
       alpha * sign(u) + 2 * (1 - alpha) * u,
       rep(2 * (1 - alpha), length(u)))
+  } else if (type == "scad") {
+    a <- abs(u)
+    if (!is.finite(lam) || lam <= 0) {
+      return(numeric(length(u)))
+    }
+    low <- a <= lam
+    mid <- !low & a <= gamma * lam
+    switch(deriv + 1L,
+      ifelse(low, a, ifelse(mid,
+        (2 * gamma * lam * a - a * a - lam * lam) / (2 * (gamma - 1) * lam),
+        (gamma + 1) * lam / 2)),
+      sign(u) * ifelse(low, 1, ifelse(mid,
+        (gamma * lam - a) / ((gamma - 1) * lam), 0)),
+      ifelse(mid, -1 / ((gamma - 1) * lam), 0))
+  } else if (type == "mcp") {
+    a <- abs(u)
+    if (!is.finite(lam) || lam <= 0) {
+      return(numeric(length(u)))
+    }
+    low <- a <= gamma * lam
+    switch(deriv + 1L,
+      ifelse(low, a - a * a / (2 * gamma * lam), gamma * lam / 2),
+      sign(u) * ifelse(low, 1 - a / (gamma * lam), 0),
+      ifelse(low, -1 / (gamma * lam), 0))
+  } else if (type == "lsp") {
+    a <- abs(u)
+    switch(deriv + 1L, log1p(a / gamma), sign(u) / (gamma + a),
+           -1 / ((gamma + a) * (gamma + a)))
   }
 }
 
@@ -745,11 +938,17 @@ lav_penalty_value <- function(lavpenalty = NULL, x = NULL, by_term = FALSE) {
     if (!any(active)) {
       next
     }
+    if (term$type == "grlasso") {
+      out[k] <- term$mult * lav_penalty_grlasso(
+        u, weight = weight, set = c(term$set_idx, term$con_set_idx))
+      next
+    }
     if (term$type == "log" && (anyNA(u[active]) || any(u[active] <= 0))) {
       out[k] <- Inf
     } else {
       val <- (weight * lav_penalty_rho(u, term$type, fun = term$fun,
-                                       alpha = term$alpha))[active]
+                                       alpha = term$alpha, gamma = term$gamma,
+                        lam = term$lam))[active]
       # (a user-supplied function: u is outside the domain of the function)
       out[k] <- if (all(is.finite(val))) term$mult * sum(val) else Inf
     }
@@ -766,13 +965,36 @@ lav_penalty_gradient <- function(lavpenalty = NULL, x = NULL) {
   dx <- numeric(length(x))
   con_val <- con_jac <- NULL
   for (term in lavpenalty$terms) {
+    if (term$type == "grlasso") {
+      # the group lasso: all the quantities of the term together
+      u <- x[term$idx] - term$target
+      jac <- NULL
+      if (length(term$con_idx) > 0L) {
+        if (is.null(con_val)) {
+          con_val <- lavpenalty$con_fun(x)
+          con_jac <- lav_penalty_con_jac(lavpenalty, x = x)
+        }
+        u <- c(u, con_val[term$con_idx] - term$con_target)
+        jac <- con_jac[term$con_idx, , drop = FALSE]
+      }
+      du <- term$mult * lav_penalty_grlasso(
+        u, weight = c(term$weight, term$con_weight),
+        set = c(term$set_idx, term$con_set_idx), deriv = 1L)
+      n_idx <- length(term$idx)
+      dx[term$idx] <- dx[term$idx] + du[seq_len(n_idx)]
+      if (!is.null(jac)) {
+        dx <- dx + as.numeric(crossprod(jac, du[n_idx + seq_len(nrow(jac))]))
+      }
+      next
+    }
     if (length(term$idx) > 0L) {
       active <- term$weight > 0
       u <- x[term$idx] - term$target
       dx_term <- numeric(length(u))
       dx_term[active] <- (term$mult * term$weight *
         lav_penalty_rho(u, term$type, deriv = 1L, fun = term$fun,
-                        alpha = term$alpha))[active]
+                        alpha = term$alpha, gamma = term$gamma,
+                        lam = term$lam))[active]
       if (isTRUE(term$kink > 0) && !is.null(lavpenalty$sgn)) {
         # a kink at zero: a parameter that is (exactly) at its target is
         # either held (sign 0: no contribution), or it has just been
@@ -798,7 +1020,8 @@ lav_penalty_gradient <- function(lavpenalty = NULL, x = NULL) {
       du <- numeric(length(u))
       du[active] <- (term$mult * term$con_weight *
         lav_penalty_rho(u, term$type, deriv = 1L, fun = term$fun,
-                        alpha = term$alpha))[active]
+                        alpha = term$alpha, gamma = term$gamma,
+                        lam = term$lam))[active]
       if (isTRUE(term$kink > 0) && !is.null(lavpenalty$sgn_con)) {
         zero_idx <- which(active & abs(u) <= 1e-12)
         du[zero_idx] <- term$mult * term$con_weight[zero_idx] * term$kink *
@@ -821,13 +1044,32 @@ lav_penalty_hessian <- function(lavpenalty = NULL, x = NULL) {
   hx <- matrix(0, length(x), length(x))
   con_val <- con_jac <- NULL
   for (term in lavpenalty$terms) {
+    if (term$type == "grlasso") {
+      u <- x[term$idx] - term$target
+      jac <- matrix(0, length(term$idx), length(x))
+      jac[cbind(seq_along(term$idx), term$idx)] <- 1
+      if (length(term$con_idx) > 0L) {
+        if (is.null(con_val)) {
+          con_val <- lavpenalty$con_fun(x)
+          con_jac <- lav_penalty_con_jac(lavpenalty, x = x)
+        }
+        u <- c(u, con_val[term$con_idx] - term$con_target)
+        jac <- rbind(jac, con_jac[term$con_idx, , drop = FALSE])
+      }
+      d2u <- term$mult * lav_penalty_grlasso(
+        u, weight = c(term$weight, term$con_weight),
+        set = c(term$set_idx, term$con_set_idx), deriv = 2L)
+      hx <- hx + crossprod(jac, d2u %*% jac)
+      next
+    }
     if (length(term$idx) > 0L) {
       active <- term$weight > 0
       u <- x[term$idx] - term$target
       hx_term <- numeric(length(u))
       hx_term[active] <- (term$mult * term$weight *
         lav_penalty_rho(u, term$type, deriv = 2L, fun = term$fun,
-                        alpha = term$alpha))[active]
+                        alpha = term$alpha, gamma = term$gamma,
+                        lam = term$lam))[active]
       d_idx <- cbind(term$idx, term$idx)
       hx[d_idx] <- hx[d_idx] + hx_term
     }
@@ -841,12 +1083,76 @@ lav_penalty_hessian <- function(lavpenalty = NULL, x = NULL) {
       d2u <- numeric(length(u))
       d2u[active] <- (term$mult * term$con_weight *
         lav_penalty_rho(u, term$type, deriv = 2L, fun = term$fun,
-                        alpha = term$alpha))[active]
+                        alpha = term$alpha, gamma = term$gamma,
+                        lam = term$lam))[active]
       jac <- con_jac[term$con_idx, , drop = FALSE]
       hx <- hx + crossprod(jac, d2u * jac)
     }
   }
   hx
+}
+
+# the group lasso: sum over the sets of sqrt(n) * sqrt(sum_j (w_j u_j)^2),
+# where n is the number of quantities in the set (with a positive weight);
+# deriv = 0: the value; deriv = 1: the gradient (with respect to u);
+# deriv = 2: the hessian; if all the quantities of a set are zero, the
+# derivatives are zero (the set is held, see below)
+lav_penalty_grlasso <- function(u, weight = NULL, set = NULL, deriv = 0L) {
+  nq <- length(u)
+  out <- switch(deriv + 1L, 0, numeric(nq), matrix(0, nq, nq))
+  for (s in unique(set)) {
+    m <- which(set == s & weight > 0)
+    if (length(m) == 0L) {
+      next
+    }
+    a <- weight[m] * u[m]
+    nrm <- sqrt(sum(a * a))
+    fac <- sqrt(length(m))
+    if (deriv == 0L) {
+      out <- out + fac * nrm
+    } else if (nrm > 1e-12) {
+      wa <- weight[m] * a
+      if (deriv == 1L) {
+        out[m] <- fac * wa / nrm
+      } else {
+        out[m, m] <- fac * (diag(weight[m]^2, length(m)) / nrm -
+          tcrossprod(wa) / nrm^3)
+      }
+    }
+  }
+  out
+}
+
+# the adaptive lasso: the initial estimates; the model is fitted where the
+# alasso terms are replaced by ridge terms (init_lambda > 0), or removed
+# (init_lambda = 0: ML, if there are no other penalty terms); the result
+# (the vector of free parameters) is stored in lavoptions$.pen_alasso (see
+# lav_step11_estoptim()), and is used by lav_penalty_setup() for the weights
+lav_penalty_alasso_init <- function(lavmodel = NULL, lavpartable = NULL,
+                                    lavh1 = NULL, lavsamplestats = NULL,
+                                    lavdata = NULL, lavoptions = NULL,
+                                    lavcache = list()) {
+  lavoptions$.pen_alasso_init <- TRUE
+  x <- try(lav_model_est(
+    lavmodel = lavmodel, lavpartable = lavpartable, lavh1 = lavh1,
+    lavsamplestats = lavsamplestats, lavdata = lavdata,
+    lavoptions = lavoptions, lavcache = lavcache
+  ), silent = TRUE)
+  if (inherits(x, "try-error") || !isTRUE(attr(x, "converged"))) {
+    lav_msg_stop(gettext(
+      "adaptive lasso (type = \"alasso\"): the model that provides the
+       initial estimates did not converge; if the model is not identified
+       without the penalty terms, use a ridge penalty for the initial
+       estimates, by adding (for example) init_lambda = 0.01 to the penalty
+       term."))
+  }
+  as.numeric(x)
+}
+
+# does the model have penalty terms of this type?
+lav_penalty_has_type <- function(lavpenalty = NULL, type = "alasso") {
+  any(vapply(lavpenalty$terms, function(term) term$type == type,
+             logical(1L)))
 }
 
 # ---------------------------------------------------------------------------
@@ -879,10 +1185,30 @@ lav_penalty_hessian <- function(lavpenalty = NULL, x = NULL) {
 #     terms), jac, const
 # NULL if there are none
 lav_penalty_kink_info <- function(lavpenalty = NULL) {
-  par <- con <- integer(0L)
-  target <- thr <- numeric(0L)
+  par <- con <- grp <- integer(0L)
+  target <- thr <- wq <- numeric(0L)
+  n_grp <- 0L
   for (term in lavpenalty$terms) {
     if (!isTRUE(term$kink > 0)) {
+      next
+    }
+    if (term$type == "grlasso") {
+      # the group lasso: a set is held if the norm of the gradient
+      # (divided by the weights) is smaller than mult * sqrt(n); grp is
+      # the number of the set, and wq is the weight within the set
+      weight <- c(term$weight, term$con_weight)
+      set <- c(term$set_idx, term$con_set_idx)
+      keep <- weight > 0 & term$mult > 0
+      set_n <- tabulate(set[keep], nbins = max(c(set, 0L)))
+      n_idx <- length(term$idx)
+      is_idx <- seq_along(weight) <= n_idx
+      par <- c(par, c(term$idx, rep(NA_integer_, length(term$con_idx)))[keep])
+      con <- c(con, c(rep(NA_integer_, n_idx), term$con_idx)[keep])
+      target <- c(target, c(term$target, term$con_target)[keep])
+      thr <- c(thr, term$mult * sqrt(set_n[set[keep]]))
+      wq <- c(wq, weight[keep])
+      grp <- c(grp, n_grp + set[keep])
+      n_grp <- n_grp + length(set_n)
       next
     }
     thr_term <- term$mult * term$weight * term$kink
@@ -891,6 +1217,8 @@ lav_penalty_kink_info <- function(lavpenalty = NULL) {
     con <- c(con, rep(NA_integer_, sum(keep)))
     target <- c(target, term$target[keep])
     thr <- c(thr, thr_term[keep])
+    wq <- c(wq, rep(1, sum(keep)))
+    grp <- c(grp, integer(sum(keep)))
     if (length(term$con_idx) > 0L) {
       thr_term <- term$mult * term$con_weight * term$kink
       keep <- thr_term > 0
@@ -898,6 +1226,8 @@ lav_penalty_kink_info <- function(lavpenalty = NULL) {
       con <- c(con, term$con_idx[keep])
       target <- c(target, term$con_target[keep])
       thr <- c(thr, thr_term[keep])
+      wq <- c(wq, rep(1, sum(keep)))
+      grp <- c(grp, integer(sum(keep)))
     }
   }
   if (length(thr) == 0L) {
@@ -912,10 +1242,19 @@ lav_penalty_kink_info <- function(lavpenalty = NULL) {
        more) lasso or enet penalty terms must have the same target in all
        these terms."))
   }
+  if (any(grp > 0L) &&
+      any(duplicated(id) & (grp > 0L | grp[first][pos] > 0L))) {
+    lav_msg_stop(gettext(
+      "a parameter (or a penalized equality) with a group lasso penalty can
+       not be part of another set, or of another lasso-type penalty
+       term."))
+  }
   par <- par[first]
   con <- con[first]
   target <- target[first]
   thr <- as.numeric(tapply(thr, pos, sum))
+  wq <- wq[first]
+  grp <- grp[first]
   npar <- lavpenalty$npar
   jac <- matrix(0, length(par), npar)
   const <- -target
@@ -936,7 +1275,7 @@ lav_penalty_kink_info <- function(lavpenalty = NULL) {
     const[!is_par] <- con_0 - target[!is_par]
   }
   list(par = par, con = con, target = target, thr = thr, jac = jac,
-       const = const)
+       const = const, grp = grp, wq = wq)
 }
 
 # the coordinates of the optimizer: every penalized quantity with a kink
@@ -1301,7 +1640,7 @@ lav_penalty_nvcov <- function(nvar_cov = NULL, lavmodel = NULL,
 
 # the arguments of pen()
 lav_penalty_mod_names <- function() {
-  c("type", "weight", "target", "group")
+  c("type", "weight", "target", "group", "set")
 }
 
 # expand the arguments of a single pen() modifier (as text) to n canonical
@@ -1356,18 +1695,20 @@ lav_penalty_mod_expand <- function(mod_text = "", n = 1L, par_name = "") {
       tolower(as_text(args$type)),
     weight = if (is.null(args$weight)) 1 else as_num(args$weight),
     target = if (is.null(args$target)) 0 else as_num(args$target),
-    group  = if (is.null(args$group)) "default" else as_text(args$group)
+    group  = if (is.null(args$group)) "default" else as_text(args$group),
+    set    = if (is.null(args$set)) "default" else as_text(args$set)
   )
   ok <- all(lengths(out) %in% c(1L, n)) &&
     (is.null(args$type) || all(lav_penalty_type_valid(out$type))) &&
     all(is.finite(out$weight)) && all(out$weight >= 0) &&
     all(is.finite(out$target)) &&
-    !anyNA(out$group) && all(nchar(out$group) > 0L)
+    !anyNA(out$group) && all(nchar(out$group) > 0L) &&
+    !anyNA(out$set) && all(nchar(out$set) > 0L)
   if (!ok) {
     lav_msg_stop(gettextf(
       "invalid pen() modifier for %1$s: pen(%2$s); type must be \"ridge\",
-       \"log\", \"lasso\", \"enet\" or the name of a user-supplied penalty
-       function, weight a
+       \"log\", \"lasso\", \"enet\", \"scad\", \"mcp\", \"lsp\", \"alasso\",
+       \"grlasso\" or the name of a user-supplied penalty function, weight a
        non-negative number, target a number, and group a name; in a
        multiple group analysis, use c() to specify a value per group.",
       par_name, mod_text))
@@ -1389,6 +1730,9 @@ lav_penalty_mod_expand <- function(mod_text = "", n = 1L, par_name = "") {
     if (out$group[i] != "default") {
       txt <- c(txt, paste0("group = \"", out$group[i], "\""))
     }
+    if (out$set[i] != "default") {
+      txt <- c(txt, paste0("set = \"", out$set[i], "\""))
+    }
     paste0("pen(", paste(txt, collapse = ", "), ")")
   }, character(1L))
 }
@@ -1398,6 +1742,7 @@ lav_penalty_mod_parse <- function(pen = character(0L)) {
   out <- data.frame(
     type = rep(NA_character_, length(pen)), weight = rep(1, length(pen)),
     target = rep(0, length(pen)), group = rep("default", length(pen)),
+    set = rep("default", length(pen)),
     stringsAsFactors = FALSE
   )
   for (i in seq_along(pen)) {

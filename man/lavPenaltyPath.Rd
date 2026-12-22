@@ -80,7 +80,7 @@ information criteria use the (unpenalized) loglikelihood, evaluated at the
 penalized estimates, and the effective number of parameters:
 AIC = -2 logl + 2 edf, and BIC = -2 logl + log(N) edf.
 
-For a lasso (or elastic net) penalty, the estimates of the penalized
+For a lasso (or elastic net, scad, mcp, lsp) penalty, the estimates of the penalized
 parameters can be exactly equal to their target (zero), and the penalized
 equalities can hold exactly; these parameters are treated as fixed
 parameters (and these equalities as equality constraints) when the

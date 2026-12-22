@@ -1132,6 +1132,9 @@ lav_summary_print <- function(x, ..., nd = 3L) {
                         else "lambda"))
         c2 <- c(c2,
           if (isTRUE(term$user)) paste0(term$type, " (user)")
+          else if (term$type %in% c("scad", "mcp", "lsp")) toupper(term$type)
+          else if (term$type == "alasso") "Adaptive lasso"
+          else if (term$type == "grlasso") "Group lasso"
           else lav_print_capitalize(term$type),
           # (refit: the held quantities are held, the others are free)
           if (isTRUE(term$refit)) "(refit)"
@@ -1140,11 +1143,23 @@ lav_summary_print <- function(x, ..., nd = 3L) {
           c1 <- c(c1, paste(prefix, "alpha"))
           c2 <- c(c2, format(term$alpha, digits = 4L))
         }
+        if (!is.null(term$gamma)) {
+          c1 <- c(c1, paste(prefix, "gamma"))
+          c2 <- c(c2, format(term$gamma, digits = 4L))
+        }
         ncon <- if (is.null(term$ncon)) 0L else term$ncon
         if (term$npar > 0L || ncon == 0L) {
           c1 <- c(c1, if (nterms > 1L) paste(prefix, "number of parameters")
                       else "Number of penalized parameters")
           c2 <- c(c2, term$npar)
+        }
+        if (!is.null(term$nset)) {
+          c1 <- c(c1, if (nterms > 1L) {
+            paste(prefix, c("number of sets", "number of sets held"))
+          } else {
+            c("Number of sets", "Number of sets held")
+          })
+          c2 <- c(c2, term$nset, term$nset_held)
         }
         if (!is.null(term$nheld) && term$npar > 0L) {
           where <- if (isFALSE(term$target_zero)) "at target" else "at zero"

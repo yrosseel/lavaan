@@ -134,6 +134,21 @@ lav_step11_estoptim <- function(lavdata = NULL,
         lavmodel = lavmodel, lavpartable = lavpartable,
         lavsamplestats = lavsamplestats, lavoptions = lavoptions
       )
+      # the adaptive lasso: the initial estimates (for the weights) are
+      # computed first (once: they are kept if the model is fitted again
+      # using the same options, eg in lavPenaltyPath())
+      if (!is.null(lavpenalty_check) && is.null(lavoptions$.pen_alasso) &&
+          lav_penalty_has_type(lavpenalty_check, "alasso")) {
+        lavoptions$.pen_alasso <- lav_penalty_alasso_init(
+          lavmodel = lavmodel, lavpartable = lavpartable, lavh1 = lavh1,
+          lavsamplestats = lavsamplestats, lavdata = lavdata,
+          lavoptions = lavoptions, lavcache = lavcache
+        )
+        lavpenalty_check <- lav_penalty_setup(
+          lavmodel = lavmodel, lavpartable = lavpartable,
+          lavsamplestats = lavsamplestats, lavoptions = lavoptions
+        )
+      }
       # lasso/enet: not available for all models/options
       if (!is.null(lavpenalty_check) &&
           !is.null(lav_penalty_kink_info(lavpenalty_check))) {

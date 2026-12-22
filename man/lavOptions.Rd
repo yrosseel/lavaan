@@ -567,7 +567,9 @@ Estimation options:
       \code{"ridge"} (the sum of the squared differences between the
       selected parameters and their target values), \code{"lasso"} (the
       sum of the absolute differences), \code{"enet"} (the elastic net: a
-      mixture of lasso and ridge; see below), or the name of a
+      mixture of lasso and ridge; see below), \code{"scad"}, \code{"mcp"},
+      \code{"lsp"}, \code{"alasso"} (the adaptive lasso) or
+      \code{"grlasso"} (the group lasso; see below), or the name of a
       user-supplied penalty function (see below);
       \code{par}: the parameters that are penalized: one or more keywords
       (\code{"variances"}, \code{"ov_variances"}, \code{"lv_variances"},
@@ -589,7 +591,13 @@ Estimation options:
       (default 0.5); the penalty for a single parameter is
       \code{alpha} times the absolute difference plus \code{1 - alpha}
       times the squared difference, so that \code{alpha = 1} is the lasso,
-      and \code{alpha = 0} is ridge.
+      and \code{alpha = 0} is ridge;
+      \code{gamma}: only for \code{type = "scad"} (larger than 2; default
+      3.7), \code{"mcp"} (larger than 1; default 3) and \code{"lsp"}
+      (positive; default 1): the shape parameter (see below);
+      \code{power} and \code{init_lambda}: only for
+      \code{type = "alasso"} (see below);
+      \code{set}: only for \code{type = "grlasso"} (see below).
       \code{group}: instead of \code{par}, the name of a group of
       parameters that are marked with the \code{pen()} modifier in the
       model syntax (see \code{\link{model.syntax}}); for these parameters,
@@ -653,11 +661,58 @@ Estimation options:
       \code{pen_held_con} element. The penalized quantities (the
       parameters and the equalities) must be linearly independent: the
       three equalities \code{a =p= b}, \code{b =p= c} and
-      \code{a =p= c} can not be used together. For an adaptive lasso, use the
-      \code{weight} element (or the \code{weight} argument of
-      \code{pen()}), with weights that are based on an initial set of
-      estimates (for example, one over the absolute value of the
-      estimates). These two types are (for now) only available for the
+      \code{a =p= c} can not be used together. Three other types are
+      handled in the same way (they are also not differentiable at zero,
+      and result in estimates that are exactly zero), but they penalize
+      large values less than the lasso, so that the estimates of the
+      parameters that are not held are less biased:
+      \code{"scad"} (the smoothly clipped absolute deviation penalty: the
+      same as the lasso if the absolute value of the penalized quantity u
+      is smaller than \code{lambda}; then quadratic, and constant if
+      \eqn{|u| > \gamma \lambda}), \code{"mcp"} (the minimax concave
+      penalty: \eqn{\lambda |u| - u^2 / (2 \gamma)} if
+      \eqn{|u| \le \gamma \lambda}, and constant for larger values), and
+      \code{"lsp"} (the log-sum penalty:
+      \eqn{\lambda \log(1 + |u| / \gamma)}); here, \eqn{\lambda} is the
+      value of \code{lambda} (divided by the sample size if
+      \code{n_scaled = TRUE}), and the penalty for a single quantity is
+      multiplied by its weight. These three penalties are not convex: the
+      penalized discrepancy function can have several local minima, and
+      the solution may depend on the starting values; by default, all
+      the penalized quantities are held first, and if \code{start} is a
+      fitted object, the optimizer starts from its estimates
+      (\code{lavPenaltyPath()} uses the solution for the previous value of
+      lambda). The adaptive lasso (\code{type = "alasso"}) is the lasso,
+      where the weight of each penalized quantity is divided by the
+      absolute value of this quantity for an initial set of estimates,
+      raised to the power \code{power} (default 1): quantities that are
+      large in the initial solution are penalized less. The initial
+      estimates are those of the same model without the adaptive lasso
+      terms (the other penalty terms are kept); if this model is not
+      identified, a ridge penalty can be used for the initial estimates,
+      by setting \code{init_lambda} (the value of lambda of this ridge
+      penalty; default 0) to a positive value, for example
+      \code{penalty = list(type = "alasso", lambda = 0.02,
+      init_lambda = 0.05)}. The initial estimates are computed once, and
+      are not changed by \code{lavPenaltyPath()}. Weights can also be
+      provided directly, using the \code{weight} element (or the
+      \code{weight} argument of \code{pen()}) of a lasso term. The group
+      lasso (\code{type = "grlasso"}): the penalized quantities are
+      divided in sets, and the penalty for a set is the square root of
+      the sum of the squared (weighted) quantities, multiplied by the
+      square root of the size of the set; the quantities of a set are
+      either all zero (the set is held), or none of them is. The sets
+      are defined by the \code{set} element: \code{"rhs"} or
+      \code{"lhs"} (a set for each right-hand side, or left-hand side,
+      variable of the selected parameters: for example, all the
+      cross-loadings of an indicator, or all the effects of a predictor),
+      or a vector with a label for each selected parameter; by default,
+      all the selected parameters are a single set. In the model syntax,
+      the \code{set} argument of \code{pen()} is used, as in
+      \code{pen(grlasso, set = a)*x1}; in a multiple group analysis, the
+      parameters of the different groups are then in the same set. A
+      quantity can not be part of two sets, or of a set and another
+      lasso-type term. These types are (for now) only available for the
       (default) \code{nlminb} optimizer, and for models without nonlinear
       equality constraints and without inequality constraints; linear
       equality constraints (including \code{group.equal}) are possible,
