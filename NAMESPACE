@@ -86,7 +86,7 @@ export("lavaan", "cfa", "sem", "growth",
        "lavExport",
        "lavTest", "lavTestLRT", "lavTestWald", "lavTestScore",
        "lavTestNET", "lavTestAlignment", "lavCompareGroups",
-       "lavPenaltyPath",
+       "lavPenaltyPath", "lavPenaltySplit", "lavPenaltyInference",
        "lavMatrixRepresentation",
        "lav_mplus_lavaan", "mplus2lavaan",
        "lav_mplus_syntax_model", "mplus2lavaan.modelSyntax",
@@ -280,6 +280,8 @@ S3method(print, lavaan.matrix, lav_mat_print)
 S3method(print, lavaan.net, lav_net_print)
 S3method(print, lavaan.penalty.path, lav_penalty_path_print)
 S3method(plot, lavaan.penalty.path, lav_penalty_path_plot)
+S3method(print, lavaan.penalty.split, lav_penalty_split_print)
+S3method(print, lavaan.penalty.inference, lav_penalty_inference_print)
 S3method(print, lavaan.matrix.symmetric, lav_mat_sym_print)
 S3method(print, lavaan.vector, lav_vector_print)
 S3method(print, lavaan.parameterEstimates, lav_parameterestimates_print)

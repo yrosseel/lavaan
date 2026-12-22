@@ -20,6 +20,12 @@
 #   are based on it; edf = trace[(I + D)^{-1} I], where I is the information
 #   matrix, and D is the hessian of the penalty
 #
+# - select: the value of lambda with the smallest value of an information
+#   criterion ("bic", "aic"), or of the cross-validation criterion ("cv";
+#   see lav_penalty_cv() in lav_penalty_inference.R); the fit for this
+#   value is stored (element selected), and is used for the refit, and for
+#   the inference after selection (lavPenaltyInference())
+#
 # YR/Claude Dec 2026: first version
 
 lavPenaltyPath <- function(object, # nolint
@@ -30,6 +36,9 @@ lavPenaltyPath <- function(object, # nolint
                            term = NULL,
                            select = "bic",
                            refit = FALSE,
+                           cv_folds = 5L,
+                           cv_seed = NULL,
+                           cv_rule = "min",
                            store_fits = FALSE,
                            verbose = FALSE,
                            ...) {
@@ -157,8 +166,28 @@ lavPenaltyPath <- function(object, # nolint
   }
 
   select <- tolower(select[1L])
-  if (!select %in% c("bic", "aic", "none")) {
-    lav_msg_stop(gettext("select must be \"bic\", \"aic\" or \"none\"."))
+  if (!select %in% c("bic", "aic", "cv", "none")) {
+    lav_msg_stop(gettext(
+      "select must be \"bic\", \"aic\", \"cv\" or \"none\"."))
+  }
+  if (select == "cv") {
+    # cross-validation: the raw data are needed
+    lav_penalty_raw_check(object, cv = TRUE)
+    if (!is.numeric(cv_folds) || length(cv_folds) != 1L || is.na(cv_folds) ||
+        cv_folds < 2 || cv_folds > min(unlist(object@Data@nobs))) {
+      lav_msg_stop(gettext(
+        "cv_folds must be a single number: at least 2, and not larger than
+         the number of observations (per group)."))
+    }
+    cv_folds <- as.integer(cv_folds)
+    if (!is.null(cv_seed) && (!is.numeric(cv_seed) ||
+                              length(cv_seed) != 1L || is.na(cv_seed))) {
+      lav_msg_stop(gettext("cv_seed must be a single number."))
+    }
+    cv_rule <- tolower(cv_rule[1L])
+    if (!cv_rule %in% c("min", "1se")) {
+      lav_msg_stop(gettext("cv_rule must be \"min\" or \"1se\"."))
+    }
   }
   if (!is.logical(refit) || length(refit) != 1L || is.na(refit)) {
     lav_msg_stop(gettext("refit must be TRUE or FALSE."))
@@ -167,7 +196,7 @@ lavPenaltyPath <- function(object, # nolint
         lavpenalty)))) {
     lav_msg_stop(gettext(
       "refit = TRUE needs lasso (or enet) penalty terms, and select =
-       \"bic\" or \"aic\"."))
+       \"bic\", \"aic\" or \"cv\"."))
   }
 
   # refit the model for a single value of lambda
@@ -212,6 +241,7 @@ lavPenaltyPath <- function(object, # nolint
 
   # default sequence of lambda values
   start <- object@ParTable$est
+  lambda_default <- is.null(lambda)
   if (is.null(lambda)) {
     lambda_big <- 1e+06
     fit_big <- fit_lambda(lambda_big, start = start, warm = FALSE)
@@ -284,6 +314,7 @@ lavPenaltyPath <- function(object, # nolint
   )
   fit_best <- NULL
   crit_best <- Inf
+  est_list <- vector("list", nlam)
   fits <- vector("list", if (store_fits) nlam else 0L)
   ntotal <- object@SampleStats@ntotal
   for (i in seq_len(nlam)) {
@@ -307,6 +338,7 @@ lavPenaltyPath <- function(object, # nolint
     }
     # warm start for the next value
     start <- fit@ParTable$est
+    est_list[[i]] <- start
     coef_mat[i, ] <- fit@ParTable$est[free_idx]
     u <- u_fit(fit)
     if (is.null(pen_mat)) {
@@ -331,7 +363,7 @@ lavPenaltyPath <- function(object, # nolint
     }
     # the best fit so far (the first one, if there are ties: the largest
     # value of lambda)
-    if (select != "none" && is.finite(out_fit[[select]][i]) &&
+    if (select %in% c("aic", "bic") && is.finite(out_fit[[select]][i]) &&
         out_fit[[select]][i] < crit_best - 1e-08) {
       crit_best <- out_fit[[select]][i]
       fit_best <- fit
@@ -346,23 +378,65 @@ lavPenaltyPath <- function(object, # nolint
       "the model did not converge for any of the lambda values."))
   }
 
+  # cross-validation: the model is fitted (for the same sequence of lambda
+  # values) to the data without a fold, and evaluated for the data in this
+  # fold; see lav_penalty_cv()
+  best <- NULL
+  if (select == "cv" && any(out_fit$converged)) {
+    cv <- lav_penalty_cv(
+      object = object, lambda = lambda, penalty = penalty, vary = vary,
+      nfolds = cv_folds, seed = cv_seed, start = est_list, verbose = verbose
+    )
+    out_fit$cv <- cv$cv
+    out_fit$cv_se <- cv$se
+    cv_ok <- which(is.finite(out_fit$cv) & out_fit$converged)
+    if (length(cv_ok) > 0L) {
+      best <- cv_ok[which.min(out_fit$cv[cv_ok])]
+      if (cv_rule == "1se" && is.finite(out_fit$cv_se[best])) {
+        # the largest value of lambda with a cv value that is within one
+        # standard error of the smallest value
+        best <- cv_ok[out_fit$cv[cv_ok] <= out_fit$cv[best] +
+                        out_fit$cv_se[best]][1L]
+      }
+      fit_best <- fit_lambda(lambda[best], start = est_list[[best]])
+      if (inherits(fit_best, "try-error")) {
+        fit_best <- NULL
+      }
+    } else {
+      lav_msg_warn(gettext(
+        "cross-validation failed for all the lambda values."))
+    }
+  }
+
   out <- list(
     lambda = lambda, fit = out_fit, coef = coef_mat, pen = pen_mat,
-    term = vary, group = vary_groups, ntotal = ntotal
+    term = vary, group = vary_groups, ntotal = ntotal,
+    lambda_default = lambda_default
   )
   if (store_fits) {
     out$fits <- fits
   }
   # selection: the value of lambda with the smallest value of the criterion
   if (select != "none" && !is.null(fit_best)) {
-    best <- which.min(out_fit[[select]])
+    if (is.null(best)) {
+      best <- which.min(out_fit[[select]])
+    }
     out$select <- list(criterion = select, index = best,
                        lambda = lambda[best])
+    if (select == "cv") {
+      out$select$rule <- cv_rule
+      out$select$folds <- cv_folds
+    }
+    # the fit for the selected value of lambda (computed with se = "none"),
+    # and the options of the original object that were changed (used by
+    # lavPenaltyInference() and lavPenaltySplit())
+    out$selected <- fit_best
+    opt_names <- c("se", "test", "baseline", "check.post", "fit.by.level")
+    out$options <- object@Options[opt_names]
     if (refit) {
       # the standard errors, the test statistic, ... as for the original
       # object
-      for (name in c("se", "test", "baseline", "check.post",
-                     "fit.by.level")) {
+      for (name in opt_names) {
         fit_best@Options[[name]] <- object@Options[[name]]
       }
       out$refit <- try(lav_penalty_refit(fit_best), silent = TRUE)
@@ -490,6 +564,10 @@ lav_penalty_path_print <- function(x, ..., nd = 3L) {
   write.table(m, row.names = TRUE, col.names = FALSE, quote = FALSE)
   cat("\n")
   tab <- x$fit[, c("lambda", "chisq", "edf", "aic", "bic")]
+  if (!is.null(x$fit$cv)) {
+    tab$cv <- round(x$fit$cv, nd + 1L)
+    tab$cv_se <- round(x$fit$cv_se, nd + 1L)
+  }
   if (!is.null(x$fit$held) && any(!is.na(x$fit$held))) {
     tab$held <- x$fit$held
   }
@@ -506,8 +584,14 @@ lav_penalty_path_print <- function(x, ..., nd = 3L) {
   print(tab, row.names = FALSE)
   cat("\n")
   if (!is.null(x$select)) {
-    cat("Smallest ", toupper(x$select$criterion), ": lambda = ",
-        signif(x$select$lambda, 4L), "\n", sep = "")
+    if (x$select$criterion == "cv") {
+      cat("Cross-validation (", x$select$folds, " folds, rule = \"",
+          x$select$rule, "\"): lambda = ", signif(x$select$lambda, 4L),
+          "\n", sep = "")
+    } else {
+      cat("Smallest ", toupper(x$select$criterion), ": lambda = ",
+          signif(x$select$lambda, 4L), "\n", sep = "")
+    }
     if (!is.null(x$refit)) {
       cat("The refit of this model (the held quantities are fixed, the",
           "others are not\npenalized) is in the element 'refit'.\n")

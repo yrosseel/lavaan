@@ -9,7 +9,8 @@ the tuning parameter lambda (the regularization path).}
 \usage{
 lavPenaltyPath(object, lambda = NULL, n_lambda = 30L,
                lambda_min_ratio = 1e-03, tol = 0.01, term = NULL,
-               select = "bic", refit = FALSE,
+               select = "bic", refit = FALSE, cv_folds = 5L,
+               cv_seed = NULL, cv_rule = "min",
                store_fits = FALSE, verbose = FALSE, ...)
 
 \method{print}{lavaan.penalty.path}(x, ..., nd = 3L)
@@ -38,11 +39,22 @@ lavPenaltyPath(object, lambda = NULL, n_lambda = 30L,
   user-supplied penalty function) for which lambda is not divided by the
   sample size are selected.}
 \item{select}{Character. The criterion that is used to select a value of
-  lambda: \code{"bic"} (the default), \code{"aic"}, or \code{"none"}.}
+  lambda: \code{"bic"} (the default), \code{"aic"}, \code{"cv"}
+  (cross-validation; see Details), or \code{"none"}.}
 \item{refit}{Logical. Only for lasso (or elastic net) penalty terms. If
   \code{TRUE}, the model is fitted again for the selected value of lambda,
   where the penalized quantities that are held stay where they are, and the
   other quantities are no longer penalized by these terms (see Details).}
+\item{cv_folds}{Integer. Only if \code{select = "cv"}: the number of
+  folds.}
+\item{cv_seed}{Only if \code{select = "cv"}: a seed for the random
+  assignment of the cases to the folds (the state of the random number
+  generator is restored afterwards). If \code{NULL}, the current state of
+  the random number generator is used.}
+\item{cv_rule}{Character. Only if \code{select = "cv"}: \code{"min"}
+  (the value of lambda with the smallest cross-validation criterion), or
+  \code{"1se"} (the largest value of lambda for which the criterion is
+  within one standard error of the smallest value).}
 \item{store_fits}{Logical. If \code{TRUE}, the fitted lavaan objects are
   stored (without standard errors) in the element \code{fits}.}
 \item{verbose}{Logical. If \code{TRUE}, show the progress.}
@@ -107,7 +119,24 @@ the standard errors and the test statistic(s) that were requested for
 this refit do not reflect the fact that the set of held quantities (and
 the value of lambda) was selected using the same data. For each value of
 lambda, the parameters that were held for the previous value are held at
-first, and the others start on the same side of their target.
+first, and the others start on the same side of their target. See
+\code{\link{lavPenaltyInference}} and \code{\link{lavPenaltySplit}} for
+p-values and confidence intervals that do take the selection into account.
+
+Cross-validation (\code{select = "cv"}): the cases are randomly divided in
+\code{cv_folds} folds (per group). For every fold, the model is fitted for
+the whole sequence of lambda values to the cases that are not in this fold,
+and the (unpenalized) loglikelihood of the cases in this fold is computed,
+using the model-implied mean vector and covariance matrix (if the model has
+no mean structure, the sample means of the other cases are used). The
+criterion (column \code{cv}) is minus two times the sum of these
+loglikelihoods, divided by the number of cases; \code{cv_se} is the
+standard error of the mean of the values per fold. The raw data are
+needed; cross-validation is available for continuous data (complete, or
+with missing values if \code{missing = "ml"}), and not (yet) for clustered
+or multilevel data, sampling weights, categorical data or
+\code{conditional.x = TRUE}. The weights of an adaptive lasso penalty are
+computed again for every fold.
 }
 \value{
 A list of class \code{lavaan.penalty.path} with the following elements:
@@ -117,7 +146,7 @@ A list of class \code{lavaan.penalty.path} with the following elements:
   statistic), \code{df}, \code{penalty} (the value of the penalty terms),
   \code{edf}, \code{logl}, \code{aic}, \code{bic} and \code{held} (the
   number of penalized quantities that are held; lasso and elastic net
-  only).}
+  only); if \code{select = "cv"}: \code{cv} and \code{cv_se}.}
 \item{coef}{A matrix with the parameter estimates (one row per value of
   lambda).}
 \item{pen}{A matrix with the penalized quantities of the selected penalty
@@ -126,13 +155,18 @@ A list of class \code{lavaan.penalty.path} with the following elements:
 \item{select}{A list with the criterion, and the position (\code{index})
   and the value (\code{lambda}) of the selected value of lambda (not if
   \code{select = "none"}).}
+\item{selected}{The (penalized) fit for the selected value of lambda: a
+  fitted lavaan object, without standard errors (not if
+  \code{select = "none"}).}
 \item{refit}{The refit of the selected model: a fitted lavaan object (only
   if \code{refit = TRUE}).}
 \item{fits}{The fitted models (only if \code{store_fits = TRUE}).}
 }
 \seealso{
 \code{\link{model.syntax}} for the \code{pen()} modifier, and
-\code{\link{lavOptions}} (the \code{estimator} option) for the penalty terms.
+\code{\link{lavOptions}} (the \code{estimator} option) for the penalty terms;
+\code{\link{lavPenaltyInference}} and \code{\link{lavPenaltySplit}} for
+inference after selection.
 }
 \examples{
 ## shrink the loadings of each factor towards each other
@@ -160,4 +194,10 @@ fit <- cfa(model, data = HolzingerSwineford1939, std.lv = TRUE,
 path <- lavPenaltyPath(fit, n_lambda = 10, refit = TRUE)
 path
 summary(path$refit)
+
+\dontrun{
+## select lambda by cross-validation
+path <- lavPenaltyPath(fit, n_lambda = 10, select = "cv", cv_seed = 1234)
+path
+}
 }
