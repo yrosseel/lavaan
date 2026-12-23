@@ -1148,6 +1148,10 @@ lav_summary_print <- function(x, ..., nd = 3L) {
           c1 <- c(c1, paste(prefix, "gamma"))
           c2 <- c(c2, format(term$gamma, digits = 4L))
         }
+        if (!is.null(term$std)) {
+          c1 <- c(c1, paste(prefix, "metric"))
+          c2 <- c(c2, term$std)
+        }
         ncon <- if (is.null(term$ncon)) 0L else term$ncon
         if (term$npar > 0L || ncon == 0L) {
           c1 <- c(c1, if (nterms > 1L) paste(prefix, "number of parameters")

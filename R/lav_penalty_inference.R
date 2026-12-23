@@ -940,6 +940,14 @@ lav_penalty_si_setup <- function(object, condition = NULL) {
        model contains a term of type %s); see lavPenaltySplit() for data
        splitting.", dQuote(lavpenalty$terms[[which(bad)[1L]]]$type)))
   }
+  # (a standardized metric: the thresholds depend on the estimates, and the
+  # solution is not a piecewise linear function of the data)
+  if (!is.null(lavpenalty$std_model)) {
+    lav_msg_stop(gettext(
+      "inference after selection (the polyhedral method) is not available
+       for penalty terms in a standardized metric (the std element); see
+       lavPenaltySplit() for data splitting."))
+  }
   if (!is.null(fit@Options$.pen_refit)) {
     lav_msg_stop(gettext(
       "object is a refit; use the penalized fit (or the result of

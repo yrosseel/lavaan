@@ -600,6 +600,39 @@ Estimation options:
       \code{power} and \code{init_lambda}: only for
       \code{type = "alasso"} (see below);
       \code{set}: only for \code{type = "grlasso"} (see below).
+      \code{std}: the metric of the penalized parameters: \code{"none"}
+      (default: the parameters as they are), \code{"std.lv"} or
+      \code{"std.all"}: the penalty is applied to the standardized
+      version of each parameter, as shown by
+      \code{standardizedSolution()} with the same \code{type} (a
+      regression coefficient is multiplied by the standard deviation of
+      the predictor and divided by the one of the outcome, a covariance
+      becomes a correlation, ...), where the (model-implied) standard
+      deviations are functions of the parameters, as in
+      \code{penalty = list(type = "lasso", par = "regressions",
+      lambda = 0.1, std = "std.lv")}. For \code{"std.lv"}, only the
+      latent variables are standardized. A parameter is zero if and only
+      if its standardized version is zero, so the lasso-type penalties
+      still set parameters exactly to zero. This element is needed if a
+      penalized parameter depends on the scale of a latent variable that
+      is set by a marker indicator (a regression where a latent variable
+      is the outcome, or a (co)variance of latent variables): the
+      optimizer can then lower the penalty without changing the
+      (standardized) effect, by making the latent variable smaller and
+      its other loadings larger, at the cost of the fit of the marker
+      indicator only; for larger values of lambda, the penalized
+      discrepancy function then has no minimum (the loadings diverge,
+      the model does not converge, or a local solution is reported).
+      The standardized parameters do not depend on the way the scale of
+      the latent variables is set, and neither does the solution. Not
+      available for \code{type = "log"}, \code{"grlasso"} and
+      \code{"cappedl1"}, for penalized equalities, for a target that is
+      not zero, and if \code{conditional.x = TRUE}; the term applies to
+      all its parameters (also those with a \code{pen()} modifier);
+      \code{pen_se} and the effective number of parameters ignore the
+      derivatives of the standard deviations; the inference after
+      selection of \code{lavPenaltyInference()} is not available (use
+      \code{lavPenaltySplit()}).
       \code{group}: instead of \code{par}, the name of a group of
       parameters that are marked with the \code{pen()} modifier in the
       model syntax (see \code{\link{model.syntax}}); for these parameters,

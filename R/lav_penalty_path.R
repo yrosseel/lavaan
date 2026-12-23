@@ -270,6 +270,14 @@ lavPenaltyPath <- function(object, # nolint
       if (!is.null(kink_0)) {
         pos <- match(kink_id(kink_big), kink_id(kink_0))
         thr_fixed[!is.na(pos)] <- kink_0$thr[pos[!is.na(pos)]]
+        # (a term in a standardized metric that does not follow the path:
+        # its thresholds are not known here)
+        if (any(kink_0$sterm > 0L)) {
+          lav_msg_stop(gettext(
+            "could not determine a default sequence of lambda values (a
+             penalty term in a standardized metric does not follow the
+             path); use the lambda= argument."))
+        }
       }
       thr_unit <- (kink_big$thr - thr_fixed) / lambda_big
       ok <- thr_unit > 0

@@ -870,6 +870,21 @@ lav_model_est <- function(lavmodel = NULL,
   #
   # returns the (last) output of the optimizer, with an extra element
   # kink_iterations: the number of iterations of the extra runs
+  # the thresholds for the vector x of the optimizer
+  kink_thr <- function(x) {
+    if (is.null(kink$sterm) || !any(kink$sterm > 0L)) {
+      return(kink$thr)
+    }
+    x <- x / scale
+    if (lavmodel@eq.constraints) {
+      x <- as.numeric(lavmodel@eq.constraints.K %*% x) +
+        lavmodel@eq.constraints.k0
+    }
+    if (pd_flag) {
+      x <- lav_model_pd_to_model(x, pd = pd)
+    }
+    lav_penalty_kink_thr(lavpenalty, kink = kink, x = x)
+  }
   kink_loop <- function(optim_out, rerun = NULL, max_rounds = 200L) {
     extra <- 0L
     kink_round <- 0L
@@ -926,17 +941,20 @@ lav_model_est <- function(lavmodel = NULL,
       kink_bounds()
       # held: first-order condition?
       dx <- gradient_function(x)[idx] * scale[idx]
-      slack <- abs(dx) - kink$thr
+      # (the thresholds: fixed, unless a parameter is penalized in a
+      # standardized metric)
+      thr_x <- kink_thr(x)
+      slack <- abs(dx) - thr_x
       viol <- sgn == 0 & kink$grp == 0L &
-        slack > tol_rel * kink$thr + tol_abs
+        slack > tol_rel * thr_x + tol_abs
       # the group lasso: the norm per set
       g_viol <- g_tiny <- integer(0L)
       for (g in grp_ids) {
         g_idx <- which(kink$grp == g)
         if (sgn[g_idx[1L]] == 0) {
           g_norm <- sqrt(sum((dx[g_idx] / kink$wq[g_idx])^2))
-          if (g_norm - kink$thr[g_idx[1L]] >
-              tol_rel * kink$thr[g_idx[1L]] + tol_abs) {
+          if (g_norm - thr_x[g_idx[1L]] >
+              tol_rel * thr_x[g_idx[1L]] + tol_abs) {
             g_viol <- c(g_viol, g)
           }
         } else if (!pruned[g_idx[1L]] &&
@@ -1911,7 +1929,8 @@ lav_model_est <- function(lavmodel = NULL,
     attr(x, "pen_kink") <- data.frame(
       par = kink$par, con = kink$con, grp = kink$grp, held = held,
       grad = if (is.null(kink_grad)) NA_real_ else kink_grad,
-      thr = kink$thr
+      # (a standardized metric: the threshold depends on the estimates)
+      thr = lav_penalty_kink_thr(lavpenalty, kink = kink, x = as.numeric(x))
     )
   }
   attr(x, "dx") <- dx

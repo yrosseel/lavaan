@@ -336,6 +336,7 @@ lav_object_summary <- function(object, header = TRUE,
                  n_scaled = term$n_scaled, npar = length(term$idx),
                  ncon = length(term$con_idx),
                  alpha = if (term$type == "enet") term$alpha else NULL,
+                 std = if (is.null(term$sref)) NULL else term$std,
                  gamma = if (term$type %in% c("scad", "mcp", "lsp",
                                               "cappedl1")) {
                    term$gamma

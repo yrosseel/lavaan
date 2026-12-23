@@ -91,7 +91,12 @@
 # the (canonical) names of the elements of a single penalty term
 lav_penalty_term_names <- function() {
   c("type", "par", "group", "lambda", "n_scaled", "weight", "target",
-    "alpha", "gamma", "power", "init_lambda", "set")
+    "alpha", "gamma", "power", "init_lambda", "set", "std")
+}
+
+# the metrics for the penalized parameters (the std element of a term)
+lav_penalty_std_values <- function() {
+  c("none", "std.lv", "std.all")
 }
 
 # the available (built-in) types
@@ -492,6 +497,40 @@ lav_penalty_check <- function(penalty = NULL, pen_fun = NULL) {
       }
     }
 
+    # std: the metric of the penalized parameters: "none" (the parameters
+    # as they are), "std.lv" (the latent variables are standardized) or
+    # "std.all" (all the variables are standardized); TRUE is "std.all"
+    if (is.null(term$std) || isFALSE(term$std) ||
+        (length(term$std) == 1L && is.na(term$std))) {
+      term$std <- "none"
+    } else if (isTRUE(term$std)) {
+      term$std <- "std.all"
+    }
+    if (!is.character(term$std) || length(term$std) != 1L) {
+      lav_msg_stop(gettextf(
+        "penalty term %1$s: std must be one of %2$s.", k,
+        lav_msg_view(lav_penalty_std_values(), log_sep = "or")))
+    }
+    term$std <- sub("_", ".", tolower(term$std), fixed = TRUE)
+    if (!term$std %in% lav_penalty_std_values()) {
+      lav_msg_stop(gettextf(
+        "penalty term %1$s: std must be one of %2$s.", k,
+        lav_msg_view(lav_penalty_std_values(), log_sep = "or")))
+    }
+    if (term$std != "none") {
+      if (!is.na(term$type) &&
+          term$type %in% c("log", "grlasso", "cappedl1")) {
+        lav_msg_stop(gettextf(
+          "penalty term %1$s: std = %2$s is not available for a penalty of
+           type %3$s.", k, dQuote(term$std), dQuote(term$type)))
+      }
+      if (any(term$target != 0)) {
+        lav_msg_stop(gettextf(
+          "penalty term %1$s: std = %2$s is only available if the target is
+           zero.", k, dQuote(term$std)))
+      }
+    }
+
     penalty[[k]] <- term[lav_penalty_term_names()]
   }
 
@@ -792,11 +831,41 @@ lav_penalty_setup <- function(lavmodel = NULL, lavpartable = NULL,
       target <- target[keep]
       set <- set[keep]
 
+      # the penalized parameters in a standardized metric (std): the
+      # penalty is rho(s * u), where the scale factor s is a ratio of
+      # (model-implied) standard deviations; see lav_penalty_std_refs()
+      std <- if (is.null(term$std)) "none" else term$std
+      sref <- NULL
+      if (std != "none") {
+        if (sub$type %in% c("log", "grlasso", "cappedl1")) {
+          lav_msg_stop(gettextf(
+            "std = %1$s is not available for a penalty of type %2$s.",
+            dQuote(std), dQuote(sub$type)))
+        }
+        if (length(sub$con_idx) > 0L) {
+          lav_msg_stop(gettextf(
+            "std = %s is not available for penalized equalities (the =p=
+             operator).", dQuote(std)))
+        }
+        if (any(target != 0)) {
+          lav_msg_stop(gettextf(
+            "std = %s is only available if the target of the penalized
+             parameters is zero.", dQuote(std)))
+        }
+        sref <- lav_penalty_std_refs(free_idx, std = std,
+                                     lavmodel = lavmodel,
+                                     lavpartable = lavpartable)
+      }
+
       # the adaptive lasso: divide the weights by |u_init|^power
       if (sub$type == "alasso" && !is.null(lavoptions$.pen_alasso) &&
           length(lavoptions$.pen_alasso) == npar) {
         x_init <- lavoptions$.pen_alasso
         u_init <- abs(x_init[free_idx] - target)
+        if (!is.null(sref)) {
+          u_init <- u_init * lav_penalty_std_scale(
+            sref, vars = lav_penalty_std_vars(lavmodel, x = x_init))
+        }
         weight <- weight / pmax(u_init, 1e-08)^term$power
         if (length(sub$con_idx) > 0L) {
           u_init <- abs(con_fun(x_init)[sub$con_idx] - sub$con_target)
@@ -863,6 +932,7 @@ lav_penalty_setup <- function(lavmodel = NULL, lavpartable = NULL,
         # (lam: the value of lambda on the scale of the discrepancy
         # function; this is the lambda in the definition of scad and mcp)
         gamma = gamma, lam = 2 * mult, refit = refit,
+        std = std, sref = sref,
         set_idx = set_idx, con_set_idx = con_set_idx,
         idx = free_idx, weight = weight, target = target,
         lambda = lambda, n_scaled = n_scaled, mult = mult,
@@ -876,7 +946,203 @@ lav_penalty_setup <- function(lavmodel = NULL, lavpartable = NULL,
     return(NULL)
   }
 
-  list(terms = terms, npar = npar, con_fun = con_fun, con_jac = con_jac)
+  # (the model is needed to compute the scale factors: std)
+  std_flag <- any(vapply(terms, function(term) !is.null(term$sref),
+                         logical(1L)))
+  list(terms = terms, npar = npar, con_fun = con_fun, con_jac = con_jac,
+       std_model = if (std_flag) lavmodel else NULL)
+}
+
+# ---------------------------------------------------------------------------
+# penalized parameters in a standardized metric (the std element of a term)
+#
+# the penalty for a parameter is rho(s * u), where s is the factor that
+# turns the parameter into its standardized version: a ratio of standard
+# deviations, which are functions of all the parameters:
+#     y ~ x    : sd(x) / sd(y)
+#     f =~ y   : sd(f) / sd(y)
+#     a ~~ a   : 1 / var(a)
+#     a ~~ b   : 1 / (sd(a) * sd(b)), using the diagonal elements of psi (or
+#                theta): the correlation of the (residual) terms
+#     y ~ 1    : 1 / sd(y)
+# std = "std.lv": only the latent variables are standardized (the standard
+# deviation of an observed variable is replaced by 1); std = "std.all": all
+# the variables are standardized; the variances are the model-implied
+# (total) variances; the result is the parameter as it is shown in the
+# standardized solution (standardizedSolution(), with type = "std.lv" or
+# "std.all")
+#
+# why: a penalty on a parameter that depends on the scale of a latent
+# variable (a regression where the latent variable is the outcome, or a
+# covariance) can be escaped if this scale is set by a marker indicator:
+# the latent variable shrinks (and its other loadings grow), so that the
+# parameter (and the penalty) goes to zero, while only the marker indicator
+# loses its relation with the latent variable; the penalized discrepancy
+# function then has no minimum; the standardized parameters do not depend
+# on the scale of the latent variables
+#
+# a parameter is zero if and only if its standardized version is zero, so
+# the penalties with a kink at zero work as before: only the threshold
+# (and the gradient) change
+# ---------------------------------------------------------------------------
+
+# the variables that define the scale factor of every parameter in
+# free_idx: a list with the elements block, num and den (matrices with two
+# columns: the positions of (at most) two variances in the numerator and in
+# the denominator, in the vector of lav_penalty_std_vars(); 0: not used)
+lav_penalty_std_refs <- function(free_idx = integer(0L), std = "std.lv",
+                                 lavmodel = NULL, lavpartable = NULL) {
+  if (lavmodel@representation != "LISREL" || lavmodel@conditional.x) {
+    lav_msg_stop(gettextf(
+      "std = %s (penalty terms) is not available if conditional.x = TRUE.",
+      dQuote(std)))
+  }
+  nq <- length(free_idx)
+  rows <- match(free_idx, lavpartable$free)
+  block_values <- lav_pt_block_values(lavpartable)
+  block <- match(lavpartable$block[rows], block_values)
+  mm_idx <- lav_model_group_mm_indices(lavmodel@nmat)
+  num <- den <- matrix(0L, nq, 2L)
+  for (j in seq_len(nq)) {
+    r <- rows[j]
+    op <- lavpartable$op[r]
+    lhs <- lavpartable$lhs[r]
+    rhs <- lavpartable$rhs[r]
+    b <- block[j]
+    mm_b <- mm_idx[[b]]
+    mm_names <- names(lavmodel@GLIST)[mm_b]
+    eta_names <- lavmodel@dimNames[[mm_b[mm_names == "psi"]]][[1L]]
+    ov_names <- lavmodel@dimNames[[mm_b[mm_names == "lambda"]]][[1L]]
+    lv_names <- lav_pt_vnames(lavpartable, "lv", block = block_values[b])
+    neta <- length(eta_names)
+    nov <- length(ov_names)
+    # the position of the variance of a variable in the vector of
+    # variances of this block (see lav_penalty_std_vars()): the total
+    # variances of eta, the total variances of the observed variables,
+    # the diagonal of psi, the diagonal of theta; 0: not standardized
+    # (an observed variable if std = "std.lv")
+    ref <- function(name, residual = FALSE) {
+      is_lv <- name %in% lv_names
+      if (!is_lv && std == "std.lv") {
+        0L
+      } else if (name %in% eta_names) {
+        match(name, eta_names) + if (residual) neta + nov else 0L
+      } else {
+        match(name, ov_names) + if (residual) 2L * neta + nov else neta
+      }
+    }
+    if (op == "~") {
+      num[j, 1L] <- ref(rhs)
+      den[j, 1L] <- ref(lhs)
+    } else if (op == "=~") {
+      num[j, 1L] <- ref(lhs)
+      den[j, 1L] <- ref(rhs)
+    } else if (op == "~~" && lhs == rhs) {
+      # a variance: divided by the total variance
+      den[j, ] <- ref(lhs)
+    } else if (op == "~~") {
+      # a covariance: the correlation of the two (residual) terms, as in
+      # the standardized solution
+      den[j, 1L] <- ref(lhs, residual = TRUE)
+      den[j, 2L] <- ref(rhs, residual = TRUE)
+    } else if (op == "~1") {
+      den[j, 1L] <- ref(lhs)
+    } else {
+      lav_msg_stop(gettextf(
+        "std = %1$s (penalty terms) is only available for regressions,
+         loadings, (co)variances and intercepts; not for a parameter with
+         operator %2$s.", dQuote(std), dQuote(op)))
+    }
+  }
+  if (anyNA(num) || anyNA(den)) {
+    lav_msg_stop(gettextf(
+      "std = %s (penalty terms): could not find the variables of a
+       penalized parameter in the model matrices.", dQuote(std)))
+  }
+  list(block = block, num = num, den = den)
+}
+
+# the variances that are needed for the scale factors, per block: the
+# model-implied (total) variances of eta (the latent variables, and the
+# observed variables that are part of eta), those of the observed
+# variables, the diagonal of psi and the diagonal of theta
+lav_penalty_std_vars <- function(lavmodel = NULL, x = NULL) {
+  glist <- lav_model_x2glist(lavmodel, x = x)
+  veta <- lav_model_veta(lavmodel, glist = glist)
+  sigma <- lav_model_sigma(lavmodel, glist = glist, delta = FALSE)
+  mm_idx <- lav_model_group_mm_indices(lavmodel@nmat)
+  lapply(seq_along(veta), function(b) {
+    mlist <- glist[mm_idx[[b]]]
+    c(diag(veta[[b]]), diag(sigma[[b]]), diag(mlist$psi),
+      diag(mlist$theta))
+  })
+}
+
+# the scale factors of the parameters of a term (NA if a variance is not
+# positive)
+lav_penalty_std_scale <- function(sref = NULL, vars = NULL) {
+  nq <- length(sref$block)
+  s <- rep(1, nq)
+  for (j in seq_len(nq)) {
+    b <- sref$block[j]
+    v_num <- vars[[b]][sref$num[j, ]]
+    v_den <- vars[[b]][sref$den[j, ]]
+    v <- prod(v_num) / prod(v_den)
+    s[j] <- if (is.finite(v) && v > 0 && all(c(v_num, v_den) > 0)) {
+      sqrt(v)
+    } else {
+      NA_real_
+    }
+  }
+  s
+}
+
+# the scale factors of all the terms (a list with an element per term;
+# NULL for a term without std); NULL if no term uses std
+lav_penalty_std_all <- function(lavpenalty = NULL, x = NULL) {
+  if (is.null(lavpenalty$std_model)) {
+    return(NULL)
+  }
+  vars <- lav_penalty_std_vars(lavpenalty$std_model, x = x)
+  lapply(lavpenalty$terms, function(term) {
+    if (is.null(term$sref)) {
+      NULL
+    } else {
+      lav_penalty_std_scale(term$sref, vars = vars)
+    }
+  })
+}
+
+# the part of the gradient of the penalty that is due to the scale
+# factors: the gradient of sum_j coef_j * s_j(x), where coef is fixed
+# (coef: a list with an element per term); central differences
+lav_penalty_std_gradient <- function(lavpenalty = NULL, x = NULL,
+                                     coef = NULL) {
+  dx <- numeric(length(x))
+  used <- which(vapply(coef, function(z) any(z != 0), logical(1L)))
+  if (length(used) == 0L) {
+    return(dx)
+  }
+  phi <- function(x_1) {
+    vars <- lav_penalty_std_vars(lavpenalty$std_model, x = x_1)
+    out <- 0
+    for (k in used) {
+      out <- out + sum(coef[[k]] * lav_penalty_std_scale(
+        lavpenalty$terms[[k]]$sref, vars = vars))
+    }
+    out
+  }
+  for (i in seq_along(x)) {
+    h <- 1e-05 * max(abs(x[i]), 0.1)
+    x_1 <- x
+    x_1[i] <- x[i] + h
+    f_1 <- phi(x_1)
+    x_1[i] <- x[i] - h
+    f_2 <- phi(x_1)
+    d <- (f_1 - f_2) / (2 * h)
+    dx[i] <- if (is.finite(d)) d else 0
+  }
+  dx
 }
 
 # the shapes: rho(u), and its first and second derivative
@@ -1063,10 +1329,20 @@ lav_penalty_con_jac <- function(lavpenalty = NULL, x = NULL) {
 lav_penalty_value <- function(lavpenalty = NULL, x = NULL, by_term = FALSE) {
   out <- numeric(length(lavpenalty$terms))
   con_val <- NULL
+  s_all <- lav_penalty_std_all(lavpenalty, x = x)
   for (k in seq_along(lavpenalty$terms)) {
     term <- lavpenalty$terms[[k]]
     # u: the parameters, followed by the penalized equalities
     u <- x[term$idx] - term$target
+    # (a standardized metric: the penalty is rho(s * u); a variance that
+    # is not positive: the penalty is infinite)
+    if (!is.null(term$sref)) {
+      if (anyNA(s_all[[k]])) {
+        out[k] <- Inf
+        next
+      }
+      u <- u * s_all[[k]]
+    }
     weight <- term$weight
     if (length(term$con_idx) > 0L) {
       if (is.null(con_val)) {
@@ -1105,7 +1381,38 @@ lav_penalty_value <- function(lavpenalty = NULL, x = NULL, by_term = FALSE) {
 lav_penalty_gradient <- function(lavpenalty = NULL, x = NULL) {
   dx <- numeric(length(x))
   con_val <- con_jac <- NULL
+  # a standardized metric (std): the penalty is rho(s * u), and its
+  # gradient has two parts: rho'(s u) * s for the parameter itself, and
+  # rho'(s u) * u times the gradient of s (which depends on all the
+  # parameters); std_coef collects rho'(s u) * u for the second part
+  s_all <- lav_penalty_std_all(lavpenalty, x = x)
+  std_coef <- vector("list", length(lavpenalty$terms))
+  k <- 0L
   for (term in lavpenalty$terms) {
+    k <- k + 1L
+    if (!is.null(term$sref)) {
+      s <- s_all[[k]]
+      std_coef[[k]] <- numeric(length(term$idx))
+      if (anyNA(s)) {
+        next
+      }
+      active <- term$weight > 0
+      u <- x[term$idx] - term$target
+      rho_1 <- lav_penalty_rho(s * u, term$type, deriv = 1L, fun = term$fun,
+                               alpha = term$alpha, gamma = term$gamma,
+                               lam = term$lam)
+      du <- numeric(length(u))
+      du[active] <- (term$mult * term$weight * rho_1)[active]
+      if (isTRUE(term$kink > 0) && !is.null(lavpenalty$sgn)) {
+        zero_idx <- which(active & abs(u) <= 1e-12)
+        du[zero_idx] <- term$mult * term$weight[zero_idx] * term$kink *
+          lavpenalty$sgn[term$idx[zero_idx]]
+      }
+      du[!is.finite(du)] <- 0
+      dx[term$idx] <- dx[term$idx] + du * s
+      std_coef[[k]] <- du * u
+      next
+    }
     if (term$type == "grlasso") {
       # the group lasso: all the quantities of the term together
       u <- x[term$idx] - term$target
@@ -1184,6 +1491,10 @@ lav_penalty_gradient <- function(lavpenalty = NULL, x = NULL) {
         con_jac[term$con_idx, , drop = FALSE], du))
     }
   }
+  if (!is.null(s_all)) {
+    dx <- dx + lav_penalty_std_gradient(lavpenalty, x = x,
+      coef = lapply(std_coef, function(z) if (is.null(z)) 0 else z))
+  }
   dx
 }
 
@@ -1215,9 +1526,17 @@ lav_penalty_hessian <- function(lavpenalty = NULL, x = NULL) {
     if (length(term$idx) > 0L) {
       active <- term$weight > 0
       u <- x[term$idx] - term$target
+      # (a standardized metric: rho''(s u) * s^2; the derivatives of the
+      # scale factors are ignored)
+      s <- rep(1, length(u))
+      if (!is.null(term$sref)) {
+        s <- lav_penalty_std_scale(term$sref, vars = lav_penalty_std_vars(
+          lavpenalty$std_model, x = x))
+        s[is.na(s)] <- 0
+      }
       hx_term <- numeric(length(u))
-      hx_term[active] <- (term$mult * term$weight *
-        lav_penalty_rho(u, term$type, deriv = 2L, fun = term$fun,
+      hx_term[active] <- (term$mult * term$weight * s * s *
+        lav_penalty_rho(s * u, term$type, deriv = 2L, fun = term$fun,
                         alpha = term$alpha, gamma = term$gamma,
                         lam = term$lam))[active]
       d_idx <- cbind(term$idx, term$idx)
@@ -1337,8 +1656,13 @@ lav_penalty_has_type <- function(lavpenalty = NULL, type = "alasso") {
 lav_penalty_kink_info <- function(lavpenalty = NULL) {
   par <- con <- grp <- integer(0L)
   target <- thr <- wq <- cap <- knot <- numeric(0L)
+  # (sterm, spos: the term, and the position within this term, of a
+  # parameter that is penalized in a standardized metric; 0 otherwise)
+  sterm <- spos <- integer(0L)
   n_grp <- 0L
+  k_term <- 0L
   for (term in lavpenalty$terms) {
+    k_term <- k_term + 1L
     if (!isTRUE(term$kink > 0)) {
       next
     }
@@ -1359,6 +1683,8 @@ lav_penalty_kink_info <- function(lavpenalty = NULL) {
       wq <- c(wq, weight[keep])
       cap <- c(cap, rep(Inf, sum(keep)))
       knot <- c(knot, rep(NA_real_, sum(keep)))
+      sterm <- c(sterm, integer(sum(keep)))
+      spos <- c(spos, integer(sum(keep)))
       grp <- c(grp, n_grp + set[keep])
       n_grp <- n_grp + length(set_n)
       next
@@ -1383,6 +1709,10 @@ lav_penalty_kink_info <- function(lavpenalty = NULL) {
     wq <- c(wq, rep(1, sum(keep)))
     cap <- c(cap, rep(cap_term, sum(keep)))
     knot <- c(knot, rep(knot_term, sum(keep)))
+    sterm <- c(sterm, rep(if (is.null(term$sref)) 0L else k_term,
+                          sum(keep)))
+    spos <- c(spos, if (is.null(term$sref)) integer(sum(keep))
+                    else which(keep))
     grp <- c(grp, integer(sum(keep)))
     if (length(term$con_idx) > 0L) {
       thr_term <- term$mult * term$con_weight * term$kink
@@ -1394,6 +1724,8 @@ lav_penalty_kink_info <- function(lavpenalty = NULL) {
       wq <- c(wq, rep(1, sum(keep)))
       cap <- c(cap, rep(cap_term, sum(keep)))
       knot <- c(knot, rep(knot_term, sum(keep)))
+      sterm <- c(sterm, integer(sum(keep)))
+      spos <- c(spos, integer(sum(keep)))
       grp <- c(grp, integer(sum(keep)))
     }
   }
@@ -1422,6 +1754,14 @@ lav_penalty_kink_info <- function(lavpenalty = NULL) {
       "a parameter (or a penalized equality) with a capped L1 penalty can
        not be part of another lasso-type penalty term."))
   }
+  if (any(sterm > 0L) &&
+      any(duplicated(id) & (sterm > 0L | sterm[first][pos] > 0L))) {
+    lav_msg_stop(gettext(
+      "a parameter that is penalized in a standardized metric (std) can
+       not be part of another lasso-type penalty term."))
+  }
+  sterm <- sterm[first]
+  spos <- spos[first]
   par <- par[first]
   con <- con[first]
   target <- target[first]
@@ -1450,7 +1790,26 @@ lav_penalty_kink_info <- function(lavpenalty = NULL) {
     const[!is_par] <- con_0 - target[!is_par]
   }
   list(par = par, con = con, target = target, thr = thr, jac = jac,
-       const = const, grp = grp, wq = wq, cap = cap, knot = knot)
+       const = const, grp = grp, wq = wq, cap = cap, knot = knot,
+       sterm = sterm, spos = spos)
+}
+
+# the thresholds at x: for a parameter that is penalized in a standardized
+# metric, the threshold is multiplied by its scale factor (which depends on
+# all the parameters)
+lav_penalty_kink_thr <- function(lavpenalty = NULL, kink = NULL, x = NULL) {
+  thr <- kink$thr
+  if (is.null(kink$sterm) || !any(kink$sterm > 0L)) {
+    return(thr)
+  }
+  s_all <- lav_penalty_std_all(lavpenalty, x = x)
+  for (k in unique(kink$sterm[kink$sterm > 0L])) {
+    q <- which(kink$sterm == k)
+    s <- s_all[[k]][kink$spos[q]]
+    s[is.na(s)] <- 1
+    thr[q] <- thr[q] * s
+  }
+  thr
 }
 
 # the coordinates of the optimizer: every penalized quantity with a kink
