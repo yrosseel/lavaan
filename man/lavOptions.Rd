@@ -699,7 +699,11 @@ Estimation options:
       first) is often different from the solution that is found if the
       optimizer starts from the unpenalized estimates (\code{start} is a
       fitted object), and a quantity can not be part of a capped L1 term
-      and another term of these types. The adaptive lasso
+      and another term of these types. For the penalties that are not
+      convex, the \code{rstarts} option (for example \code{rstarts = 20})
+      can be used to try several starting states of the penalized
+      quantities: the solution with the smallest value of the penalized
+      discrepancy function is kept. The adaptive lasso
       (\code{type = "alasso"}) is the lasso,
       where the weight of each penalized quantity is divided by the
       absolute value of this quantity for an initial set of estimates,
@@ -1496,7 +1500,19 @@ Starting values options:
       (which are always zero) and factor loadings of higher-order constructs
       (which are always unity). From all the runs that converged, the final
       solution is the one that resulted in the smallest value for the
-      discrepancy function.}
+      discrepancy function. If the model has penalty terms that are not
+      differentiable at zero (the \code{penalty} element of the
+      \code{estimator} option: \code{"lasso"}, \code{"scad"},
+      \code{"mcp"}, \code{"cappedl1"}, ...), the runs are different: the
+      penalized quantities are random (every quantity, or set, is held
+      at zero with probability one half; otherwise it starts on a random
+      side of zero, at a random distance), while the other parameters
+      keep their starting values; the final solution is the one with the
+      smallest value of the penalized discrepancy function. This is
+      useful for the penalties that are not convex (\code{"scad"},
+      \code{"mcp"}, \code{"lsp"}, \code{"cappedl1"}), where the solution
+      for the default start is often a local minimum. Use
+      \code{set.seed()} to obtain the same result again.}
 }
 
 Check options:

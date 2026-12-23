@@ -80,6 +80,17 @@ lav_model_est <- function(lavmodel = NULL,
     }
 
     # override? use random starting values instead? (new in 0.6-18)
+  } else if (start == "random" && !is.null(lav_penalty_kink_info(
+    lav_penalty_setup(lavmodel = lavmodel, lavpartable = lavpartable,
+                      lavsamplestats = lavsamplestats,
+                      lavoptions = lavoptions)))) {
+    # penalty terms with a kink at zero: only the starting state (and the
+    # starting values) of the penalized quantities are random (see below);
+    # the other parameters keep their starting values: random values for
+    # the variances and the loadings often result in runs that do not
+    # converge, and the different solutions of these models differ in the
+    # state of the penalized quantities
+    x_unpack <- lav_model_get_parameters(lavmodel)
   } else if (start == "random") {
     start_1 <- lav_pt_random(
       lavpartable = lavpartable,
@@ -413,6 +424,35 @@ lav_model_est <- function(lavmodel = NULL,
     }
     if (is.character(lavoptions$start) && !isTRUE(lavoptions$.pen_warm)) {
       kink$sgn <- numeric(length(kink$zidx))
+    }
+    # a run with random starting values (rstarts): the starting state is
+    # random too (otherwise every run would start from the same state, and
+    # end in the same solution): a quantity (or a set) is held with
+    # probability one half; otherwise it is released on a random side of
+    # zero, at a random distance: between 0.1 and 2 times the value beyond
+    # which the penalty is (almost) flat (the cap of the capped L1 penalty,
+    # gamma * lambda for scad and mcp, gamma for lsp; 1 if there is no such
+    # value), so that all the regions of a penalty that is not convex are
+    # visited (not for a refit, where the state is given)
+    if (identical(start, "random") && is.null(lavoptions$.pen_refit)) {
+      nq <- length(kink$zidx)
+      u_knot <- ifelse(is.na(kink$knot), 1, kink$knot) * scale[kink$zidx]
+      u_rand <- ifelse(runif(nq) < 0.5, -1, 1) * runif(nq, 0.1, 2) * u_knot
+      # (inside the bounds of the parameter)
+      u_lo <- kink$lower0 - kink$target_x
+      u_up <- kink$upper0 - kink$target_x
+      flip <- (u_rand < 0 & u_lo >= 0) | (u_rand > 0 & u_up <= 0)
+      u_rand[flip] <- -u_rand[flip]
+      u_rand <- pmin(pmax(u_rand, u_lo / 2), u_up / 2)
+      held <- runif(nq) < 0.5
+      for (g in unique(kink$grp[kink$grp > 0L])) {
+        g_idx <- which(kink$grp == g)
+        held[g_idx] <- held[g_idx[1L]]
+      }
+      u_rand[held] <- 0
+      u_start <- u_rand
+      kink$sgn <- ifelse(kink$grp > 0L, 2 * (u_start != 0), sign(u_start))
+      start_x[kink$zidx] <- kink$target_x + u_start
     }
     # the capped L1 penalty: a second kink at |u| = cap; a released
     # quantity is either in the inner region (|u| <= cap, where the penalty

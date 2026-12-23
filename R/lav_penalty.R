@@ -1336,7 +1336,7 @@ lav_penalty_has_type <- function(lavpenalty = NULL, type = "alasso") {
 # NULL if there are none
 lav_penalty_kink_info <- function(lavpenalty = NULL) {
   par <- con <- grp <- integer(0L)
-  target <- thr <- wq <- cap <- numeric(0L)
+  target <- thr <- wq <- cap <- knot <- numeric(0L)
   n_grp <- 0L
   for (term in lavpenalty$terms) {
     if (!isTRUE(term$kink > 0)) {
@@ -1358,12 +1358,22 @@ lav_penalty_kink_info <- function(lavpenalty = NULL) {
       thr <- c(thr, term$mult * sqrt(set_n[set[keep]]))
       wq <- c(wq, weight[keep])
       cap <- c(cap, rep(Inf, sum(keep)))
+      knot <- c(knot, rep(NA_real_, sum(keep)))
       grp <- c(grp, n_grp + set[keep])
       n_grp <- n_grp + length(set_n)
       next
     }
     # (the capped L1 penalty: a second kink at |u| = gamma)
     cap_term <- if (term$type == "cappedl1") term$gamma else Inf
+    # the value beyond which the penalty is (almost) flat: this is the
+    # scale of the random starting values (rstarts)
+    knot_term <- switch(term$type, cappedl1 = term$gamma, lsp = term$gamma,
+                        scad = term$gamma * term$lam,
+                        mcp = term$gamma * term$lam, NA_real_)
+    if (length(knot_term) != 1L || !is.finite(knot_term) ||
+        knot_term <= 0) {
+      knot_term <- NA_real_
+    }
     thr_term <- term$mult * term$weight * term$kink
     keep <- thr_term > 0
     par <- c(par, term$idx[keep])
@@ -1372,6 +1382,7 @@ lav_penalty_kink_info <- function(lavpenalty = NULL) {
     thr <- c(thr, thr_term[keep])
     wq <- c(wq, rep(1, sum(keep)))
     cap <- c(cap, rep(cap_term, sum(keep)))
+    knot <- c(knot, rep(knot_term, sum(keep)))
     grp <- c(grp, integer(sum(keep)))
     if (length(term$con_idx) > 0L) {
       thr_term <- term$mult * term$con_weight * term$kink
@@ -1382,6 +1393,7 @@ lav_penalty_kink_info <- function(lavpenalty = NULL) {
       thr <- c(thr, thr_term[keep])
       wq <- c(wq, rep(1, sum(keep)))
       cap <- c(cap, rep(cap_term, sum(keep)))
+      knot <- c(knot, rep(knot_term, sum(keep)))
       grp <- c(grp, integer(sum(keep)))
     }
   }
@@ -1414,6 +1426,7 @@ lav_penalty_kink_info <- function(lavpenalty = NULL) {
   con <- con[first]
   target <- target[first]
   cap <- cap[first]
+  knot <- knot[first]
   thr <- as.numeric(tapply(thr, pos, sum))
   wq <- wq[first]
   grp <- grp[first]
@@ -1437,7 +1450,7 @@ lav_penalty_kink_info <- function(lavpenalty = NULL) {
     const[!is_par] <- con_0 - target[!is_par]
   }
   list(par = par, con = con, target = target, thr = thr, jac = jac,
-       const = const, grp = grp, wq = wq, cap = cap)
+       const = const, grp = grp, wq = wq, cap = cap, knot = knot)
 }
 
 # the coordinates of the optimizer: every penalized quantity with a kink
