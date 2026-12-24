@@ -1434,3 +1434,211 @@ lav_mvn_cl_mi_info_observed <- function(
     dlogl_args = list(y1 = y1, y2 = y2, mp = mp)
   )
 }
+
+# expected information 'h1' model, in the presence of missing data
+# order: mu_w within, vech(sigma_w) within, mu_b between, vech(sigma_b) between
+# mu_w rows/cols that are splitted within/between are forced to zero
+# (unless zero_both = FALSE)
+#
+# the complete-data version (lav_mvn_cl_info_expected()) only depends on the
+# cluster sizes, and can not be used if there are missing values: it would
+# return the information of the complete data. Here, we take the expectation
+# given the missing patterns of the units (and of the between-only variables)
+# in each cluster; as in the single-level case, this is only valid if the
+# values are missing completely at random.
+#
+# per cluster, all the observed values are stacked in a single vector, with
+# covariance matrix V = D + P Sigma.B P', where D is block-diagonal (one
+# block per unit: the observed part of Sigma.W), and P maps the observed
+# values to the variables; the information is t(J) V^{-1} J for the means,
+# and 1/2 tr(V^{-1} dV V^{-1} dV) for the (co)variances. V is never formed:
+# all we need are sums (over the units of the cluster) of the inverse of the
+# observed part of Sigma.W (padded with zeroes: 'omega'), which only depends
+# on the missing pattern of the unit. Clusters with the same number of units
+# per pattern (and the same pattern for the between-only variables) have the
+# same information, and are handled together.
+lav_mvn_cl_mi_info_expected <- function(y1 = NULL,
+                                        lp = NULL,
+                                        mu_w = NULL,
+                                        sigma_w = NULL,
+                                        mu_b = NULL,
+                                        sigma_b = NULL,
+                                        x_idx = integer(0L),
+                                        zero_both = TRUE) {
+  ov_idx <- lp$ov.idx
+  between_idx <- lp$between.idx[[2]]
+  both_idx <- lp$both.idx[[2]]
+  cluster_idx <- lp$cluster.idx[[2]]
+  nclusters <- lp$nclusters[[2]]
+
+  # 'tilde' matrices: all the variables, within and between
+  p_tilde <- length(unique(c(ov_idx[[1]], ov_idx[[2]])))
+  p_tilde_star <- p_tilde * (p_tilde + 1) / 2
+  npar <- p_tilde + p_tilde_star
+  sigma_w_tilde <- matrix(0, p_tilde, p_tilde)
+  sigma_w_tilde[ov_idx[[1]], ov_idx[[1]]] <- sigma_w
+  sigma_b_tilde <- matrix(0, p_tilde, p_tilde)
+  sigma_b_tilde[ov_idx[[2]], ov_idx[[2]]] <- sigma_b
+  i_tilde <- diag(p_tilde)
+
+  # sampling weights (all 1 without weights)
+  cw <- lav_cl_mi_wt(lp)
+  cluster_wt <- cw$wt
+  unit_wt <- cw$unit_wt
+
+  # missing patterns of the units (level-1 variables only)
+  y_idx <- seq_len(p_tilde)
+  if (length(between_idx) > 0L) {
+    y_idx <- y_idx[-between_idx]
+  }
+  obs <- !is.na(y1[, y_idx, drop = FALSE])
+  pat_key <- do.call(paste0, as.data.frame(obs + 0L))
+  pat_first <- which(!duplicated(pat_key))
+  pat_id <- match(pat_key, pat_key[pat_first])
+  npat <- length(pat_first)
+
+  # per pattern: omega, and t(D) (omega %x% omega) D
+  omega <- vector("list", npat)
+  omega2 <- vector("list", npat)
+  for (p in seq_len(npat)) {
+    o_idx <- y_idx[obs[pat_first[p], ]]
+    omega[[p]] <- matrix(0, p_tilde, p_tilde)
+    if (length(o_idx) > 0L) {
+      omega[[p]][o_idx, o_idx] <-
+        solve.default(sigma_w_tilde[o_idx, o_idx, drop = FALSE])
+    }
+    omega2[[p]] <- lav_mat_dup_pre_post(omega[[p]] %x% omega[[p]])
+  }
+
+  # (weighted) number of units per pattern, for every cluster
+  pat_n <- matrix(0, nclusters, npat)
+  tmp <- rowsum.default(unit_wt, paste(cluster_idx, pat_id), reorder = FALSE)
+  tmp_first <- which(!duplicated(paste(cluster_idx, pat_id)))
+  pat_n[cbind(cluster_idx[tmp_first], pat_id[tmp_first])] <- tmp[, 1]
+
+  # missing patterns of the between-only variables, for every cluster
+  nz <- length(between_idx)
+  if (nz > 0L) {
+    z_obs <- rowsum.default(
+      (!is.na(y1[, between_idx, drop = FALSE])) + 0L, cluster_idx,
+      reorder = TRUE
+    ) > 0
+  } else {
+    z_obs <- matrix(TRUE, nclusters, 0L)
+  }
+
+  # clusters with the same information
+  cl_key <- paste(
+    do.call(paste, c(as.data.frame(pat_n), sep = "_")),
+    do.call(paste0, c(as.data.frame(z_obs + 0L), list("")))
+  )
+  cl_first <- which(!duplicated(cl_key))
+  cl_wt <- as.numeric(rowsum.default(cluster_wt, cl_key, reorder = FALSE))
+
+  # containers
+  mu_ww <- mu_wb <- mu_bb <- matrix(0, p_tilde, p_tilde)
+  sig_ww <- sig_wb <- sig_bb <- matrix(0, p_tilde_star, p_tilde_star)
+
+  for (k in seq_along(cl_first)) {
+    j <- cl_first[k]
+    this_pat <- which(pat_n[j, ] > 0)
+
+    # sums over the units
+    q_j <- matrix(0, p_tilde, p_tilde)
+    q2_j <- matrix(0, p_tilde_star, p_tilde_star)
+    for (p in this_pat) {
+      q_j <- q_j + pat_n[j, p] * omega[[p]]
+      q2_j <- q2_j + pat_n[j, p] * omega2[[p]]
+    }
+
+    # the between-only variables that are observed in this cluster:
+    # Sigma.B given these variables (c_j), and the regression on them (g_j)
+    c_j <- sigma_b_tilde
+    g_j <- matrix(0, p_tilde, p_tilde)
+    zinv_j <- matrix(0, p_tilde, p_tilde)
+    zo_idx <- between_idx[z_obs[j, ]]
+    if (length(zo_idx) > 0L) {
+      zz_inv <- solve.default(sigma_b_tilde[zo_idx, zo_idx, drop = FALSE])
+      g_j[, zo_idx] <- sigma_b_tilde[, zo_idx, drop = FALSE] %*% zz_inv
+      c_j <- sigma_b_tilde -
+        g_j[, zo_idx, drop = FALSE] %*% sigma_b_tilde[zo_idx, , drop = FALSE]
+      zinv_j[zo_idx, zo_idx] <- zz_inv
+    }
+
+    # inverse of V (Woodbury; c_j may be singular)
+    h_j <- c_j %*% solve.default(i_tilde + q_j %*% c_j)
+    h_j <- (h_j + t(h_j)) / 2
+    m_j <- q_j - q_j %*% h_j %*% q_j
+    r_j <- (i_tilde - h_j %*% q_j) %*% (i_tilde - g_j)
+    s_j <- zinv_j + t(i_tilde - g_j) %*% m_j %*% (i_tilde - g_j)
+
+    # means
+    mu_ww <- mu_ww + cl_wt[k] * m_j
+    mu_wb <- mu_wb + cl_wt[k] * (q_j %*% r_j)
+    mu_bb <- mu_bb + cl_wt[k] * s_j
+
+    # (co)variances
+    ww_j <- q2_j + q2_j %*% lav_mat_dup_ginv_pre_post(h_j %x% h_j) %*% q2_j
+    oho <- matrix(0, p_tilde * p_tilde, p_tilde * p_tilde)
+    for (p in this_pat) {
+      ohm <- omega[[p]] %*% h_j %*% omega[[p]]
+      oho <- oho + pat_n[j, p] * (omega[[p]] %x% ohm)
+    }
+    # (t(D) (a %x% b) D is equal to t(D) (b %x% a) D)
+    ww_j <- ww_j - 2 * lav_mat_dup_pre_post(oho)
+    wb_j <- q2_j %*% lav_mat_dup_ginv_pre(lav_mat_dup_post(r_j %x% r_j))
+    bb_j <- lav_mat_dup_pre_post(s_j %x% s_j)
+
+    sig_ww <- sig_ww + cl_wt[k] * 0.5 * ww_j
+    sig_wb <- sig_wb + cl_wt[k] * 0.5 * wb_j
+    sig_bb <- sig_bb + cl_wt[k] * 0.5 * bb_j
+  }
+
+  # assemble: mu_w, vech(sigma_w), mu_b, vech(sigma_b) (all 'tilde')
+  w_mu <- seq_len(p_tilde)
+  w_sig <- p_tilde + seq_len(p_tilde_star)
+  b_mu <- npar + w_mu
+  b_sig <- npar + w_sig
+  information_tilde <- matrix(0, 2 * npar, 2 * npar)
+  information_tilde[w_mu, w_mu] <- mu_ww
+  information_tilde[w_mu, b_mu] <- mu_wb
+  information_tilde[b_mu, w_mu] <- t(mu_wb)
+  information_tilde[b_mu, b_mu] <- mu_bb
+  information_tilde[w_sig, w_sig] <- sig_ww
+  information_tilde[w_sig, b_sig] <- sig_wb
+  information_tilde[b_sig, w_sig] <- t(sig_wb)
+  information_tilde[b_sig, b_sig] <- sig_bb
+
+  # unit information
+  information_tilde <- information_tilde / nclusters
+
+  # force zero for means both.idx in within part
+  if (zero_both) {
+    information_tilde[both_idx, ] <- 0
+    information_tilde[, both_idx] <- 0
+  }
+
+  # if x.idx, set rows/cols to zero
+  if (length(x_idx) > 0L) {
+    xw_idx <- c(
+      x_idx,
+      p_tilde + lav_mat_vech_which_idx(n = p_tilde, idx = x_idx)
+    )
+    all_idx <- c(xw_idx, npar + xw_idx)
+    information_tilde[all_idx, ] <- 0
+    information_tilde[, all_idx] <- 0
+  }
+
+  # remove redundant rows/cols
+  vidx <- lav_cl_vech_blocks(
+    p_tilde = p_tilde, l1_idx = ov_idx[[1]], l2_idx = ov_idx[[2]]
+  )
+  ok_idx <- c(
+    ov_idx[[1]],
+    vidx$l1 + p_tilde,
+    npar + ov_idx[[2]],
+    npar + vidx$l2 + p_tilde
+  )
+
+  information_tilde[ok_idx, ok_idx, drop = FALSE]
+}

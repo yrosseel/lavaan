@@ -372,6 +372,11 @@ lav_mvn_cl_info_omega_j_loop <- function(lp = NULL,
     # Delta.j -- changes per cluster(size)
     # this is why we can not write info = t(delta) info.sat delta
     delta_j <- delta_b_tilde + 1 / nj * delta_w_tilde
+    # but not for the means: the mean of the cluster means is mu_w + mu_b
+    # (this matters for the within-only variables only: for the other
+    # variables, the mu_w rows are zero)
+    delta_j[seq_len(p_tilde), ] <- (delta_b_tilde[seq_len(p_tilde), ] +
+      delta_w_tilde[seq_len(p_tilde), ])
 
     # compute Sigma.j
     sigma_j <- sigma_w_1 + nj * sigma_b_1

@@ -547,7 +547,9 @@ lav_mvn_cl_info_expected <- function(lp = NULL,
   sigma_w_inv_tilde <- matrix(0, p_tilde, p_tilde)
   sigma_w_inv_tilde[ov_idx[[1]], ov_idx[[1]]] <- sigma_w_inv
 
-  i11_w <- sigma_w_inv_tilde
+  # (the deviations from the cluster means contain no information about
+  # the means: all the information about mu_w is in the cluster means)
+  i11_w <- matrix(0, p_tilde, p_tilde)
   i22_w <- lav_mvn_kron_dup_half(sigma_w_inv_tilde)
   i_w <- lav_mat_bdiag(i11_w, i22_w)
   information_w <- (nobs - nclusters) *
@@ -663,14 +665,11 @@ lav_mvn_cl_info_expected_delta <- function(lp = NULL,
     s = sigma_w_1, logdet = FALSE,
     sinv_method = sinv_method
   )
-  i11_w <- sigma_w_inv
+  # (the deviations from the cluster means contain no information about
+  # the means: all the information about mu_w is in the cluster means)
+  i11_w <- matrix(0, nrow(sigma_w_inv), ncol(sigma_w_inv))
   i22_w <- lav_mvn_kron_dup_half(sigma_w_inv)
   i_w <- lav_mat_bdiag(i11_w, i22_w)
-
-  # force zero for means both.idx in within part
-  # changed in 0.6-5
-  i_w[lp$both.idx[[2]], ] <- 0
-  i_w[, lp$both.idx[[2]]] <- 0
 
   information_w <- (nobs - nclusters) * (t(delta_w) %*% i_w %*% delta_w)
 

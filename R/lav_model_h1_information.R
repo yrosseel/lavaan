@@ -416,6 +416,17 @@ lav_model_h1_info_ed <- function(what = "expected",
           sigma_b      = sigma_b,
           x_idx        = lavsamplestats@x.idx[[g]]
         )
+      } else if (lavdata@missing %in% c("ml", "ml.x")) {
+        # expected, missing data
+        a1[[g]] <- lav_mvn_cl_mi_info_expected(
+          y1           = lavdata@X[[g]],
+          lp           = lavdata@Lp[[g]],
+          mu_w         = mu_w,
+          sigma_w      = sigma_w,
+          mu_b         = mu_b,
+          sigma_b      = sigma_b,
+          x_idx        = lavsamplestats@x.idx[[g]]
+        )
       } else {
         a1[[g]] <- lav_mvn_cl_info_expected(
           lp           = lavdata@Lp[[g]],

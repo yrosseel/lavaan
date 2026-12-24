@@ -300,16 +300,32 @@ lav_model_info_expected <- function(lavmodel = NULL,
       sigma_b <- implied$cov[[(g - 1) * 2 + 2]]
       mu_b <- implied$mean[[(g - 1) * 2 + 2]]
 
-      info_g <-
-        lav_mvn_cl_info_expected_delta(
+      if (lavdata@missing %in% c("ml", "ml.x")) {
+        # missing data: the expectation depends on the missing patterns
+        # (zero_both = FALSE: the derivatives of the within and the between
+        # part of the means are added, as in the complete-data version)
+        info_h1 <- lav_mvn_cl_mi_info_expected(
+          y1 = lavdata@X[[g]],
           lp = lavdata@Lp[[g]],
-          delta = delta[[g]],
           mu_w = mu_w,
           sigma_w = sigma_w,
           mu_b = mu_b,
           sigma_b = sigma_b,
-          sinv_method = "eigen"
+          zero_both = FALSE
         )
+        info_g <- crossprod(delta[[g]], info_h1 %*% delta[[g]])
+      } else {
+        info_g <-
+          lav_mvn_cl_info_expected_delta(
+            lp = lavdata@Lp[[g]],
+            delta = delta[[g]],
+            mu_w = mu_w,
+            sigma_w = sigma_w,
+            mu_b = mu_b,
+            sigma_b = sigma_b,
+            sinv_method = "eigen"
+          )
+      }
       info_group[[g]] <- fg * info_g
     } # g
     information <- lav_model_info_group_sum(info_group)
