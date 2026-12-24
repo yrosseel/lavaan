@@ -1457,6 +1457,14 @@ lav_mvn_cl_mi_info_observed <- function(
 # on the missing pattern of the unit. Clusters with the same number of units
 # per pattern (and the same pattern for the between-only variables) have the
 # same information, and are handled together.
+#
+# if delta is provided (the jacobian of the model, with the same rows as the
+# information), t(delta) I delta is returned, and the information itself is
+# never formed: a term t(D) (A %x% B) D is then only needed as
+# vec(W1)' (A %x% B) vec(W2) = tr(W1 B W2 A), where W1 and W2 are columns of
+# delta, written as (symmetric) matrices; nothing larger than p x p (times
+# the number of columns of delta) is needed, and the products
+# omega W omega are computed once per pattern
 lav_mvn_cl_mi_info_expected <- function(y1 = NULL,
                                         lp = NULL,
                                         mu_w = NULL,
@@ -1464,12 +1472,14 @@ lav_mvn_cl_mi_info_expected <- function(y1 = NULL,
                                         mu_b = NULL,
                                         sigma_b = NULL,
                                         x_idx = integer(0L),
-                                        zero_both = TRUE) {
+                                        zero_both = TRUE,
+                                        delta = NULL) {
   ov_idx <- lp$ov.idx
   between_idx <- lp$between.idx[[2]]
   both_idx <- lp$both.idx[[2]]
   cluster_idx <- lp$cluster.idx[[2]]
   nclusters <- lp$nclusters[[2]]
+  use_delta <- !is.null(delta)
 
   # 'tilde' matrices: all the variables, within and between
   p_tilde <- length(unique(c(ov_idx[[1]], ov_idx[[2]])))
@@ -1480,6 +1490,49 @@ lav_mvn_cl_mi_info_expected <- function(y1 = NULL,
   sigma_b_tilde <- matrix(0, p_tilde, p_tilde)
   sigma_b_tilde[ov_idx[[2]], ov_idx[[2]]] <- sigma_b
   i_tilde <- diag(p_tilde)
+
+  # the rows/cols that are zero (both_idx, x_idx), and those that are kept
+  zero_idx <- integer(0L)
+  if (zero_both) {
+    zero_idx <- both_idx
+  }
+  if (length(x_idx) > 0L) {
+    xw_idx <- c(
+      x_idx,
+      p_tilde + lav_mat_vech_which_idx(n = p_tilde, idx = x_idx)
+    )
+    zero_idx <- c(zero_idx, xw_idx, npar + xw_idx)
+  }
+  vidx <- lav_cl_vech_blocks(
+    p_tilde = p_tilde, l1_idx = ov_idx[[1]], l2_idx = ov_idx[[2]]
+  )
+  ok_idx <- c(
+    ov_idx[[1]],
+    vidx$l1 + p_tilde,
+    npar + ov_idx[[2]],
+    npar + vidx$l2 + p_tilde
+  )
+
+  if (use_delta) {
+    # delta in the 'tilde' space: the rows for the means (am, bm), and the
+    # rows for the (co)variances as full matrices, one per column (wv, bv)
+    delta_tilde <- matrix(0, 2 * npar, ncol(delta))
+    delta_tilde[ok_idx, ] <- delta
+    delta_tilde[zero_idx, ] <- 0
+    full_idx <- matrix(0L, p_tilde, p_tilde)
+    full_idx[lower.tri(full_idx, diag = TRUE)] <- seq_len(p_tilde_star)
+    full_idx[upper.tri(full_idx)] <- t(full_idx)[upper.tri(full_idx)]
+    full_idx <- as.vector(full_idx)
+    am <- delta_tilde[seq_len(p_tilde), , drop = FALSE]
+    bm <- delta_tilde[npar + seq_len(p_tilde), , drop = FALSE]
+    wv <- delta_tilde[p_tilde + full_idx, , drop = FALSE]
+    bv <- delta_tilde[npar + p_tilde + full_idx, , drop = FALSE]
+    # only the columns that are not zero
+    kw <- which(colSums(wv != 0) > 0)
+    kb <- which(colSums(bv != 0) > 0)
+    wv <- wv[, kw, drop = FALSE]
+    bv <- bv[, kb, drop = FALSE]
+  }
 
   # sampling weights (all 1 without weights)
   cw <- lav_cl_mi_wt(lp)
@@ -1497,7 +1550,8 @@ lav_mvn_cl_mi_info_expected <- function(y1 = NULL,
   pat_id <- match(pat_key, pat_key[pat_first])
   npat <- length(pat_first)
 
-  # per pattern: omega, and t(D) (omega %x% omega) D
+  # per pattern: omega, and t(D) (omega %x% omega) D (or, if delta is
+  # provided, omega W omega for every column of delta)
   omega <- vector("list", npat)
   omega2 <- vector("list", npat)
   for (p in seq_len(npat)) {
@@ -1507,7 +1561,11 @@ lav_mvn_cl_mi_info_expected <- function(y1 = NULL,
       omega[[p]][o_idx, o_idx] <-
         solve.default(sigma_w_tilde[o_idx, o_idx, drop = FALSE])
     }
-    omega2[[p]] <- lav_mat_dup_pre_post(omega[[p]] %x% omega[[p]])
+    if (use_delta) {
+      omega2[[p]] <- lav_mvn_cl_mi_slices(omega[[p]], wv, omega[[p]])
+    } else {
+      omega2[[p]] <- lav_mat_dup_pre_post(omega[[p]] %x% omega[[p]])
+    }
   }
 
   # (weighted) number of units per pattern, for every cluster
@@ -1537,7 +1595,14 @@ lav_mvn_cl_mi_info_expected <- function(y1 = NULL,
 
   # containers
   mu_ww <- mu_wb <- mu_bb <- matrix(0, p_tilde, p_tilde)
-  sig_ww <- sig_wb <- sig_bb <- matrix(0, p_tilde_star, p_tilde_star)
+  if (use_delta) {
+    acc_t <- acc_u <- matrix(0, p_tilde * p_tilde, length(kw))
+    sig_ww <- matrix(0, length(kw), length(kw))
+    sig_wb <- matrix(0, length(kw), length(kb))
+    sig_bb <- matrix(0, length(kb), length(kb))
+  } else {
+    sig_ww <- sig_wb <- sig_bb <- matrix(0, p_tilde_star, p_tilde_star)
+  }
 
   for (k in seq_along(cl_first)) {
     j <- cl_first[k]
@@ -1545,7 +1610,7 @@ lav_mvn_cl_mi_info_expected <- function(y1 = NULL,
 
     # sums over the units
     q_j <- matrix(0, p_tilde, p_tilde)
-    q2_j <- matrix(0, p_tilde_star, p_tilde_star)
+    q2_j <- matrix(0, nrow(omega2[[1L]]), ncol(omega2[[1L]]))
     for (p in this_pat) {
       q_j <- q_j + pat_n[j, p] * omega[[p]]
       q2_j <- q2_j + pat_n[j, p] * omega2[[p]]
@@ -1577,6 +1642,25 @@ lav_mvn_cl_mi_info_expected <- function(y1 = NULL,
     mu_wb <- mu_wb + cl_wt[k] * (q_j %*% r_j)
     mu_bb <- mu_bb + cl_wt[k] * s_j
 
+    # (co)variances, if delta is provided: q2_j contains the matrices
+    # T = sum_p n_p omega_p W omega_p (one per column); the three terms of
+    # the within part are tr(W1 T2), tr(T1 H T2 H), and
+    # -2 sum_p n_p tr(omega_p H omega_p W1 omega_p W2)
+    if (use_delta) {
+      acc_t <- acc_t + cl_wt[k] * q2_j
+      sig_ww <- sig_ww + cl_wt[k] *
+        crossprod(q2_j, lav_mvn_cl_mi_slices(h_j, q2_j, h_j))
+      for (p in this_pat) {
+        acc_u <- acc_u + (cl_wt[k] * pat_n[j, p]) *
+          lav_mvn_cl_mi_slices(omega[[p]] %*% h_j, omega2[[p]])
+      }
+      sig_wb <- sig_wb + cl_wt[k] *
+        crossprod(q2_j, lav_mvn_cl_mi_slices(r_j, bv, t(r_j)))
+      sig_bb <- sig_bb + cl_wt[k] *
+        crossprod(bv, lav_mvn_cl_mi_slices(s_j, bv, s_j))
+      next
+    }
+
     # (co)variances
     ww_j <- q2_j + q2_j %*% lav_mat_dup_ginv_pre_post(h_j %x% h_j) %*% q2_j
     oho <- matrix(0, p_tilde * p_tilde, p_tilde * p_tilde)
@@ -1592,6 +1676,19 @@ lav_mvn_cl_mi_info_expected <- function(y1 = NULL,
     sig_ww <- sig_ww + cl_wt[k] * 0.5 * ww_j
     sig_wb <- sig_wb + cl_wt[k] * 0.5 * wb_j
     sig_bb <- sig_bb + cl_wt[k] * 0.5 * bb_j
+  }
+
+  # t(delta) I delta
+  if (use_delta) {
+    sig_ww <- sig_ww + crossprod(wv, acc_t) - 2 * crossprod(wv, acc_u)
+    out <- crossprod(am, mu_ww %*% am) + crossprod(am, mu_wb %*% bm) +
+      crossprod(bm, crossprod(mu_wb, am)) + crossprod(bm, mu_bb %*% bm)
+    out[kw, kw] <- out[kw, kw] + 0.5 * sig_ww
+    out[kw, kb] <- out[kw, kb] + 0.5 * sig_wb
+    out[kb, kw] <- out[kb, kw] + 0.5 * t(sig_wb)
+    out[kb, kb] <- out[kb, kb] + 0.5 * sig_bb
+    out <- (out + t(out)) / 2
+    return(out / nclusters)
   }
 
   # assemble: mu_w, vech(sigma_w), mu_b, vech(sigma_b) (all 'tilde')
@@ -1612,33 +1709,24 @@ lav_mvn_cl_mi_info_expected <- function(y1 = NULL,
   # unit information
   information_tilde <- information_tilde / nclusters
 
-  # force zero for means both.idx in within part
-  if (zero_both) {
-    information_tilde[both_idx, ] <- 0
-    information_tilde[, both_idx] <- 0
-  }
-
-  # if x.idx, set rows/cols to zero
-  if (length(x_idx) > 0L) {
-    xw_idx <- c(
-      x_idx,
-      p_tilde + lav_mat_vech_which_idx(n = p_tilde, idx = x_idx)
-    )
-    all_idx <- c(xw_idx, npar + xw_idx)
-    information_tilde[all_idx, ] <- 0
-    information_tilde[, all_idx] <- 0
-  }
+  # force zero: the means of both.idx in the within part, and x.idx
+  information_tilde[zero_idx, ] <- 0
+  information_tilde[, zero_idx] <- 0
 
   # remove redundant rows/cols
-  vidx <- lav_cl_vech_blocks(
-    p_tilde = p_tilde, l1_idx = ov_idx[[1]], l2_idx = ov_idx[[2]]
-  )
-  ok_idx <- c(
-    ov_idx[[1]],
-    vidx$l1 + p_tilde,
-    npar + ov_idx[[2]],
-    npar + vidx$l2 + p_tilde
-  )
-
   information_tilde[ok_idx, ok_idx, drop = FALSE]
+}
+
+# x contains k matrices (p x p), one per column: return the k matrices
+# l %*% x_k %*% r in the same format (only l %*% x_k if r is not provided)
+lav_mvn_cl_mi_slices <- function(l = NULL, x = NULL, r = NULL) {
+  p <- nrow(l)
+  k <- ncol(x)
+  y <- l %*% matrix(x, p)
+  if (is.null(r)) {
+    return(matrix(y, p * p, k))
+  }
+  yt <- aperm(array(y, c(p, p, k)), c(2L, 1L, 3L))
+  z <- crossprod(r, matrix(yt, p))
+  matrix(aperm(array(z, c(p, p, k)), c(2L, 1L, 3L)), p * p, k)
 }

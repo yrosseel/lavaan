@@ -303,17 +303,18 @@ lav_model_info_expected <- function(lavmodel = NULL,
       if (lavdata@missing %in% c("ml", "ml.x")) {
         # missing data: the expectation depends on the missing patterns
         # (zero_both = FALSE: the derivatives of the within and the between
-        # part of the means are added, as in the complete-data version)
-        info_h1 <- lav_mvn_cl_mi_info_expected(
+        # part of the means are added, as in the complete-data version;
+        # delta: t(Delta) I Delta is computed without forming I)
+        info_g <- lav_mvn_cl_mi_info_expected(
           y1 = lavdata@X[[g]],
           lp = lavdata@Lp[[g]],
           mu_w = mu_w,
           sigma_w = sigma_w,
           mu_b = mu_b,
           sigma_b = sigma_b,
-          zero_both = FALSE
+          zero_both = FALSE,
+          delta = delta[[g]]
         )
-        info_g <- crossprod(delta[[g]], info_h1 %*% delta[[g]])
       } else {
         info_g <-
           lav_mvn_cl_info_expected_delta(
