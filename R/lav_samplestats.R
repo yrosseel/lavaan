@@ -2609,6 +2609,29 @@ lav_samp_mi_patterns <- function(
   yp
 }
 
+# the loglikelihood of the (saturated model for the) x variables of a single
+# level, if they contain missing values (missing = "ml.x"): the sample
+# covariance matrix can not be used, and we use the (full information) ML
+# estimates of the means and the covariance matrix of these variables; x has
+# one row per unit (level 1) or per cluster (level 2)
+lav_samp_cl_loglik_x_mi <- function(x = NULL, wt = NULL) {
+  x <- as.matrix(x)
+  # rows without any observed value do not contribute
+  keep_idx <- which(rowSums(!is.na(x)) > 0L)
+  x <- x[keep_idx, , drop = FALSE]
+  if (!is.null(wt)) {
+    wt <- wt[keep_idx]
+  }
+  if (nrow(x) == 0L) {
+    return(0)
+  }
+  em <- lav_mvn_mi_h1_est_moments(y = x, wt = wt)
+  lav_mvn_mi_loglik_data(
+    y = x, mu = em$Mu, wt = wt, sigma_1 = em$Sigma,
+    log2pi = TRUE, minus_two = FALSE
+  )
+}
+
 # compute sample statistics, per cluster
 lav_samp_cl_patterns <- function(y = NULL, lp = NULL,
                                              conditional_x = FALSE) {
@@ -2774,31 +2797,47 @@ lav_samp_cl_patterns <- function(y = NULL, lp = NULL,
     # extract 'fixed' level-1 loglik from here
     wx_idx <- lp$ov.x.idx[[1]]
     if (length(wx_idx) > 0L) {
-      s_1x <- s_1[wx_idx, wx_idx, drop = FALSE]
-      if (weighted_x && !weighted) {
-        s_1x <- stats::cov.wt(y1[, wx_idx, drop = FALSE], wt = wt_i,
-                              method = "ML")$cov
+      if (anyNA(y1[, wx_idx])) {
+        # missing = "ml.x": the x variables contain missing values
+        loglik_x_w <- lav_samp_cl_loglik_x_mi(
+          x = y1[, wx_idx, drop = FALSE],
+          wt = if (weighted_x) wt_i else NULL
+        )
+      } else {
+        s_1x <- s_1[wx_idx, wx_idx, drop = FALSE]
+        if (weighted_x && !weighted) {
+          s_1x <- stats::cov.wt(y1[, wx_idx, drop = FALSE], wt = wt_i,
+                                method = "ML")$cov
+        }
+        loglik_x_w <- lav_mvn_h1_loglik_samp(
+          sample_nobs = if (weighted_x) sum(wt_i) else lp$nclusters[[1]],
+          sample_cov  = s_1x
+        )
       }
-      loglik_x_w <- lav_mvn_h1_loglik_samp(
-        sample_nobs = if (weighted_x) sum(wt_i) else lp$nclusters[[1]],
-        sample_cov  = s_1x
-      )
     } else {
       loglik_x_w <- 0
     }
     # extract 'fixed' level-2 loglik
     bx_idx <- lp$ov.x.idx[[2]]
     if (length(bx_idx) > 0L) {
-      if (weighted_x) {
-        covb <- stats::cov.wt(y2[, bx_idx, drop = FALSE], wt = wt_j,
-                              method = "ML")$cov
+      if (anyNA(y2[, bx_idx])) {
+        # missing = "ml.x": the x variables contain missing values
+        loglik_x_b <- lav_samp_cl_loglik_x_mi(
+          x = y2[, bx_idx, drop = FALSE],
+          wt = if (weighted_x) wt_j else NULL
+        )
       } else {
-        covb <- cov(y2[, bx_idx, drop = FALSE]) * (nclusters - 1) / nclusters
+        if (weighted_x) {
+          covb <- stats::cov.wt(y2[, bx_idx, drop = FALSE], wt = wt_j,
+                                method = "ML")$cov
+        } else {
+          covb <- cov(y2[, bx_idx, drop = FALSE]) * (nclusters - 1) / nclusters
+        }
+        loglik_x_b <- lav_mvn_h1_loglik_samp(
+          sample_nobs = if (weighted_x) sum(wt_j) else lp$nclusters[[2]],
+          sample_cov  = covb
+        )
       }
-      loglik_x_b <- lav_mvn_h1_loglik_samp(
-        sample_nobs = if (weighted_x) sum(wt_j) else lp$nclusters[[2]],
-        sample_cov  = covb
-      )
     } else {
       loglik_x_b <- 0
     }
