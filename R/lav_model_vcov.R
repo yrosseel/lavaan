@@ -1047,6 +1047,12 @@ lav_model_vcov <- function(lavmodel = NULL,
         }
 
         if (rank_limited) {
+          # (translated outside lav_msg_warn(): one gettext per message)
+          if (cluster_flag) {
+            units_txt <- gettext("clusters")
+          } else {
+            units_txt <- gettext("observations")
+          }
           lav_msg_warn(
             gettextf("The variance-covariance matrix of the estimated
                      parameters (vcov) is not positive definite: the number
@@ -1060,9 +1066,7 @@ lav_model_vcov <- function(lavmodel = NULL,
                      consequence of the small sample size, and not
                      (necessarily) a symptom that the model is not
                      identified.", as.integer(npar_eff),
-                     if (cluster_flag) gettext("clusters")
-                     else gettext("observations"),
-                     as.integer(n_units)))
+                     units_txt, as.integer(n_units)))
         } else if (min_val > 0) {
           lav_msg_warn(
             gettextf("The variance-covariance matrix of the estimated

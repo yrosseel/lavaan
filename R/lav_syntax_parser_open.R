@@ -833,11 +833,14 @@ lav_parse_handle_formule <- function(formule, tmplist, types, modelsrc,
     # a constraint/definition needs a non-empty left- and right-hand side
     if (opi <= 1L || opi >= nelem) {
       tl <- lav_parse_txtloc(modelsrc, formule$elem_pos[opi])
+      # (translated outside lav_msg_stop(): one gettext per message)
+      if (opi <= 1L) {
+        side_txt <- gettext("left-hand side")
+      } else {
+        side_txt <- gettext("right-hand side")
+      }
       lav_msg_stop(
-        gettextf("Missing or empty %1$s of operator '%2$s'.",
-                 if (opi <= 1L) gettext("left-hand side")
-                 else gettext("right-hand side"),
-                 op),
+        gettextf("Missing or empty %1$s of operator '%2$s'.", side_txt, op),
         tl[1L], footer = tl[2L]
       )
     }
