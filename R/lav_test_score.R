@@ -90,11 +90,66 @@ lav_test_score_iinv <- function(information = NULL, r1 = NULL) {
   out
 }
 
+# the type of information that is used by lavTestScore() and modindices() if
+# information = "default": the expected information, unless the missing
+# values are handled by (full information) maximum likelihood: the expected
+# information is then only valid if the values are missing completely at
+# random, and we use the observed information instead (unless the user asked
+# for another type of information when the model was fitted).
+#
+# But not the hessian: for these tests, the information is evaluated in the
+# estimates of the restricted model, which is not a minimum of the objective
+# function of the extended model; the hessian is often not positive definite
+# there (eg if the extended model is not identified), which results in
+# negative (NA) or inflated test statistics. We use the observed information
+# of the saturated (h1) model, pre- and post-multiplied by the jacobian
+# (observed.information = "h1"): it is valid if the values are missing at
+# random, and it has the same structure as the expected information.
+#
+# the result is the type of information, with an attribute "h1" (TRUE if
+# the h1 version of the observed information must be used)
+lav_test_score_information <- function(object, information = "default") {
+  if (length(information) != 1L || !is.character(information)) {
+    lav_msg_stop(gettext("information must be a single character string."))
+  }
+  information <- tolower(information)
+  h1 <- FALSE
+  if (information == "default") {
+    information <- "expected"
+    if (any(object@Options$missing == c("ml", "ml.x"))) {
+      info_fit <- object@Options$information
+      info_fit <- info_fit[length(info_fit)]
+      if (info_fit == "observed") {
+        information <- "observed"
+        h1 <- TRUE
+      } else if (info_fit == "first.order") {
+        information <- "first.order"
+      }
+    }
+  }
+  attr(information, "h1") <- h1
+
+  information
+}
+
+# the (inverted) information matrix of a fitted object, for the score tests
+lav_test_score_info <- function(object, information = "expected",
+                                inverted = FALSE) {
+  if (isTRUE(attr(information, "h1"))) {
+    object@Options$observed.information <- c("h1", "h1")
+  }
+  what <- paste("information", as.character(information), sep = ".")
+  if (inverted) {
+    what <- paste("inverted", what, sep = ".")
+  }
+  lavTech(object, what)
+}
+
 lavTestScore <- function(object, add = NULL, release = NULL,       # nolint
                          univariate = TRUE, cumulative = FALSE,
                          epc = FALSE, standardized = epc, cov_std = epc,
                          verbose = FALSE, warn = TRUE,
-                         information = "expected", ...) {
+                         information = "default", ...) {
   dotdotdot <- list(...)
   lav_adapt_func(environment(), dotdotdot, NULL)
   # check object
@@ -181,6 +236,9 @@ lavTestScore <- function(object, add = NULL, release = NULL,       # nolint
     univariate <- TRUE
   }
 
+  # information = "default"
+  information <- lav_test_score_information(object, information)
+
   # PML: the expected (h1) information is not available; use the
   # observed (pairwise) information instead
   if (object@Model@estimator == "PML" && information == "expected") {
@@ -204,7 +262,7 @@ lavTestScore <- function(object, add = NULL, release = NULL,       # nolint
     robust_object <- fit
 
     score <- lavTech(fit, "gradient.logl")
-    information_1 <- lavTech(fit, paste("information", information, sep = "."))
+    information_1 <- lav_test_score_info(fit, information)
 
     npar <- object@Model@nx.free
     nadd <- fit@Model@nx.free - npar
@@ -256,10 +314,7 @@ lavTestScore <- function(object, add = NULL, release = NULL,       # nolint
     }
 
     score <- lavTech(object, "gradient.logl")
-    information_1 <- lavTech(
-      object,
-      paste("information", information, sep = ".")
-    )
+    information_1 <- lav_test_score_info(object, information)
     # R <- object@Model@con.jac[,]
 
     if (is.null(release)) {

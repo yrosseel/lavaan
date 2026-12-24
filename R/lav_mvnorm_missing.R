@@ -826,14 +826,25 @@ lav_mvnorm_missing_logl_hessian_samplestats <- # nolint
 # 5a: expected unit information Mu and vech(Sigma)
 #     (only useful under MCAR)
 # (old term: Abeta, expected)
+#
+# fixed.x = TRUE (x_idx): the x variables are not random, so the expectation
+# is taken over the other variables only, given the observed values of the x
+# variables. Per pattern, this needs the moments of the x variables of the
+# cases in that pattern (and not the moments of all the cases, which is what
+# we used before: the two only coincide if there are no missing values).
+# The result is the observed information of the pattern, where the sample
+# statistics of the pattern are replaced by their expectation given x; it is
+# the same information as the one that is used if conditional.x = TRUE (see
+# lav_mvreg_mi_info_expected()). If mu is not provided, the moments of all
+# the cases are used in every pattern.
 lav_mvn_mi_info_expected <- function(y = NULL,
-                                                    mp = NULL,
-                                                    wt = NULL,
-                                                    mu = NULL, # unused
-                                                    sigma_1 = NULL,
-                                                    x_idx = integer(0L),
-                                                    sigma_inv = NULL,
-                                                    sinv_method = "eigen") {
+                                     mp = NULL,
+                                     wt = NULL,
+                                     mu = NULL, # only used if x_idx
+                                     sigma_1 = NULL,
+                                     x_idx = integer(0L),
+                                     sigma_inv = NULL,
+                                     sinv_method = "eigen") {
   p_1 <- NCOL(y)
 
   sigma_inv <- lav_mvn_sigma_inv(
@@ -849,7 +860,17 @@ lav_mvn_mi_info_expected <- function(y = NULL,
   # N
   n <- lav_mvn_mi_nobs(mp = mp, wt = wt)
 
+  # fixed.x: condition on the x variables of the cases in each pattern?
+  x_flag <- length(x_idx) > 0L && !is.null(mu)
+  if (x_flag) {
+    mu <- as.numeric(mu)
+    yp <- lav_samp_mi_patterns(y = y, mp = mp, wt = wt)
+    is_x <- logical(p_1)
+    is_x[x_idx] <- TRUE
+  }
+
   i11 <- matrix(0, p_1, p_1)
+  i21 <- matrix(0, p_1 * (p_1 + 1) / 2, p_1)
   i22 <- matrix(0, p_1 * (p_1 + 1) / 2, p_1 * (p_1 + 1) / 2)
 
   # for each pattern, compute sigma.inv
@@ -862,18 +883,58 @@ lav_mvn_mi_info_expected <- function(y = NULL,
       sigma_inv = sigma_inv, na_idx = which(!var_idx)
     )
 
-    s_inv <- matrix(0, p_1, p_1)
-    s_inv[var_idx, var_idx] <- sigma_inv_1
-
-    s2_inv <- lav_mvn_kron_dup_half(s_inv)
-
     freq <- lav_mvn_mi_pattern_freq(mp = mp, p = p, wt = wt)
 
-    i11 <- i11 + freq * s_inv
-    i22 <- i22 + freq * s2_inv
+    # the x variables that are observed in this pattern (positions within
+    # the observed variables of this pattern)
+    if (x_flag) {
+      xo <- which(is_x[var_idx])
+    } else {
+      xo <- integer(0L)
+    }
+
+    if (length(xo) == 0L) {
+      s_inv <- matrix(0, p_1, p_1)
+      s_inv[var_idx, var_idx] <- sigma_inv_1
+
+      i11 <- i11 + freq * s_inv
+      i22 <- i22 + freq * lav_mvn_kron_dup_half(s_inv)
+    } else {
+      mu_p <- mu[var_idx]
+      sigma_p <- sigma_1[var_idx, var_idx, drop = FALSE]
+
+      # moments of the x variables of the cases in this pattern, around
+      # the (model-implied) mean
+      d_x <- yp[[p]]$MY[xo] - mu_p[xo]
+      w_xx <- tcrossprod(d_x)
+      if (is.matrix(yp[[p]]$SY)) {
+        w_xx <- w_xx + yp[[p]]$SY[xo, xo, drop = FALSE]
+      }
+
+      # expectation, given x, of (the deviation of) the mean and of the
+      # cross-products around the mean, for all the observed variables
+      beta_p <- sigma_p[, xo, drop = FALSE] %*%
+        solve(sigma_p[xo, xo, drop = FALSE])
+      d_p <- as.numeric(beta_p %*% d_x)
+      w_p <- sigma_p - beta_p %*% sigma_p[xo, , drop = FALSE] +
+        beta_p %*% w_xx %*% t(beta_p)
+
+      info <- lav_mvn_mi_info_obs_pattern(
+        sigma_inv_1 = sigma_inv_1, var_idx = var_idx, p_1 = p_1,
+        my = mu_p + d_p, sy = w_p - tcrossprod(d_p),
+        mu = mu, sigma_1 = sigma_1
+      )
+
+      i11 <- i11 + freq * info$i11
+      i21 <- i21 + freq * info$i21
+      i22 <- i22 + freq * info$i22
+    }
   }
 
-  out <- lav_mat_bdiag(i11, i22) / n
+  out <- rbind(
+    cbind(i11, t(i21)),
+    cbind(i21, i22)
+  ) / n
 
   # fixed.x?
   out <- lav_mvn_zero_x_idx(out,
@@ -1003,7 +1064,7 @@ lav_mvn_mi_info_both <- function(y = NULL,
   # Abeta: expected or observed unit information
   if (information == "expected") {
     abeta <- lav_mvn_mi_info_expected(
-      y = y, mp = mp, wt = wt,
+      y = y, mp = mp, wt = wt, mu = mu,
       sigma_1 = sigma_1, x_idx = x_idx, sigma_inv = sigma_inv,
       sinv_method = sinv_method
     )

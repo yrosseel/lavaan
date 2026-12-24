@@ -9,13 +9,13 @@ Given a fitted lavaan object, compute the modification indices
 }
 \usage{
 modificationIndices(object, standardized = TRUE, cov_std = TRUE,
-                    information = "expected",
+                    information = "default",
                     power = FALSE, delta = 0.1, delta_std = FALSE,
                     alpha = 0.05,
                     high_power = 0.75, sort = FALSE, minimum_value = 0,
                     maximum_number = nrow(list_1), free_remove = TRUE,
                     na_remove = TRUE, op = NULL, ...)
-modindices(object, standardized = TRUE, cov_std = TRUE, information = "expected",
+modindices(object, standardized = TRUE, cov_std = TRUE, information = "default",
                     power = FALSE, delta = 0.1, delta_std = FALSE,
                     alpha = 0.05, high_power = 0.75,
                     sort = FALSE, minimum_value = 0,
@@ -32,8 +32,18 @@ on the variances of both the (continuous) observed and latent variables.
 (Residual) covariances are standardized using (residual) variances.}
 \item{cov_std}{Logical. See \code{\link{standardizedSolution}}.}
 \item{information}{\code{character} indicating the type of information matrix
-to use (check \code{\link{lavInspect}} for available options). \code{"expected"}
-information is the default, which provides better control of Type I errors.}
+to use (check \code{\link{lavInspect}} for available options). If
+\code{"default"}, the \code{"expected"} information is used, which provides
+better control of Type I errors. But if the missing values are handled by
+(full information) maximum likelihood (\code{missing = "ml"} or
+\code{"ml.x"}), the expected information is only valid if the values are
+missing completely at random, and the observed information is used instead:
+not the hessian (which is often not positive definite in the estimates of
+the restricted model), but the observed information of the saturated (h1)
+model, pre- and post-multiplied by the jacobian of the model (see the
+\code{observed_information} option in \code{\link{lavOptions}}). If the
+\code{information} option was used when the model was fitted, that type of
+information is used.}
 \item{power}{If \code{TRUE}, the (post-hoc) power is computed for each
 modification index, using the values of \code{delta} and \code{alpha}.}
 \item{delta}{The value of the effect size, as used in the post-hoc power
@@ -86,7 +96,9 @@ operator \code{op}.}
   free.
 
   The standard modification index (the \code{mi} column) is the score test
-  based on the expected information matrix. It follows a chi-square
+  based on the expected information matrix (or the observed information
+  matrix if \code{missing = "ml"}; see the \code{information} argument).
+  It follows a chi-square
   distribution with one degree of freedom only if the estimator is
   asymptotically efficient and the distributional assumptions hold: for
   example for maximum likelihood with (multivariate) normal data, or for

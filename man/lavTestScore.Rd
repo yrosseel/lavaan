@@ -12,7 +12,7 @@ fixed or constrained parameters in the model.}
 lavTestScore(object, add = NULL, release = NULL,
              univariate = TRUE, cumulative = FALSE,
              epc = FALSE, standardized = epc, cov_std = epc,
-             verbose = FALSE, warn = TRUE, information = "expected", ...)
+             verbose = FALSE, warn = TRUE, information = "default", ...)
 }
 \arguments{
 \item{object}{An object of class \code{\linkS4class{lavaan}}.}
@@ -41,8 +41,18 @@ on the variances of both (continuous) observed and latent variables.
 \item{verbose}{Logical. Not used for now.}
 \item{warn}{Logical. If \code{TRUE}, print out warnings if they occur.}
 \item{information}{\code{character} indicating the type of information matrix
-to use (check \code{\link{lavInspect}} for available options). \code{"expected"}
-information is the default, which provides better control of Type I errors.}
+to use (check \code{\link{lavInspect}} for available options). If
+\code{"default"}, the \code{"expected"} information is used, which provides
+better control of Type I errors. But if the missing values are handled by
+(full information) maximum likelihood (\code{missing = "ml"} or
+\code{"ml.x"}), the expected information is only valid if the values are
+missing completely at random, and the observed information is used instead:
+not the hessian (which is often not positive definite in the estimates of
+the restricted model), but the observed information of the saturated (h1)
+model, pre- and post-multiplied by the jacobian of the model (see the
+\code{observed_information} option in \code{\link{lavOptions}}). If the
+\code{information} option was used when the model was fitted, that type of
+information is used.}
 \item{...}{to allow use of old argumentname cov_std}
 }
 \details{

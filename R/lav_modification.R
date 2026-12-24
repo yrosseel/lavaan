@@ -4,7 +4,7 @@
 modindices <- function(object,
                        standardized = TRUE,
                        cov_std = TRUE,
-                       information = "expected",
+                       information = "default",
                        # power statistics?
                        power = FALSE,
                        delta = 0.1,
@@ -81,6 +81,10 @@ modindices <- function(object,
     )
   }
 
+  # information = "default": expected, unless missing = "ml" (or "ml.x"):
+  # observed (the h1 version)
+  information <- lav_test_score_information(object, information)
+
   # sanity check
   if (power) {
     standardized <- TRUE
@@ -104,8 +108,7 @@ modindices <- function(object,
 
 
   # compute information matrix 'extended model'
-  # ALWAYS use *expected* information (for now)
-  information_1 <- lavTech(fit, paste("information", information, sep = "."))
+  information_1 <- lav_test_score_info(fit, information)
 
   # compute gradient 'extended model'
   score <- lavTech(fit, "gradient.logl")
@@ -143,12 +146,8 @@ modindices <- function(object,
   i21 <- information_1[model_idx, extra_idx, drop = FALSE]
   i22 <- information_1[model_idx, model_idx, drop = FALSE]
 
-  # ALWAYS use *expected* information (for now)
   i22_inv <- try(
-    lavTech(object, paste("inverted.information",
-      information,
-      sep = "."
-    )),
+    lav_test_score_info(object, information, inverted = TRUE),
     silent = TRUE
   )
   # just in case...
