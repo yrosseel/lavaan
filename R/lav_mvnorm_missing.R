@@ -776,31 +776,64 @@ lav_mvnorm_missing_logl_hessian_samplestats <- # nolint
       sinv_method = sinv_method
     )
 
-    h11 <- matrix(0, p_1, p_1)
-    h21 <- matrix(0, p_1 * (p_1 + 1) / 2, p_1)
-    h22 <- matrix(0, p_1 * (p_1 + 1) / 2, p_1 * (p_1 + 1) / 2)
+    # the observed information is a sum over the patterns of
+    #   i11 = S, i21 = D'(m %x% S), i22 = 0.5 * D'(S %x% T)D
+    # (see lav_mvn_mi_info_obs_pattern() for a single pattern); instead of
+    # forming the (p^2 x p^2) kronecker products for each pattern, we store
+    # m, vech(S) and vech(T) as the rows of three matrices, so that all the
+    # products we need, summed over the patterns, follow from two crossprods
+    pstar <- p_1 * (p_1 + 1L) / 2L
+    vech_idx <- lav_mat_vech_idx(p_1)
+    m_pat <- matrix(0, pat_n, p_1)
+    s_pat <- matrix(0, pat_n, pstar)
+    t_pat <- matrix(0, pat_n, pstar)
+    freq <- numeric(pat_n)
 
     # for each pattern, compute sigma.inv
     for (p in seq_len(pat_n)) {
       # observed variables
       var_idx <- yp[[p]]$var.idx
-      pat_freq <- yp[[p]]$freq
+      freq[p] <- yp[[p]]$freq
 
       # invert Sigma for this pattern
       sigma_inv_1 <- lav_mvn_mi_pattern_inv(
         sigma_inv = sigma_inv, na_idx = which(!var_idx)
       )
 
-      # observed-information blocks for this pattern
-      info <- lav_mvn_mi_info_obs_pattern(
-        sigma_inv_1 = sigma_inv_1, var_idx = var_idx, p_1 = p_1,
-        my = yp[[p]]$MY, sy = yp[[p]]$SY, mu = mu, sigma_1 = sigma_1
-      )
+      yc <- yp[[p]]$MY - mu[var_idx]
+      w_tilde <- yp[[p]]$SY + tcrossprod(yc)
 
-      h11 <- h11 + pat_freq * info$i11
-      h21 <- h21 + pat_freq * info$i21
-      h22 <- h22 + pat_freq * info$i22
+      s_full <- t_full <- matrix(0, p_1, p_1)
+      s_full[var_idx, var_idx] <- sigma_inv_1
+      t_full[var_idx, var_idx] <- sigma_inv_1 %*%
+        (2 * w_tilde - sigma_1[var_idx, var_idx, drop = FALSE]) %*%
+        sigma_inv_1
+
+      m_pat[p, var_idx] <- sigma_inv_1 %*% yc
+      s_pat[p, ] <- s_full[vech_idx]
+      t_pat[p, ] <- t_full[vech_idx]
     }
+
+    # sum over patterns
+    ms <- crossprod(m_pat * freq, s_pat) # p x pstar
+    st <- crossprod(s_pat * freq, t_pat) # pstar x pstar
+
+    # rearrange as sum(m %x% S) and sum(S %x% T)
+    pos <- lav_mat_vech_rev(seq_len(pstar)) # element -> vech position
+    idx1 <- rep(seq_len(p_1), each = p_1)
+    idx2 <- rep(seq_len(p_1), times = p_1)
+    m_kron_s <- matrix(
+      ms[cbind(rep(idx1, times = p_1), as.vector(pos[idx2, ]))],
+      p_1 * p_1, p_1
+    )
+    s_kron_t <- st[cbind(
+      as.vector(pos[idx1, idx1]), as.vector(pos[idx2, idx2])
+    )]
+    dim(s_kron_t) <- c(p_1 * p_1, p_1 * p_1)
+
+    h11 <- lav_mat_vech_rev(colSums(s_pat * freq))
+    h21 <- lav_mat_dup_pre(m_kron_s)
+    h22 <- 0.5 * lav_mat_dup_pre_post(s_kron_t)
 
     h12 <- t(h21)
 
