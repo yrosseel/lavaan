@@ -306,6 +306,8 @@ lav_mvn_h1_info_observed_samp <- function(
 # 5c: unit first-order information h1
 #     note: first order information h1 == A1 %*% Gamma %*% A1
 #           (where A1 = obs/exp information h1)
+#     delta: if provided (the jacobian of the model), t(delta) J delta is
+#     returned, without forming J
 lav_mvn_h1_info_firstorder <- function(
     y = NULL,
     wt = NULL,
@@ -315,7 +317,8 @@ lav_mvn_h1_info_firstorder <- function(
     sinv_method = "eigen",
     sample_cov_inv = NULL,
     gamma_1 = NULL,
-    meanstructure = TRUE) {
+    meanstructure = TRUE,
+    delta = NULL) {
 
   if (!is.null(wt)) {
     out <- stats::cov.wt(y, wt = wt, method = "ML")
@@ -323,7 +326,8 @@ lav_mvn_h1_info_firstorder <- function(
       y = y, wt = wt,
       cluster_idx = cluster_idx,
       mu = out$center, sigma_1 = out$cov, x_idx = x_idx,
-      meanstructure = meanstructure
+      meanstructure = meanstructure,
+      delta = delta
     )
     return(res)
   }
@@ -346,6 +350,37 @@ lav_mvn_h1_info_firstorder <- function(
   # J = A1 %*% gamma_1 %*% A1 seems to hold
 
   # Gamma
+  gamma_1 <- lav_mvn_h1_info_firstorder_gamma(
+    y = y, x_idx = x_idx, cluster_idx = cluster_idx,
+    gamma_1 = gamma_1, meanstructure = meanstructure
+  )
+
+  # A1
+  a1 <- lav_mvn_h1_info_expected(
+    y = y, sinv_method = sinv_method,
+    sample_cov_inv = sample_cov_inv,
+    x_idx = x_idx,
+    meanstructure = meanstructure
+  )
+
+  if (!is.null(delta)) {
+    a1_delta <- a1 %*% delta
+    return(crossprod(a1_delta, gamma_1 %*% a1_delta))
+  }
+
+  a1 %*% gamma_1 %*% a1
+}
+
+# 5c-bis: the Gamma matrix used by lav_mvn_h1_info_firstorder() (complete
+#         data, no sampling weights), where the first-order information
+#         is A1 %*% Gamma %*% A1; if only a trace of the form
+#         tr(A1^{-1} J) = tr(A1 Gamma) is needed, J should not be formed
+lav_mvn_h1_info_firstorder_gamma <- function(
+    y = NULL,
+    x_idx = integer(0L),
+    cluster_idx = NULL,
+    gamma_1 = NULL,
+    meanstructure = TRUE) {
   # FIXME: what about the 'unbiased = TRUE' option?
   if (is.null(gamma_1)) {
     if (length(x_idx) > 0L) {
@@ -362,15 +397,7 @@ lav_mvn_h1_info_firstorder <- function(
     }
   }
 
-  # A1
-  a1 <- lav_mvn_h1_info_expected(
-    y = y, sinv_method = sinv_method,
-    sample_cov_inv = sample_cov_inv,
-    x_idx = x_idx,
-    meanstructure = meanstructure
-  )
-
-  a1 %*% gamma_1 %*% a1
+  gamma_1
 }
 
 # NOTE: the former 6) inverted-information and 7) ACOV families (gamma_nt,

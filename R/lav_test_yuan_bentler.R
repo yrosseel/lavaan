@@ -133,14 +133,29 @@ lav_test_yb <- function(lavobject = NULL,
     lavoptions = h1_options
   )
   # B1 is always first.order
-  b1_group <- lav_model_h1_info_firstorder(
-    lavmodel = lavmodel,
-    lavsamplestats = lavsamplestats,
-    lavdata = lavdata,
-    lavimplied = lavimplied,
-    lavh1 = lavh1,
-    lavoptions = h1_options
-  )
+  # complete data + the Mplus variant: B1 = A1 Gamma A1 is only needed as
+  # tr(A1^{-1} B1) = tr(A1 Gamma): do not form B1 (pstar x pstar products)
+  gamma_group <- NULL
+  if (test == "yuan.bentler.mplus") {
+    gamma_group <- lav_model_h1_info_firstorder_gamma(
+      lavmodel = lavmodel,
+      lavsamplestats = lavsamplestats,
+      lavdata = lavdata,
+      lavoptions = h1_options
+    )
+  }
+  if (is.null(gamma_group)) {
+    b1_group <- lav_model_h1_info_firstorder(
+      lavmodel = lavmodel,
+      lavsamplestats = lavsamplestats,
+      lavdata = lavdata,
+      lavimplied = lavimplied,
+      lavh1 = lavh1,
+      lavoptions = h1_options
+    )
+  } else {
+    b1_group <- NULL
+  }
 
   if (test == "yuan.bentler.mplus") {
     if (is.null(b0_group)) {
@@ -151,6 +166,7 @@ lav_test_yb <- function(lavobject = NULL,
         lavh1 = lavh1,
         lavoptions = lavoptions,
         extra = TRUE,
+        b1_attr = FALSE,
         check_pd = FALSE,
         augmented = FALSE,
         inverted = FALSE
@@ -166,6 +182,7 @@ lav_test_yb <- function(lavobject = NULL,
         ),
         a1_group = a1_group,
         b1_group = b1_group,
+        gamma_group = gamma_group,
         b0_group = b0_group,
         e_inv = e_inv,
         meanstructure = lavmodel@meanstructure
@@ -315,9 +332,13 @@ lav_test_yb_mplus_trace <- function(lavsamplestats = NULL,
                                               group_w = NULL,
                                               a1_group = NULL,
                                               b1_group = NULL,
+                                              gamma_group = NULL,
                                               b0_group = NULL,
                                               e_inv = NULL,
                                               meanstructure = TRUE) {
+  # gamma_group: if provided (complete data), B1 = A1 Gamma A1, and
+  # tr(A1^{-1} B1) = tr(A1 Gamma): neither B1 nor A1^{-1} is needed
+  #
   # typical for Mplus:
   # - do NOT use the YB formula, but use an approximation
   #   relying  on A0 ~= Delta' A1 Delta and the same for B0
@@ -343,6 +364,14 @@ lav_test_yb_mplus_trace <- function(lavsamplestats = NULL,
     }
 
     a1_1 <- a1_group[[g]]
+
+    if (!is.null(gamma_group)) {
+      h1_ndat[g] <- ncol(a1_1) - sum(diag(a1_1) == 0)
+      trace_h1[g] <- sum(a1_1 * gamma_group[[g]])
+      trace_h0[g] <- fg * sum(b0_group[[g]] * t(e_inv))
+      trace_ugamma[g] <- (trace_h1[g] - trace_h0[g])
+      next
+    }
     b1 <- b1_group[[g]]
 
     # mask independent 'fixed-x' variables

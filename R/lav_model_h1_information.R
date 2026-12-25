@@ -511,6 +511,11 @@ lav_model_h1_info_observed <- function(lavobject = NULL,
 # outer product of the case-wise scores (gradients)
 # HJ 18/10/2023: Adjust J matrix correctly using weights. Note: H matrix is
 # based on lav_model_hessian so no changes required.
+#
+# delta: if provided (the jacobian of the model, a list with one matrix per
+# group), t(Delta) B1 Delta is returned (per group) instead of B1; for
+# single-level ML with complete data (conditional.x = FALSE), B1 itself
+# (pstar x pstar) is then not formed
 lav_model_h1_info_firstorder <- function(lavobject = NULL,
                                                 lavmodel = NULL,
                                                 lavsamplestats = NULL,
@@ -518,7 +523,8 @@ lav_model_h1_info_firstorder <- function(lavobject = NULL,
                                                 lavimplied = NULL,
                                                 lavh1 = NULL,
                                                 lavcache = NULL,
-                                                lavoptions = NULL) {
+                                                lavoptions = NULL,
+                                                delta = NULL) {
   lav_model_h1_unpack(lavobject, need_h1 = TRUE, need_implied = TRUE)
 
   estimator <- lavmodel@estimator
@@ -582,6 +588,12 @@ lav_model_h1_info_firstorder <- function(lavobject = NULL,
   b1 <- vector("list", length = lavsamplestats@ngroups)
   for (g in 1:lavdata@ngroups) {
     wt <- lavdata@weights[[g]]
+    # delta for the kernels that can avoid forming B1
+    delta_g <- NULL
+    if (!is.null(delta) && !lavmodel@group.w.free) {
+      delta_g <- delta[[g]]
+    }
+    delta_done <- FALSE
 
     if (estimator == "PML") {
       # slow approach: compute outer product of case-wise scores
@@ -826,7 +838,8 @@ lav_model_h1_info_firstorder <- function(lavobject = NULL,
               wt = wt,
               cluster_idx = cluster_idx,
               x_idx = lavsamplestats@x.idx[[g]],
-              meanstructure = lavmodel@meanstructure
+              meanstructure = lavmodel@meanstructure,
+              delta = delta_g
             )
           } else {
             b1[[g]] <- lav_mvn_h1_info_firstorder(
@@ -836,9 +849,11 @@ lav_model_h1_info_firstorder <- function(lavobject = NULL,
               wt = wt,
               cluster_idx = cluster_idx, # only if wt
               x_idx = lavsamplestats@x.idx[[g]],
-              meanstructure = lavmodel@meanstructure
+              meanstructure = lavmodel@meanstructure,
+              delta = delta_g
             )
           }
+          delta_done <- !is.null(delta_g)
         } # mvnorm
       } # missing
     } # ML
@@ -849,11 +864,63 @@ lav_model_h1_info_firstorder <- function(lavobject = NULL,
       a <- exp(lavimplied$group.w[[g]]) / lavsamplestats@nobs[[g]]
       b1[[g]] <- lav_mat_bdiag(matrix(a, 1, 1), b1[[g]])
     }
+
+    # t(Delta) B1 Delta (if not done by the kernel)
+    if (!is.null(delta) && !delta_done) {
+      b1[[g]] <- t(delta[[g]]) %*% b1[[g]] %*% delta[[g]]
+    }
   } # g
 
   b1
 }
 
+
+# the unstructured first-order information of lav_model_h1_info_firstorder()
+# has the form A1 %*% Gamma %*% A1 if the data is complete (single-level
+# ML, no sampling weights, conditional.x = FALSE), where A1 is the
+# (unstructured) expected information; this function returns Gamma (per
+# group) in that case, and NULL otherwise; used when the first-order
+# information is only needed in a trace: tr(A1^{-1} J1) = tr(A1 Gamma)
+lav_model_h1_info_firstorder_gamma <- function(lavmodel = NULL,
+                                               lavsamplestats = NULL,
+                                               lavdata = NULL,
+                                               lavoptions = NULL) {
+  if (lavmodel@estimator != "ML" || lavdata@nlevels > 1L ||
+    lavsamplestats@missing.flag || lavmodel@conditional.x ||
+    lavmodel@group.w.free || lavmodel@correlation) {
+    return(NULL)
+  }
+  if (is.null(lavoptions$h1.information[1]) ||
+    lavoptions$h1.information[1] != "unstructured") {
+    return(NULL)
+  }
+  # A1 must be the expected (= observed) information
+  if (is.null(lavoptions$information[1]) ||
+    !lavoptions$information[1] %in% c("expected", "observed")) {
+    return(NULL)
+  }
+  # sampling weights: the first-order information is based on the scores
+  if (!all(vapply(lavdata@weights, is.null, logical(1L)))) {
+    return(NULL)
+  }
+
+  gamma_group <- vector("list", length = lavdata@ngroups)
+  for (g in seq_len(lavdata@ngroups)) {
+    gamma_group[[g]] <- lav_mvn_h1_info_firstorder_gamma(
+      y = lavdata@X[[g]],
+      x_idx = lavsamplestats@x.idx[[g]],
+      cluster_idx = if (length(lavdata@cluster) > 0L) {
+        lavdata@Lp[[g]]$cluster.idx[[2]]
+      } else {
+        NULL
+      },
+      gamma_1 = lavsamplestats@NACOV[[g]],
+      meanstructure = lavmodel@meanstructure
+    )
+  }
+
+  gamma_group
+}
 
 # asymptotic variance matrix (=Gamma/N) of the unrestricted (H1)
 # sample statistics

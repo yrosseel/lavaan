@@ -679,6 +679,8 @@ lav_mvn_info_observed_samp <- function(
 }
 
 # 5c: unit first-order information h0
+#     delta: if provided (the jacobian of the model), t(delta) J delta is
+#     returned, computed from the scores (sc %*% delta), without forming J
 lav_mvn_info_firstorder <- function(y = NULL,
                                               wt = NULL,
                                               cluster_idx = NULL,
@@ -687,7 +689,8 @@ lav_mvn_info_firstorder <- function(y = NULL,
                                               x_idx = integer(0L),
                                               sinv_method = "eigen",
                                               sigma_inv = NULL,
-                                              meanstructure = TRUE) {
+                                              meanstructure = TRUE,
+                                              delta = NULL) {
   n <- lav_mvn_nobs(y = y, wt = wt)
 
   if (meanstructure) {
@@ -715,6 +718,11 @@ lav_mvn_info_firstorder <- function(y = NULL,
     n_c <- nrow(sc)
     correction_factor <- n_c / (n_c - 1)
     sc <- sc * sqrt(correction_factor)
+  }
+
+  # scores of the model parameters
+  if (!is.null(delta)) {
+    sc <- sc %*% delta
   }
 
   # unit information

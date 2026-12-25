@@ -458,6 +458,7 @@ lav_model_nvcov_robust_sandwich <- function(lavmodel = NULL,    # nolint
       lavh1 = lavh1,
       lavoptions = lavoptions2,
       extra = TRUE,
+      b1_attr = FALSE,
       check_pd = FALSE,
       augmented = FALSE,
       inverted = FALSE,

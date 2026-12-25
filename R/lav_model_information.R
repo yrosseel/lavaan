@@ -746,7 +746,11 @@ lav_model_info_firstorder <- function(lavmodel = NULL,
                                              extra = FALSE,
                                              augmented = FALSE,
                                              inverted = FALSE,
-                                             use_ginv = FALSE) {
+                                             use_ginv = FALSE,
+                                             b1_attr = TRUE) {
+  # b1_attr: if extra = TRUE, should the first-order information of the
+  # saturated model (B1) be added as an attribute ("WLS.V")? if B1 is not
+  # needed, t(Delta) B1 Delta is computed without forming B1 (if possible)
   if (!lavmodel@estimator %in% c("ML", "PML")) {
     lav_msg_stop(gettext(
       "information = \"first.order\" not available for estimator"),
@@ -804,7 +808,8 @@ lav_model_info_firstorder <- function(lavmodel = NULL,
   # 1. Delta
   delta <- lav_model_delta(lavmodel = lavmodel)
 
-  # 2. H1 information
+  # 2. H1 information (or directly t(Delta) B1 Delta, if B1 is not needed)
+  need_b1 <- (extra && b1_attr)
   b1 <- lav_model_h1_info_firstorder(
     lavmodel = lavmodel,
     lavsamplestats = lavsamplestats,
@@ -812,14 +817,19 @@ lav_model_info_firstorder <- function(lavmodel = NULL,
     lavoptions = lavoptions,
     lavimplied = lavimplied,
     lavh1 = lavh1,
-    lavcache = lavcache
+    lavcache = lavcache,
+    delta = if (need_b1) NULL else delta
   )
 
   # 3. compute Information per group
   info_group <- vector("list", length = lavsamplestats@ngroups)
   for (g in 1:lavsamplestats@ngroups) {
     # unweighted (needed in lav_test?)
-    b0_group[[g]] <- t(delta[[g]]) %*% b1[[g]] %*% delta[[g]]
+    if (need_b1) {
+      b0_group[[g]] <- t(delta[[g]]) %*% b1[[g]] %*% delta[[g]]
+    } else {
+      b0_group[[g]] <- b1[[g]]
+    }
 
     # >>>>>>>> HJ/MK PML CODE >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
 
@@ -894,7 +904,9 @@ lav_model_info_firstorder <- function(lavmodel = NULL,
   if (extra) {
     attr(information, "B0.group") <- b0_group
     attr(information, "Delta") <- delta
-    attr(information, "WLS.V") <- b1
+    if (b1_attr) {
+      attr(information, "WLS.V") <- b1
+    }
   }
 
   information
