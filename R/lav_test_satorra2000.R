@@ -171,6 +171,122 @@ lav_test_meat <- function(object, se = NULL) {
   b_meat
 }
 
+# the denominators of the scaled modification indices (see modindices()):
+# object is the extended model, where the parameters model_idx are those of
+# the model, and the parameters extra_idx are the candidates; for candidate
+# k, we need c' B c, where B is the meat of the extended model, and c is 1
+# for the candidate and -k_mat[, k] for the parameters of the model (k_mat =
+# I22^{-1} I21); the meat of the extended model is quadratic in the number of
+# candidates, and it is not formed if it has the form t(Delta) M Delta: we
+# then compute M (Delta C) and the column sums of (Delta C) * (M Delta C);
+# in all other cases, the meat is formed (lav_test_meat()); returns NULL if
+# the meat is not available
+lav_test_meat_schur <- function(object, model_idx = integer(0L),
+                                extra_idx = integer(0L), k_mat = NULL) {
+  lavoptions <- object@Options
+  lavmodel <- object@Model
+  lavdata <- object@Data
+  lavsamplestats <- object@SampleStats
+  schur <- list(model_idx = model_idx, extra_idx = extra_idx, k_mat = k_mat)
+
+  se <- lav_test_robust_se_flavor(object)
+  if (is.null(se)) {
+    return(NULL)
+  }
+  lavh1 <- object@h1
+  if (length(lavh1) == 0L) {
+    lavh1 <- NULL
+  }
+  wls_2l <- (lavdata@nlevels > 1L &&
+    lavmodel@estimator %in% c("WLS", "DWLS", "ULS"))
+
+  denom <- NULL
+  fast <- FALSE
+  if (se %in% c("robust.sem", "robust.sem.nt", "robust.cluster.sem")) {
+    # B = sum_g f_g Delta_g' V_g Gamma_g V_g Delta_g, where V_g is the
+    # expected information of the saturated model (see lav_test_meat(),
+    # and the extra = TRUE attributes of lav_model_info_expected())
+    gamma <- lavsamplestats@NACOV
+    if (length(gamma) == 0L || is.null(gamma[[1]])) {
+      return(NULL)
+    }
+    if (lavoptions$information[1] == "expected" &&
+        !(lavmodel@estimator == "ML" &&
+          lavoptions$information.expected.mplus) &&
+        (lavdata@nlevels == 1L || wls_2l)) {
+      fast <- TRUE
+      denom <- try({
+        wls_v <- lav_model_h1_info_expected(
+          lavmodel = lavmodel, lavsamplestats = lavsamplestats,
+          lavdata = lavdata, lavoptions = lavoptions,
+          lavimplied = object@implied, lavh1 = lavh1,
+          lavcache = object@Cache
+        )
+        lav_model_meat_robust_sem(
+          lavmodel = lavmodel, lavsamplestats = lavsamplestats,
+          lavoptions = lavoptions,
+          delta = lav_model_delta(lavmodel = lavmodel),
+          wls_v = wls_v, schur = schur
+        )
+      }, silent = TRUE)
+    }
+  } else if (lavmodel@estimator == "ML" && lavdata@nlevels == 1L &&
+             !lav_model_rs_flag(lavmodel)) {
+    # B = sum_g f_g Delta_g' B1_g Delta_g, where B1_g is the first-order
+    # information of the saturated model (see lav_model_info_firstorder())
+    fast <- TRUE
+    lavoptions2 <- lavoptions
+    if (!is.null(lavoptions$information.meat)) {
+      lavoptions2$information <- lavoptions$information.meat
+    }
+    if (!is.null(lavoptions$h1.information.meat)) {
+      lavoptions2$h1.information <- lavoptions$h1.information.meat
+    }
+    denom <- try({
+      delta <- lav_model_delta(lavmodel = lavmodel)
+      b1 <- lav_model_h1_info_firstorder(
+        lavmodel = lavmodel, lavsamplestats = lavsamplestats,
+        lavdata = lavdata, lavoptions = lavoptions2,
+        lavimplied = object@implied, lavh1 = lavh1,
+        lavcache = object@Cache
+      )
+      out <- numeric(length(extra_idx))
+      for (g in seq_len(lavsamplestats@ngroups)) {
+        wt <- lavdata@weights[[g]]
+        if (is.null(wt)) {
+          fg <- lav_model_info_group_w(
+            lavsamplestats = lavsamplestats, lavdata = lavdata,
+            lavmodel = lavmodel
+          )[g]
+        } else {
+          fg <- sum(wt) / sum(unlist(lavdata@weights))
+        }
+        delta_c <- delta[[g]][, extra_idx, drop = FALSE] -
+          delta[[g]][, model_idx, drop = FALSE] %*% k_mat
+        out <- out + fg * colSums(delta_c * (b1[[g]] %*% delta_c))
+      }
+      out
+    }, silent = TRUE)
+  }
+  if (fast) {
+    if (inherits(denom, "try-error")) {
+      return(NULL)
+    }
+    return(denom)
+  }
+
+  # all other cases: form the meat of the extended model
+  b_meat <- lav_test_meat(object)
+  if (is.null(b_meat)) {
+    return(NULL)
+  }
+  ncand <- length(extra_idx)
+  c_mat <- matrix(0, nrow = nrow(b_meat), ncol = ncand)
+  c_mat[model_idx, ] <- -k_mat
+  c_mat[cbind(extra_idx, seq_len(ncand))] <- 1
+  colSums(c_mat * (b_meat %*% c_mat))
+}
+
 # scaled, adjusted, and generalized ('robust') versions of a restricted
 # test statistic (score or Wald), following Satorra (2000, section 17.3)
 #

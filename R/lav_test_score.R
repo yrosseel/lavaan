@@ -134,9 +134,23 @@ lav_test_score_information <- function(object, information = "default") {
 
 # the (inverted) information matrix of a fitted object, for the score tests
 lav_test_score_info <- function(object, information = "expected",
-                                inverted = FALSE) {
+                                inverted = FALSE, col_idx = NULL) {
   if (isTRUE(attr(information, "h1"))) {
     object@Options$observed.information <- c("h1", "h1")
+  }
+  # only the columns col_idx (and the diagonal, as an attribute)
+  if (!is.null(col_idx)) {
+    object@Options$information <- as.character(information)
+    return(lav_model_info(
+      lavmodel = object@Model,
+      lavsamplestats = object@SampleStats,
+      lavdata = object@Data,
+      lavcache = object@Cache,
+      lavimplied = object@implied,
+      lavh1 = object@h1,
+      lavoptions = object@Options,
+      col_idx = col_idx
+    ))
   }
   what <- paste("information", as.character(information), sep = ".")
   if (inverted) {

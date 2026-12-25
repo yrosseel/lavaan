@@ -266,9 +266,12 @@ lav_object_extended_blocks <- function(add = NULL, partable = NULL,
 }
 
 # 3. extended model (used for modification indices)
+#    free_exo = FALSE: if all_free = TRUE, the (fixed) parameters that only
+#    concern the exogenous 'x' variables (exo == 1) are not freed
 lav_object_extended <- function(object, add = NULL,
                                 remove_duplicated = TRUE,
                                 all_free = FALSE,
+                                free_exo = TRUE,
                                 do_fit = FALSE) {
   object <- lav_object_check_version(object)
   # partable original model
@@ -323,6 +326,9 @@ lav_object_extended <- function(object, add = NULL,
     non_free_idx <- which(partable$free == 0L & partable$op != "==" &
       partable$op != ":=" & partable$op != "<" &
       partable$op != ">")
+    if (!free_exo) {
+      non_free_idx <- non_free_idx[partable$exo[non_free_idx] != 1L]
+    }
     partable$free[non_free_idx] <- 1L
     partable$user[non_free_idx] <- 10L
   }

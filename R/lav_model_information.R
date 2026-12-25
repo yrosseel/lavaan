@@ -4,6 +4,16 @@
 #
 # 2) by default, we ignore the constraints (we deal with this when we
 #    take the inverse later on)
+#
+# 3) col_idx: if provided, only these columns of the information matrix are
+#    returned (all the rows), with the diagonal of the full matrix as an
+#    attribute ("diag"); this is all that is needed for the modification
+#    indices, where the extended model can have (many) more parameters
+#    than the model itself: the full matrix (which is quadratic in the
+#    number of candidate parameters) is then not formed, if the
+#    information has the form t(Delta) A1 Delta; in all other cases, the
+#    full matrix is computed first; not in combination with extra,
+#    augmented or inverted
 
 lav_model_info <- function(lavmodel = NULL,
                                   lavsamplestats = NULL,
@@ -16,7 +26,12 @@ lav_model_info <- function(lavmodel = NULL,
                                   extra = FALSE,
                                   augmented = FALSE,
                                   inverted = FALSE,
-                                  use_ginv = FALSE) {
+                                  use_ginv = FALSE,
+                                  col_idx = NULL) {
+  if (!is.null(col_idx) && (extra || augmented || inverted)) {
+    lav_msg_stop(gettext(
+      "col_idx cannot be combined with extra, augmented or inverted."))
+  }
 
   information <- lavoptions$information[1] # ALWAYS used the first one
   # caller can control it
@@ -52,7 +67,8 @@ lav_model_info <- function(lavmodel = NULL,
       lavimplied = lavimplied, lavh1 = lavh1,
       lavcache = lavcache, group_weight = group_weight,
       lavoptions = lavoptions, extra = extra,
-      augmented = augmented, inverted = inverted, use_ginv = use_ginv
+      augmented = augmented, inverted = inverted, use_ginv = use_ginv,
+      col_idx = col_idx
     )
   } else if (information == "expected") {
     m_e <- lav_model_info_expected(
@@ -60,7 +76,8 @@ lav_model_info <- function(lavmodel = NULL,
       lavsamplestats = lavsamplestats, lavdata = lavdata,
       lavimplied = lavimplied, lavh1 = lavh1,
       lavcache = lavcache, lavoptions = lavoptions, extra = extra,
-      augmented = augmented, inverted = inverted, use_ginv = use_ginv
+      augmented = augmented, inverted = inverted, use_ginv = use_ginv,
+      col_idx = col_idx
     )
   } else if (information == "first.order") {
     m_e <- lav_model_info_firstorder(
@@ -73,8 +90,23 @@ lav_model_info <- function(lavmodel = NULL,
     )
   }
 
+  # only some columns (and the diagonal)? if this was not handled above,
+  # select them from the full matrix
+  if (!is.null(col_idx) && is.null(attr(m_e, "diag"))) {
+    m_e <- lav_model_info_cols(m_e, col_idx = col_idx)
+  }
+
   # information, augmented information, or inverted information
   m_e
+}
+
+# select the columns col_idx of a (full) information matrix, and keep its
+# diagonal as an attribute
+lav_model_info_cols <- function(information = NULL, col_idx = NULL) {
+  info_diag <- diag(information)
+  information <- information[, col_idx, drop = FALSE]
+  attr(information, "diag") <- info_diag
+  information
 }
 
 # group weights used to combine the per-group (unit) information matrices
@@ -125,8 +157,10 @@ lav_model_info_assemble <- function(lavmodel = NULL,
                                     a1 = NULL,
                                     diagonal =
                                       lavmodel@estimator %in%
-                                        c("DWLS", "ULS")) {
+                                        c("DWLS", "ULS"),
+                                    col_idx = NULL) {
   info_group <- vector("list", length = lavsamplestats@ngroups)
+  diag_group <- vector("list", length = lavsamplestats@ngroups)
   group_w <- lav_model_info_group_w(
     lavsamplestats = lavsamplestats, lavdata = lavdata, lavmodel = lavmodel
   )
@@ -134,7 +168,20 @@ lav_model_info_assemble <- function(lavmodel = NULL,
     # note LISREL documentation suggests (Ng - 1) instead of Ng...
     fg <- group_w[g]
     # compute information for this group
-    if (diagonal) {
+    if (!is.null(col_idx)) {
+      # only the columns col_idx, and the diagonal
+      if (diagonal) {
+        delta2 <- sqrt(a1[[g]]) * delta[[g]]
+        info_group[[g]] <-
+          fg * crossprod(delta2, delta2[, col_idx, drop = FALSE])
+        diag_group[[g]] <- fg * colSums(delta2 * delta2)
+      } else {
+        ad <- a1[[g]] %*% delta[[g]]
+        info_group[[g]] <-
+          fg * crossprod(delta[[g]], ad[, col_idx, drop = FALSE])
+        diag_group[[g]] <- fg * colSums(delta[[g]] * ad)
+      }
+    } else if (diagonal) {
       # diagonal weight matrix
       delta2 <- sqrt(a1[[g]]) * delta[[g]]
       info_group[[g]] <- fg * crossprod(delta2)
@@ -145,7 +192,11 @@ lav_model_info_assemble <- function(lavmodel = NULL,
   }
 
   # assemble over groups
-  lav_model_info_group_sum(info_group)
+  information <- lav_model_info_group_sum(info_group)
+  if (!is.null(col_idx)) {
+    attr(information, "diag") <- lav_model_info_group_sum(diag_group)
+  }
+  information
 }
 
 # fisher/expected information
@@ -164,7 +215,8 @@ lav_model_info_expected <- function(lavmodel = NULL,
                                            extra = FALSE,
                                            augmented = FALSE,
                                            inverted = FALSE,
-                                           use_ginv = FALSE) {
+                                           use_ginv = FALSE,
+                                           col_idx = NULL) {
   if (inverted) {
     augmented <- TRUE
   }
@@ -246,6 +298,7 @@ lav_model_info_expected <- function(lavmodel = NULL,
       lavimplied <- lav_model_implied(lavmodel = lavmodel)
     }
     info_group <- vector("list", length = lavsamplestats@ngroups)
+    diag_group <- vector("list", length = lavsamplestats@ngroups)
     for (g in 1:lavsamplestats@ngroups) {
       fg <- lavsamplestats@nobs[[g]] / lavsamplestats@ntotal
       v11_scale <- 1.0
@@ -275,9 +328,19 @@ lav_model_info_expected <- function(lavmodel = NULL,
         x_idx = lavsamplestats@x.idx[[g]],
         v11_scale = v11_scale
       )
-      info_group[[g]] <- fg * crossprod(delta[[g]], wd)
+      if (is.null(col_idx)) {
+        info_group[[g]] <- fg * crossprod(delta[[g]], wd)
+      } else {
+        # only the columns col_idx, and the diagonal
+        info_group[[g]] <-
+          fg * crossprod(delta[[g]], wd[, col_idx, drop = FALSE])
+        diag_group[[g]] <- fg * colSums(delta[[g]] * wd)
+      }
     }
     information <- lav_model_info_group_sum(info_group)
+    if (!is.null(col_idx)) {
+      attr(information, "diag") <- lav_model_info_group_sum(diag_group)
+    }
   } else if (lavdata@nlevels > 1L && !wls_2l) {
     # multilevel (ML): the information is computed directly in parameter
     # space (no pstar-space A1)
@@ -334,7 +397,7 @@ lav_model_info_expected <- function(lavmodel = NULL,
     information <- lav_model_info_assemble(
       lavmodel = lavmodel, lavsamplestats = lavsamplestats,
       lavdata = lavdata,
-      delta = delta, a1 = a1
+      delta = delta, a1 = a1, col_idx = col_idx
     )
   }
 
@@ -440,7 +503,8 @@ lav_model_info_observed <- function(lavmodel = NULL,
                                            group_weight = TRUE,
                                            augmented = FALSE,
                                            inverted = FALSE,
-                                           use_ginv = FALSE) {
+                                           use_ginv = FALSE,
+                                           col_idx = NULL) {
   if (inverted) {
     augmented <- TRUE
   }
@@ -533,7 +597,7 @@ lav_model_info_observed <- function(lavmodel = NULL,
     information <- lav_model_info_assemble(
       lavmodel = lavmodel, lavsamplestats = lavsamplestats,
       lavdata = lavdata,
-      delta = delta, a1 = a1
+      delta = delta, a1 = a1, col_idx = col_idx
     )
   }
 

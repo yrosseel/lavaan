@@ -130,6 +130,11 @@ operator \code{op}.}
   fixed-to-zero parameters. If you have equality constraints in the model,
   and you wish to examine what happens if you release all (or some) of these
   equality constraints, use the \code{\link{lavTestScore}} function.
+
+  If \code{fixed.x = TRUE}, the parameters that only involve the exogenous
+  covariates (their variances, covariances and means, and the regressions
+  among them) are not part of the model, and they are not considered as
+  candidates.
 }
 \references{
 Satorra, A. (2000). Scaled and adjusted restricted tests in multi-sample

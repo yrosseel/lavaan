@@ -103,12 +103,35 @@ modindices <- function(object,
   full$free <- rep(1L, nrow(full))
   full$user <- rep(10L, nrow(full))
 
-  fit <- lav_object_extended(object, add = full, all_free = TRUE)
+  # fixed.x = TRUE: the parameters that only concern the exogenous 'x'
+  # variables are not candidates: their (co)variances and means are not
+  # model parameters (and neither are the regressions among them); they
+  # are not part of the extended model (until 0.7-4, they were, and the
+  # result was either NA or zero); the regressions of an 'x' variable on
+  # another variable of the model (x ~ f) are still candidates
+  x_fixed <- object@Model@fixed.x && !object@Model@conditional.x
+  if (x_fixed) {
+    ov_x <- object@pta$vnames$ov.x
+    x_idx <- integer(0L)
+    for (b in seq_along(ov_x)) {
+      if (length(ov_x[[b]]) == 0L) {
+        next
+      }
+      lhs_x <- full$block == b & full$lhs %in% ov_x[[b]]
+      x_idx <- c(x_idx, which(lhs_x &
+        (full$op == "~1" |
+          (full$op %in% c("~", "~~") & full$rhs %in% ov_x[[b]]))))
+    }
+    if (length(x_idx) > 0L) {
+      full <- full[-x_idx, , drop = FALSE]
+    }
+  }
+
+  fit <- lav_object_extended(object,
+    add = full, all_free = TRUE, free_exo = !x_fixed
+  )
   list_1 <- fit@ParTable
 
-
-  # compute information matrix 'extended model'
-  information_1 <- lav_test_score_info(fit, information)
 
   # compute gradient 'extended model'
   score <- lavTech(fit, "gradient.logl")
@@ -118,6 +141,12 @@ modindices <- function(object,
   # which elements of Q correspond with 'free' and 'nonfree' parameters?
   model_idx <- list_1$free[list_1$free > 0L & list_1$user != 10L]
   extra_idx <- list_1$free[list_1$free > 0L & list_1$user == 10L]
+
+  # compute information matrix 'extended model': we only need the columns
+  # of the parameters of the model, and the diagonal (the block of the
+  # extra parameters can be huge, and only its diagonal is used)
+  information_1 <- lav_test_score_info(fit, information, col_idx = model_idx)
+  information_1_diag <- attr(information_1, "diag")
 
   # catch empty extra.idx (no modification indices!)
   if (length(extra_idx) == 0L) {
@@ -140,11 +169,11 @@ modindices <- function(object,
     return(list_1)
   }
 
-  # partition
-  i11 <- information_1[extra_idx, extra_idx, drop = FALSE]
-  i12 <- information_1[extra_idx, model_idx, drop = FALSE]
-  i21 <- information_1[model_idx, extra_idx, drop = FALSE]
-  i22 <- information_1[model_idx, model_idx, drop = FALSE]
+  # partition (the columns of information_1 are those of model_idx)
+  i11_diag <- information_1_diag[extra_idx]
+  i12 <- information_1[extra_idx, , drop = FALSE]
+  i21 <- t(i12)
+  i22 <- information_1[model_idx, , drop = FALSE]
 
   i22_inv <- try(
     lav_test_score_info(object, information, inverted = TRUE),
@@ -156,8 +185,8 @@ modindices <- function(object,
       "could not compute modification indices; information matrix is singular"))
   }
 
-  v <- i11 - i12 %*% i22_inv %*% i21
-  v_diag <- diag(v)
+  # the diagonal of i11 - i12 %*% i22_inv %*% i21
+  v_diag <- i11_diag - rowSums((i12 %*% i22_inv) * i12)
   # dirty hack: catch very small or negative values in diag(V)
   # this is needed eg when parameters are not identified if freed-up;
   idx <- which(v_diag < .Machine$double.eps^(1 / 3)) # was 1/2 <0.6-14
@@ -205,13 +234,13 @@ modindices <- function(object,
   # ('robust') statistic: n * g_k^2 / (c' B c), with c = (-I22^{-1} I21[, k],
   # e_k) the k-th column of the Schur complement map; all candidates share
   # one information matrix, one meat matrix and one inverse
-  b_meat <- lav_test_meat(fit)
-  if (!is.null(b_meat)) {
-    ncand <- length(extra_idx)
-    c_mat <- matrix(0, nrow = nrow(information_1), ncol = ncand)
-    c_mat[model_idx, ] <- -i22_inv %*% i21
-    c_mat[cbind(extra_idx, seq_len(ncand))] <- 1
-    denom <- colSums(c_mat * (b_meat %*% c_mat))
+  # (the meat of the extended model is not formed, if possible: see
+  # lav_test_meat_schur())
+  denom <- lav_test_meat_schur(fit,
+    model_idx = model_idx, extra_idx = extra_idx,
+    k_mat = i22_inv %*% i21
+  )
+  if (!is.null(denom)) {
     denom[denom < .Machine$double.eps^(1 / 3)] <- as.numeric(NA)
     mi_scaled <- rep(as.numeric(NA), length(score))
     mi_scaled[extra_idx] <- n * (score[extra_idx] * score[extra_idx]) / denom

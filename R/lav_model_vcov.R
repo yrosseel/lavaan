@@ -325,11 +325,17 @@ lav_model_nvcov_robust_sem <- function(lavmodel = NULL,
 # this does not need the (inverse of the) information matrix, so it is also
 # available for models that are not identified (the extended model of
 # modindices())
+# schur: if provided (a list with model_idx, extra_idx and k_mat), delta is
+# the jacobian of an extended model (see modindices()), and we only return
+# the diagonal of t(C) B C, where B is the meat of the extended model, and
+# the columns of C (one per extra parameter) are 1 for the extra parameter,
+# and -k_mat[, k] for the parameters of the model; B is not formed
 lav_model_meat_robust_sem <- function(lavmodel = NULL,
                                       lavsamplestats = NULL,
                                       lavoptions = NULL,
                                       delta = NULL,
-                                      wls_v = NULL) {
+                                      wls_v = NULL,
+                                      schur = NULL) {
   # gamma
   gamma <- lavsamplestats@NACOV
   if (lavmodel@estimator == "ML" &&
@@ -349,7 +355,11 @@ lav_model_meat_robust_sem <- function(lavmodel = NULL,
   }
 
   npar <- ncol(delta[[1]])
-  t_dvgvd <- matrix(0, ncol = npar, nrow = npar)
+  if (is.null(schur)) {
+    t_dvgvd <- matrix(0, ncol = npar, nrow = npar)
+  } else {
+    t_dvgvd <- numeric(length(schur$extra_idx))
+  }
   for (g in 1:lavsamplestats@ngroups) {
     fg <- lavsamplestats@nobs[[g]] / lavsamplestats@ntotal
     if (lavoptions$gamma.vcov.mplus) {
@@ -362,14 +372,25 @@ lav_model_meat_robust_sem <- function(lavmodel = NULL,
     # fg twice for WLS.V, 1/fg1 once for GaMMA
     # if fg==fg1, there would be only one fg, as in Satorra 1999 p.8
     # t(Delta) * WLS.V %*% gamma %*% WLS.V %*% Delta
+    delta_g <- delta[[g]]
+    if (!is.null(schur)) {
+      # Delta %*% C
+      delta_g <- delta_g[, schur$extra_idx, drop = FALSE] -
+        delta_g[, schur$model_idx, drop = FALSE] %*% schur$k_mat
+    }
     if (lavmodel@estimator == "DWLS" || lavmodel@estimator == "ULS") {
       # diagonal weight matrix
-      wd <- wls_v[[g]] * delta[[g]]
+      wd <- wls_v[[g]] * delta_g
     } else {
       # full weight matrix
-      wd <- wls_v[[g]] %*% delta[[g]]
+      wd <- wls_v[[g]] %*% delta_g
     }
-    t_dvgvd <- t_dvgvd + fg * fg / fg1 * crossprod(wd, gamma[[g]] %*% wd)
+    if (is.null(schur)) {
+      t_dvgvd <- t_dvgvd + fg * fg / fg1 * crossprod(wd, gamma[[g]] %*% wd)
+    } else {
+      # the diagonal only
+      t_dvgvd <- t_dvgvd + fg * fg / fg1 * colSums(wd * (gamma[[g]] %*% wd))
+    }
   } # g
 
   t_dvgvd
