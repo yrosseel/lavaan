@@ -199,6 +199,89 @@ lav_model_info_assemble <- function(lavmodel = NULL,
   information
 }
 
+# single-level ML with missing values (missing = "ml"): can we compute
+# t(Delta) A1 Delta without forming A1? (see lav_model_info_mi_stream())
+lav_model_info_mi_stream_flag <- function(lavmodel = NULL,
+                                          lavsamplestats = NULL,
+                                          lavdata = NULL) {
+  lavmodel@estimator == "ML" &&
+    lavdata@nlevels == 1L &&
+    lavsamplestats@missing.flag &&
+    lavmodel@meanstructure &&
+    !lavmodel@conditional.x &&
+    !lavmodel@group.w.free
+}
+
+# single-level ML with missing values: the information t(Delta) A1 Delta,
+# where A1 is the expected (type = "expected") or the observed (type =
+# "observed") information of the saturated model, without forming A1 (per
+# missing pattern, A1 needs a kronecker product); the moments (structured
+# or unstructured) are selected as in lav_model_h1_info_ed()
+lav_model_info_mi_stream <- function(type = "expected",
+                                     lavmodel = NULL,
+                                     lavsamplestats = NULL,
+                                     lavdata = NULL,
+                                     lavoptions = NULL,
+                                     lavimplied = NULL,
+                                     lavh1 = NULL,
+                                     delta = NULL,
+                                     col_idx = NULL) {
+  structured <- TRUE
+  if (!is.null(lavoptions) &&
+    !is.null(lavoptions$h1.information[1]) &&
+    lavoptions$h1.information[1] == "unstructured") {
+    structured <- FALSE
+  }
+  if (structured && length(lavimplied) == 0L) {
+    lavimplied <- lav_model_implied(lavmodel = lavmodel)
+  }
+  if (!structured && length(lavh1) == 0L) {
+    lavh1 <- lav_h1_implied_logl(
+      lavdata = lavdata,
+      lavsamplestats = lavsamplestats,
+      lavoptions = lavoptions
+    )
+  }
+  group_w <- lav_model_info_group_w(
+    lavsamplestats = lavsamplestats, lavdata = lavdata, lavmodel = lavmodel
+  )
+  info_group <- vector("list", length = lavsamplestats@ngroups)
+  diag_group <- vector("list", length = lavsamplestats@ngroups)
+  for (g in 1:lavsamplestats@ngroups) {
+    if (structured) {
+      mean_1 <- lavimplied$mean[[g]]
+      sigma_1 <- lavimplied$cov[[g]]
+    } else {
+      mean_1 <- lavh1$implied$mean[[g]]
+      sigma_1 <- lavh1$implied$cov[[g]]
+    }
+    terms <- lav_mvn_mi_info_terms(
+      type = type,
+      y = lavdata@X[[g]],
+      mp = lavdata@Mp[[g]],
+      wt = lavdata@weights[[g]],
+      yp = lavsamplestats@missing[[g]],
+      mu = mean_1,
+      sigma_1 = sigma_1,
+      x_idx = lavsamplestats@x.idx[[g]]
+    )
+    info_g <- lav_mvn_mi_info_delta(
+      terms = terms, sigma_1 = sigma_1, delta = delta[[g]],
+      x_idx = lavsamplestats@x.idx[[g]], col_idx = col_idx
+    )
+    if (!is.null(col_idx)) {
+      diag_group[[g]] <- group_w[g] * attr(info_g, "diag")
+      attr(info_g, "diag") <- NULL
+    }
+    info_group[[g]] <- group_w[g] * info_g
+  }
+  information <- lav_model_info_group_sum(info_group)
+  if (!is.null(col_idx)) {
+    attr(information, "diag") <- lav_model_info_group_sum(diag_group)
+  }
+  information
+}
+
 # fisher/expected information
 #
 # information = Delta' I1 Delta, where I1 is the unit information of
@@ -249,13 +332,17 @@ lav_model_info_expected <- function(lavmodel = NULL,
     !lavmodel@correlation &&
     !lavmodel@conditional.x &&
     !lavmodel@group.w.free)
+  # ML with missing values: t(Delta) A1 Delta without forming A1
+  mi_stream <- (!extra && lav_model_info_mi_stream_flag(
+    lavmodel = lavmodel, lavsamplestats = lavsamplestats, lavdata = lavdata
+  ))
 
   # 2. H1 information (single level, or two-level least-squares)
   # for two-level ML there is no pstar-space A1 here (the information is
   # computed directly in parameter space below); a1 stays NULL and the
   # extra = TRUE attribute "WLS.V" is simply absent
   a1 <- NULL
-  if (gls_stream || ml_stream) {
+  if (gls_stream || ml_stream || mi_stream) {
     # no A1 needed
   } else if (lavdata@nlevels == 1L || wls_2l) {
     a1 <- lav_model_h1_info_expected(
@@ -284,7 +371,15 @@ lav_model_info_expected <- function(lavmodel = NULL,
   }
 
   # 3. compute Information per group + assemble over groups
-  if (gls_stream || ml_stream) {
+  if (mi_stream) {
+    information <- lav_model_info_mi_stream(
+      type = "expected",
+      lavmodel = lavmodel, lavsamplestats = lavsamplestats,
+      lavdata = lavdata, lavoptions = lavoptions,
+      lavimplied = lavimplied, lavh1 = lavh1,
+      delta = delta, col_idx = col_idx
+    )
+  } else if (gls_stream || ml_stream) {
     # ML: structured (default) evaluates W at the model-implied moments,
     # unstructured at the sample moments (mirroring the corresponding
     # branch in lav_model_h1_information); GLS is always sample-based
@@ -575,7 +670,20 @@ lav_model_info_observed <- function(lavmodel = NULL,
   # using 'observed h1 information'
   # we need DELTA and 'WLS.V' (=A1)
 
-  if (observed_information == "h1" || extra) {
+  # ML with missing values: t(Delta) A1 Delta without forming A1
+  mi_stream <- (observed_information == "h1" && !extra &&
+    lav_model_info_mi_stream_flag(
+      lavmodel = lavmodel, lavsamplestats = lavsamplestats, lavdata = lavdata
+    ))
+  if (mi_stream) {
+    information <- lav_model_info_mi_stream(
+      type = "observed",
+      lavmodel = lavmodel, lavsamplestats = lavsamplestats,
+      lavdata = lavdata, lavoptions = lavoptions,
+      lavimplied = lavimplied, lavh1 = lavh1,
+      delta = lav_model_delta(lavmodel = lavmodel), col_idx = col_idx
+    )
+  } else if (observed_information == "h1" || extra) {
     # 1. Delta
     delta <- lav_model_delta(lavmodel = lavmodel)
 
@@ -592,7 +700,7 @@ lav_model_info_observed <- function(lavmodel = NULL,
     )
   }
 
-  if (observed_information == "h1") {
+  if (observed_information == "h1" && !mi_stream) {
     # compute Information per group + assemble over groups
     information <- lav_model_info_assemble(
       lavmodel = lavmodel, lavsamplestats = lavsamplestats,
