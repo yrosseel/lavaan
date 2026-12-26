@@ -214,13 +214,29 @@ efa <- function(data = NULL,
 
   # fit models
   nfits <- length(nfactors_list)
-  # a correlation matrix as input (all variances one): analyze it as a
-  # correlation structure, so that the standard errors are those of a
-  # correlation matrix (the loadings and the fit are the same either way);
+  # a correlation matrix as input (all variances one): for an ML-family
+  # estimator, analyze it as a correlation structure, so that the standard
+  # errors are those of a correlation matrix (the loadings and the test
+  # statistic are the same either way); for the other estimators (GLS, ULS,
+  # WLS, DWLS, DLS, ...), the matrix is analyzed as a covariance matrix
+  # (correlation = FALSE): a correlation structure would change the results
+  # (GLS: another estimator, only asymptotically equivalent; ULS/DWLS:
+  # Browne's residual test statistic is not available) (github issue #675);
   # an explicit correlation = argument is left alone
   if (is.null(dotdotdot$correlation) && is.null(dotdotdot$ordered) &&
-    is.null(dotdotdot$sample.th) && is.null(dotdotdot$sample_th) &&
-    !identical(tolower(dotdotdot$estimator), "catml")) {
+    is.null(dotdotdot$sample.th) && is.null(dotdotdot$sample_th)) {
+    est_name <- dotdotdot$estimator
+    if (is.list(est_name)) {
+      est_name <- if (is.null(est_name$estimator)) {
+        est_name[[1L]]
+      } else {
+        est_name$estimator
+      }
+    }
+    if (is.null(est_name)) {
+      est_name <- "ml"
+    }
+    est_name <- tolower(as.character(est_name)[1L])
     cov_in <- NULL
     if (!is.null(data) && inherits(data, "lavMoments")) {
       if (is.null(data$sample_th)) {
@@ -229,8 +245,9 @@ efa <- function(data = NULL,
     } else if (is.null(data)) {
       cov_in <- sample_cov
     }
-    if (lav_sample_cov_is_cor(cov_in)) {
-      dotdotdot$correlation <- TRUE
+    if (est_name != "catml" && lav_sample_cov_is_cor(cov_in)) {
+      dotdotdot$correlation <-
+        est_name == "default" || lav_options_estimatorgroup(est_name) == "ML"
     }
   }
 
