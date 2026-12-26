@@ -69,6 +69,23 @@ lav_model_objective <- function(lavmodel = NULL,
         lavimplied$cov[[g]]
       }
       d_cov <- diag(cov_1)
+      # correlation structure + conditional.x: the residual variances of
+      # the standardized variables are not parameters, but derived (one
+      # minus the part that is explained by x); they are not part of the
+      # sample statistics, and they do not need to be positive to
+      # evaluate the objective function: only check the residual
+      # variances of the variables that are not standardized (if any);
+      # otherwise, the optimizer is blocked at the border (no
+      # convergence) if the minimum lies beyond it; this is often the
+      # case for the baseline model with GLS or WLS (the objective
+      # function is quadratic in the slopes, and the weights between the
+      # slopes and the residual covariances that are fixed to zero push
+      # the standardized slopes beyond one); a negative (derived)
+      # residual variance in the solution is reported by the post check
+      if (correlation && lavmodel@conditional.x &&
+          !lav_model_delta_free(lavmodel)) {
+        d_cov <- d_cov[lavmodel@num.idx[[g]]]
+      }
       if (anyNA(cov_1) || any(d_cov < 0)) {
         # return NA
         fx <- as.numeric(NA)
