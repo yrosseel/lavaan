@@ -174,6 +174,143 @@ lav_test_ug_stack <- function(m_gamma = NULL, delta = NULL, wls_v = NULL,
   )
 }
 
+# does the weight matrix V have the normal-theory form?
+#
+#   V = bdiag(W, 0.5 D' (W %x% W) D)     (or the second block only)
+#
+# where W is a symmetric p x p matrix (the inverse of a covariance matrix),
+# and where the rows/columns of some statistics may be zero (fixed.x: the
+# means, variances and covariances of the exogenous covariates); this is
+# the form of the expected information of the saturated model for ML, and
+# of the weight matrix for GLS
+#
+# W is recovered from a few elements of V, and the form is then verified:
+# V %*% x must equal the product computed from W (lav_test_ug_nt_apply())
+# for two (fixed) vectors x; if not, NULL is returned
+#
+# returns a list (w, p, meanstructure, zero_idx), or NULL
+lav_test_ug_nt_detect <- function(v = NULL, tol = 1e-10) {
+  if (!is.matrix(v) || nrow(v) != ncol(v) || nrow(v) < 3L) {
+    return(NULL)
+  }
+  m <- nrow(v)
+  # m = p(p+1)/2 or m = p + p(p+1)/2
+  p <- (sqrt(8 * m + 1) - 1) / 2
+  meanstructure <- FALSE
+  if (abs(p - round(p)) > 1e-8) {
+    p <- (sqrt(8 * m + 9) - 3) / 2
+    meanstructure <- TRUE
+    if (abs(p - round(p)) > 1e-8) {
+      return(NULL)
+    }
+  }
+  p <- as.integer(round(p))
+  if (p < 2L) {
+    return(NULL)
+  }
+  offset <- if (meanstructure) p else 0L
+  if (!all(is.finite(v))) {
+    return(NULL)
+  }
+
+  # position of element (i,j) in vech
+  vech_idx <- matrix(0L, p, p)
+  vech_idx[lower.tri(vech_idx, diag = TRUE)] <- seq_len(p * (p + 1L) / 2L)
+  vech_idx <- pmax(vech_idx, t(vech_idx))
+  ii <- offset + diag(vech_idx)
+
+  # the variables with a nonzero (i,i),(i,i) element: 0.5 * W_ii^2
+  d <- diag(v)[ii]
+  if (any(d < 0)) {
+    return(NULL)
+  }
+  y_idx <- which(d > 0)
+  x_idx <- which(d == 0)
+  if (length(y_idx) == 0L) {
+    return(NULL)
+  }
+  w <- matrix(0, p, p)
+  # element (i,i),(i,j) = W_ii * W_ij
+  for (i in y_idx) {
+    w_ii <- sqrt(2 * d[i])
+    w_i <- v[ii[i], offset + vech_idx[i, ]] / w_ii
+    w_i[i] <- w_ii
+    w[i, ] <- w_i
+    w[, i] <- w_i
+  }
+  # zero rows/columns (fixed.x): element (y,x),(y,x') =
+  # W_yy * W_xx' + W_yx * W_yx'
+  if (length(x_idx) > 0L) {
+    y0 <- y_idx[1L]
+    yx <- offset + vech_idx[y0, x_idx]
+    w[x_idx, x_idx] <- (v[yx, yx, drop = FALSE] -
+      tcrossprod(w[y0, x_idx])) / w[y0, y0]
+  }
+  if (!all(is.finite(w))) {
+    return(NULL)
+  }
+
+  nt <- list(
+    w = w, p = p, meanstructure = meanstructure,
+    zero_idx = which(diag(v) == 0)
+  )
+
+  # verify
+  probe <- cbind(cos(seq_len(m)), sin(1.7 * seq_len(m) + 0.3))
+  target <- v %*% probe
+  diff <- max(abs(target - lav_test_ug_nt_apply(nt = nt, x = probe)))
+  if (!is.finite(diff) || diff > tol * max(abs(target))) {
+    return(NULL)
+  }
+
+  nt
+}
+
+# V %*% x, where V has the normal-theory form (see lav_test_ug_nt_detect()):
+# no pstar x pstar product; per column of x, W X_k W is needed, where X_k is
+# the (symmetric) p x p matrix of the covariance part of the column
+lav_test_ug_nt_apply <- function(nt = NULL, x = NULL, chunk = 512L) {
+  p <- nt$p
+  w <- nt$w
+  x <- as.matrix(x)
+  if (length(nt$zero_idx) > 0L) {
+    x[nt$zero_idx, ] <- 0
+  }
+  out <- matrix(0, nrow(x), ncol(x))
+  offset <- 0L
+  if (nt$meanstructure) {
+    offset <- p
+    out[seq_len(p), ] <- w %*% x[seq_len(p), , drop = FALSE]
+  }
+
+  # vech <-> vec
+  vech_idx <- matrix(0L, p, p)
+  lower <- which(lower.tri(vech_idx, diag = TRUE))
+  vech_idx[lower] <- seq_along(lower)
+  vech_idx <- pmax(vech_idx, t(vech_idx))
+  # 0.5 * D': off-diagonal elements appear twice in vec
+  half <- rep(1, length(lower))
+  half[diag(vech_idx)] <- 0.5
+
+  ncol_x <- ncol(x)
+  for (start in seq.int(1L, ncol_x, by = chunk)) {
+    cols <- start:min(ncol_x, start + chunk - 1L)
+    k <- length(cols)
+    # D x: p^2 x k, as k matrices (p x p) next to each other
+    dx <- x[offset + as.vector(vech_idx), cols, drop = FALSE]
+    # W X_k W for all k
+    y <- w %*% matrix(dx, p)
+    yt <- aperm(array(y, c(p, p, k)), c(2L, 1L, 3L))
+    z <- matrix(w %*% matrix(yt, p), p * p, k)
+    out[offset + seq_along(lower), cols] <- half * z[lower, , drop = FALSE]
+  }
+  if (length(nt$zero_idx) > 0L) {
+    out[nt$zero_idx, ] <- 0
+  }
+
+  out
+}
+
 # streamed computation of tr(U Gamma) and tr((U Gamma)^2), with
 #
 #   U = V - V Delta E.inv Delta' V
@@ -195,6 +332,10 @@ lav_test_ug_stack <- function(m_gamma = NULL, delta = NULL, wls_v = NULL,
 # the V blocks may be given as vectors (diagonal weight matrices, e.g.
 # DWLS/ULS) or full matrices; this matters in the categorical setting and
 # whenever the number of variables grows, where pstar is large
+#
+# tr((V_g Gamma_g)^2) needs the product V_g Gamma_g (pstar x pstar); if V_g
+# has the normal-theory form (ML, GLS), this product is computed from the
+# p x p matrix W (see lav_test_ug_nt_detect() and lav_test_ug_nt_apply())
 #
 # old_approach = TRUE reproduces the < 0.6-13 behavior where also
 # tr((U Gamma)^2) was accumulated per group:
@@ -218,7 +359,15 @@ lav_test_ug_trace_stream <- function(m_gamma = NULL, delta = NULL,
     gamma_g <- m_gamma[[g]]
     delta_g <- delta[[g]]
 
+    # normal-theory form? then V %*% x is computed from W (p x p)
+    nt <- NULL
     if (is.matrix(v)) {
+      nt <- lav_test_ug_nt_detect(v)
+    }
+    if (!is.null(nt)) {
+      wd <- lav_test_ug_nt_apply(nt = nt, x = delta_g)
+      trv <- sum(v * gamma_g)
+    } else if (is.matrix(v)) {
       wd <- v %*% delta_g
       trv <- sum(v * gamma_g) # both symmetric
     } else {
@@ -230,7 +379,11 @@ lav_test_ug_trace_stream <- function(m_gamma = NULL, delta = NULL,
     trace_group[g] <- trv - fg[g] * sum(e_inv * b_g)
 
     if (satterthwaite) {
-      if (is.matrix(v)) {
+      if (!is.null(nt)) {
+        vg <- lav_test_ug_nt_apply(nt = nt, x = gamma_g)
+        t1_g <- sum(vg * t(vg))
+        t2_g <- crossprod(gwd, lav_test_ug_nt_apply(nt = nt, x = gwd))
+      } else if (is.matrix(v)) {
         vg <- v %*% gamma_g
         t1_g <- sum(vg * t(vg))
         t2_g <- crossprod(gwd, v %*% gwd)
