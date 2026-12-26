@@ -741,6 +741,21 @@ lav_options_set <- function(opt = NULL) {
         opt$information[2] <- "expected"
       }
     } else {
+      # estimator: MLM, MLMV and MLMVS imply se = "robust.sem" and a
+      # Satorra-Bentler type test statistic, and they are not available in
+      # the multilevel case (if se= and test= were left at their defaults,
+      # they were only set later on, and lavaan crashed while computing
+      # the test statistic; with an explicit se=, the test statistic was
+      # computed, but it was not valid); only if no test statistic is
+      # requested (and se= is set explicitly), there is nothing to refuse
+      if (any(opt$estimator == c("mlm", "mlmv", "mlmvs")) &&
+        (opt$se == "default" || opt$test[1] != "none")) {
+        lav_msg_stop(gettextf(
+          "estimator %1$s is not available in the multilevel case; use
+          estimator %2$s (or %3$s) instead.",
+          dQuote(toupper(opt$estimator)), dQuote("MLR"), dQuote("ML")))
+      }
+
       # test
       if (length(opt$test) == 1L && opt$test == "default") {
         # ok, will be set later
