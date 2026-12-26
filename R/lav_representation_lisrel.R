@@ -3051,6 +3051,208 @@ lav_lisrel_d2sigma_beta_psi <- function(mlist = NULL,
 }
 
 
+# composites: the jacobian of the derived elements that are set by
+# lav_lisrel_comp_set_intresvar() -- the diagonal elements of PSI of the
+# composites (psi*), and (if alpha_flag) their intercepts (alpha*) -- with
+# respect to the free parameters (single block)
+#
+# psi* is defined by the equations (one per composite k)
+#
+#   F_k = [A PSI A']_kk - target_k = 0,    A = (I - B)^{-1}
+#
+# where target_k = w_k' T w_k (or 1 if the composites are standardized),
+# with w_k the weights of composite k and T the (co)variances of the
+# indicators of the composites; for an exogenous composite, row k of A is
+# a unit vector, and psi*_k = target_k; the implicit function theorem gives
+#
+#   d psi* / d x = - J^{-1} (d F / d x),     J_kk' = A_kk'^2
+#
+# with the (elementwise) partial derivatives
+#
+#   d F_k / d beta_ij   = 2 A_ki [A PSI A']_jk
+#   d F_k / d psi_ab    = A_ka A_kb    (not for the derived elements)
+#   d F_k / d wmat_ik   = -2 [T w_k]_i
+#   d F_k / d theta_ab  = -w_ka w_kb   (a, b: indicators of composites)
+#
+# the intercepts: alpha*_k = [W' nu]_k for an exogenous composite, and
+# alpha*_y = [W' nu]_y - [A e]_y for an endogenous composite, where e is
+# alpha with the elements of the endogenous composites set to zero
+#
+# returns NULL if the analytic version is not available: BETA is not
+# acyclic, or the equations do not hold at the current values (the caller
+# then uses complex-step differentiation)
+lav_lisrel_comp_dintresvar_dx <- function(mlist = NULL,
+                                          m_free_idx = NULL,
+                                          x_free_idx = NULL,
+                                          nx_free = NULL,
+                                          clv_idx = NULL,
+                                          alpha_flag = FALSE,
+                                          tol = 1e-08) {
+  mnames <- names(mlist)
+  mm_wmat <- mlist$wmat
+  mm_psi <- mlist$psi
+  mm_beta <- mlist$beta
+  nfac <- ncol(mm_wmat)
+  nvar <- nrow(mm_wmat)
+  n_lvc <- length(clv_idx)
+
+  # as in lav_lisrel_comp_set_intresvar()
+  std_lv <- all(is.na(lav_utils_get_marker(mm_wmat)))
+  ovc_idx <- which(rowSums(mm_wmat != 0) > 0L)
+  tmat <- diag(nvar)
+  tmat[ovc_idx, ovc_idx] <- mlist$theta[ovc_idx, ovc_idx]
+  if (std_lv) {
+    target <- rep(1, n_lvc)
+  } else {
+    target <- diag(t(mm_wmat) %*% tmat %*% mm_wmat)[clv_idx]
+  }
+
+  if (is.null(mm_beta)) {
+    a_1 <- diag(nfac)
+    y_idx <- integer(0L)
+  } else {
+    if (!lav_graph_is_acyclic(mm_beta)) {
+      return(NULL)
+    }
+    a_1 <- lav_lisrel_ibinv(mlist)
+    # the endogenous composites: also if the regression coefficients
+    # are (still) zero, but free
+    y_flag <- rowSums(abs(mm_beta)) != 0
+    beta_free <- m_free_idx[[which(mnames == "beta")]]
+    if (length(beta_free) > 0L) {
+      y_flag[(beta_free - 1L) %% nfac + 1L] <- TRUE
+    }
+    y_idx <- which(y_flag)
+    y_idx <- y_idx[y_idx %in% clv_idx]
+  }
+  g_1 <- a_1 %*% mm_psi %*% t(a_1)
+
+  # do the equations hold?
+  if (!all(is.finite(g_1)) ||
+    any(abs(diag(g_1)[clv_idx] - target) > tol * pmax(1, abs(target)))) {
+    return(NULL)
+  }
+
+  a_c <- a_1[clv_idx, , drop = FALSE]
+  # (J is unit triangular if the composites are sorted in topological
+  # order: no need to check its condition number)
+  j_inv <- try(solve(a_c[, clv_idx, drop = FALSE]^2, tol = 0), silent = TRUE)
+  if (inherits(j_inv, "try-error") || !all(is.finite(j_inv))) {
+    return(NULL)
+  }
+
+  # helper: vec index -> (row, col)
+  vec2rc <- function(idx, nr) {
+    cbind((idx - 1L) %% nr + 1L, (idx - 1L) %/% nr + 1L)
+  }
+  # helper: add the (elementwise) partial derivatives to the columns of the
+  # parameters (several elements can share a parameter)
+  add_cols <- function(out, part, x_idx) {
+    ux <- unique(x_idx)
+    if (length(ux) == length(x_idx)) {
+      out[, x_idx] <- out[, x_idx, drop = FALSE] + part
+    } else {
+      out[, ux] <- out[, ux, drop = FALSE] +
+        t(rowsum(t(part), group = x_idx, reorder = FALSE))
+    }
+    out
+  }
+
+  d_f <- matrix(0, n_lvc, nx_free)
+  d_alpha <- NULL
+  if (alpha_flag) {
+    d_alpha <- matrix(0, n_lvc, nx_free)
+    a1_all <- drop(t(mm_wmat) %*% mlist$nu)
+    exo_only <- mlist$alpha[, 1L]
+    exo_only[clv_idx] <- a1_all[clv_idx]
+    exo_only[y_idx] <- 0
+    a_exo <- drop(a_1 %*% exo_only)
+    # the composites that are not endogenous (as columns of A)
+    cx_flag <- !(clv_idx %in% y_idx)
+    cy_flag <- !cx_flag
+    # d alpha* = (I - A_x) d a1  (rows: composites, columns: composites),
+    # where A_x has the rows of the endogenous composites, and the columns
+    # of the exogenous composites
+    a1_map <- diag(n_lvc)
+    if (any(cy_flag)) {
+      a1_map[cy_flag, cx_flag] <-
+        -1 * a_c[cy_flag, clv_idx[cx_flag], drop = FALSE]
+    }
+  }
+
+  for (mm in seq_along(mlist)) {
+    el_idx <- m_free_idx[[mm]]
+    if (length(el_idx) == 0L) {
+      next
+    }
+    x_idx <- x_free_idx[[mm]]
+    mname <- mnames[mm]
+    if (mname == "beta") {
+      rc <- vec2rc(el_idx, nfac)
+      part <- 2 * a_c[, rc[, 1L], drop = FALSE] *
+        g_1[clv_idx, rc[, 2L], drop = FALSE]
+      d_f <- add_cols(d_f, part, x_idx)
+      if (alpha_flag && any(cy_flag)) {
+        part <- -1 * a_c[, rc[, 1L], drop = FALSE] *
+          rep(a_exo[rc[, 2L]], each = n_lvc)
+        part[cx_flag, ] <- 0
+        d_alpha <- add_cols(d_alpha, part, x_idx)
+      }
+    } else if (mname == "psi") {
+      rc <- vec2rc(el_idx, nfac)
+      part <- a_c[, rc[, 1L], drop = FALSE] * a_c[, rc[, 2L], drop = FALSE]
+      # the derived elements are overwritten
+      derived <- rc[, 1L] == rc[, 2L] & rc[, 1L] %in% clv_idx
+      part[, derived] <- 0
+      d_f <- add_cols(d_f, part, x_idx)
+    } else if (mname == "wmat") {
+      rc <- vec2rc(el_idx, nvar)
+      k_loc <- match(rc[, 2L], clv_idx)
+      ok <- which(!is.na(k_loc))
+      if (!std_lv && length(ok) > 0L) {
+        tw <- tmat %*% mm_wmat
+        part <- matrix(0, n_lvc, length(el_idx))
+        part[cbind(k_loc[ok], ok)] <- -2 * tw[cbind(rc[ok, 1L], rc[ok, 2L])]
+        d_f <- add_cols(d_f, part, x_idx)
+      }
+      if (alpha_flag && length(ok) > 0L) {
+        d_a1 <- matrix(0, n_lvc, length(el_idx))
+        d_a1[cbind(k_loc[ok], ok)] <- mlist$nu[rc[ok, 1L], 1L]
+        d_alpha <- add_cols(d_alpha, a1_map %*% d_a1, x_idx)
+      }
+    } else if (mname == "theta") {
+      if (!std_lv) {
+        rc <- vec2rc(el_idx, nvar)
+        w_c <- t(mm_wmat[, clv_idx, drop = FALSE])
+        part <- -1 * w_c[, rc[, 1L], drop = FALSE] *
+          w_c[, rc[, 2L], drop = FALSE]
+        not_t <- !(rc[, 1L] %in% ovc_idx & rc[, 2L] %in% ovc_idx)
+        part[, not_t] <- 0
+        d_f <- add_cols(d_f, part, x_idx)
+      }
+    } else if (mname == "nu") {
+      if (alpha_flag) {
+        d_a1 <- t(mm_wmat[el_idx, clv_idx, drop = FALSE])
+        d_alpha <- add_cols(d_alpha, a1_map %*% d_a1, x_idx)
+      }
+    } else if (mname == "alpha") {
+      if (alpha_flag && any(cy_flag)) {
+        part <- -1 * a_c[, el_idx, drop = FALSE]
+        part[cx_flag, ] <- 0
+        # the elements of the composites are overwritten
+        part[, el_idx %in% clv_idx] <- 0
+        d_alpha <- add_cols(d_alpha, part, x_idx)
+      }
+    }
+  }
+
+  out <- -1 * j_inv %*% d_f
+  if (alpha_flag) {
+    out <- rbind(out, d_alpha)
+  }
+  out
+}
+
 # Jacobian of the model-implied moments wrt the free parameters
 # (single block, LISREL representation).
 #
@@ -4295,7 +4497,15 @@ lav_lisrel_dimplied_dx <- function(mlist           = NULL,
       }
       o
     }
-    j_lvc <- lav_func_jacobian_complex(func = compute_lvc, x = x0_chain)
+    # analytic version (if available), else complex-step differentiation
+    j_lvc <- lav_lisrel_comp_dintresvar_dx(
+      mlist = mlist, m_free_idx = m_free_idx, x_free_idx = x_free_idx,
+      nx_free = nx_free, clv_idx = clv_idx,
+      alpha_flag = (meanstructure && !is.null(mlist$alpha))
+    )
+    if (is.null(j_lvc)) {
+      j_lvc <- lav_func_jacobian_complex(func = compute_lvc, x = x0_chain)
+    }
     j_psi <- j_lvc[seq_len(n_lvc), , drop = FALSE]
 
     # dSigma/dpsi*[k,k] for k in clv.idx (closed form):
