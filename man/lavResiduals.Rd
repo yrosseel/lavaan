@@ -16,7 +16,8 @@ lavResiduals(object, type = "cor_bentler", h1 = NULL,
     h1_acov = "unstructured",
     add_type = TRUE, add_labels = TRUE, add_class = TRUE,
     drop_list_single_group = TRUE,
-    maximum_number = 0L, n_largest = 5L, output = "list", ...)
+    maximum_number = 0L, n_largest = 5L, output = "list", acov = FALSE,
+    ...)
 }
 \arguments{
 \item{object}{An object of class \code{\linkS4class{lavaan}}.}
@@ -136,13 +137,38 @@ a \sQuote{Residual} column (and, if available, \sQuote{Std.Err} and
 Residuals}). Next, the residual summary table(s) are shown. When multiple blocks
 are involved and \code{combine = FALSE}, one summary is printed per block;
 otherwise a single (combined) summary is printed.}
+\item{acov}{Logical. If \code{TRUE}, the (estimated) asymptotic
+variance-covariance matrix of the residuals is added to the list, as an
+element named \code{acov}. This is the full matrix of which the standard
+errors (\code{se = TRUE}) are the square roots of the diagonal elements; it
+depends on the same arguments (\code{type}, \code{h1} and \code{h1_acov}).
+It is a single (joint) matrix for all the groups (and levels): if equality
+constraints are imposed across groups, the residuals of different groups are
+correlated. The matrix is singular: its rank is (at most) the number of degrees
+of freedom of the model. The rows and columns follow the order of the sample
+statistics as they are used internally, which depends on the setting
+(continuous or categorical data, \code{conditional_x}, multilevel data);
+therefore, the rows and columns are named (if \code{add_labels = TRUE}):
+\code{lhs~~rhs} for the (co)variances, \code{lhs~1} for the
+means/intercepts, \code{lhs|t1} for the thresholds, and \code{lhs~rhs} for the
+regression slopes (if \code{conditional_x = TRUE}), followed by \code{.g2},
+\code{.g3}, \ldots for the second, third, \ldots group, and by \code{.l2} for
+the second level (as in the names of \code{coef()}). Statistics that are fixed
+(and have a zero residual and a zero standard error) are part of the matrix,
+with zero rows and columns. If \code{type} is \code{"normalized"},
+\code{"standardized"} or \code{"standardized_mplus"}, the matrix is the one
+of the raw residuals that is used to compute these statistics. Only available
+if \code{output = "list"} and \code{elementwise = TRUE}, and not for
+\code{estimator = "IV"}.}
 \item{...}{To support old argument names.}
 }
 \value{
 If \code{drop_list_single_group = TRUE}, a list of (residualized) summary
 statistics, including type, standardized residuals, and summaries. If
 \code{drop_list_single_group = FALSE}, the list of summary statistics is nested
-within a list for each group.
+within a list for each group. If \code{acov = TRUE}, the list has an
+additional element \code{acov} (at the top level, also if there are multiple
+groups).
 }
 \references{
 Bentler, P.M. and Dijkstra, T. (1985). Efficient estimation via linearization

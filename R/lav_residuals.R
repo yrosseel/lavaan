@@ -347,7 +347,7 @@ lavResiduals <- function(object, type = "cor_bentler", h1 = NULL,         # noli
                          add_type = TRUE, add_labels = TRUE, add_class = TRUE,
                          drop_list_single_group = TRUE,
                          maximum_number = 0L, n_largest = 5L,
-                         output = "list",
+                         output = "list", acov = FALSE,
                         ...) {
   dotdotdot <- list(...)
   lav_adapt_func(environment(), dotdotdot, NULL)
@@ -393,6 +393,15 @@ lavResiduals <- function(object, type = "cor_bentler", h1 = NULL,         # noli
     ))
   }
 
+  # acov = TRUE: add the (joint) asymptotic covariance matrix of the
+  # residuals to the list
+  acov <- isTRUE(acov)
+  if (acov && (output != "list" || !isTRUE(elementwise))) {
+    lav_msg_stop(gettext(
+      "acov = TRUE is only available if output = \"list\" and
+       elementwise = TRUE."))
+  }
+
   # for the table and text outputs we always need the standard errors
   # internally: they tell apart estimable residuals (finite, non-zero se) from
   # structurally fixed moments (zero/NA se), which are filtered out. The summary
@@ -414,7 +423,7 @@ lavResiduals <- function(object, type = "cor_bentler", h1 = NULL,         # noli
     h1_acov = h1_acov, add_type = add_type,
     add_labels = add_labels, add_class = add_class,
     drop_list_single_group = drop_list_single_group,
-    summary_blocks_combined = combine
+    summary_blocks_combined = combine, acov = acov
   )
 
   if (output == "table") {
@@ -848,7 +857,8 @@ lav_residuals <- function(object, type = "raw", h1 = TRUE,
                           rename_cov_cor = FALSE,
                           add_labels = FALSE, add_class = FALSE,
                           drop_list_single_group = FALSE,
-                          summary_blocks_combined = FALSE) {
+                          summary_blocks_combined = FALSE,
+                          acov = FALSE) {
   lav_object_casewise_check(object, gettext("residuals"))
   # check object
   object <- lav_object_check_version(object)
@@ -926,6 +936,12 @@ lav_residuals <- function(object, type = "raw", h1 = TRUE,
   if (lavmodel@estimator == "IV") {
     zstat <- se <- FALSE
     summary_options_1 <- lav_residuals_summary_options_off()
+    if (acov) {
+      lav_msg_warn(gettext(
+        "the asymptotic covariance matrix of the residuals is not available
+         if estimator = \"IV\"."))
+      acov <- FALSE
+    }
   }
 
   # observed and fitted sample statistics
@@ -1046,22 +1062,48 @@ lav_residuals <- function(object, type = "raw", h1 = TRUE,
   # building block underlying both the residual SEs and the summary statistics
   # SEs. We compute it (at most) once here and pass it down to avoid computing
   # it twice (see issue #291).
+  #
+  # the ACOV of the residuals themselves (acov_res) is only computed here if
+  # it is part of the output (acov = TRUE); it is then also passed down
   acov_obs <- NULL
+  acov_res <- NULL
   if (se || zstat) {
+    acov_type <- type
+    acov_z_type <- "standardized"
+  } else if (type %in% c("normalized", "standardized", "standardized.mplus")) {
+    # normalized/standardized residuals: the ACOV of the raw residuals
+    acov_type <- "raw"
+    acov_z_type <- type
+  } else {
+    acov_type <- type
+    acov_z_type <- "standardized"
+  }
+  if (acov) {
     acov_obs <- lav_residuals_acov_obs(object, h1_acov = h1_acov)
+    acov_res <- lav_residuals_acov(object,
+      type = acov_type, z_type = acov_z_type,
+      h1_acov = h1_acov, acov_obs = acov_obs
+    )
+  }
+  if (se || zstat) {
+    if (is.null(acov_obs)) {
+      acov_obs <- lav_residuals_acov_obs(object, h1_acov = h1_acov)
+    }
     se_list <- lav_residuals_se(object,
       type = type, z_type = "standardized",
       h1_acov = h1_acov,
       add_class = add_class, add_labels = add_labels,
-      acov_obs = acov_obs
+      acov_obs = acov_obs, acov_res = acov_res
     )
   } else if (type %in% c("normalized", "standardized", "standardized.mplus")) {
-    acov_obs <- lav_residuals_acov_obs(object, h1_acov = h1_acov)
+    if (is.null(acov_obs)) {
+      acov_obs <- lav_residuals_acov_obs(object, h1_acov = h1_acov)
+    }
     se_list <- lav_residuals_se(object,
       type = "raw", z_type = type,
       h1_acov = h1_acov,
       add_class = add_class, add_labels = add_labels,
-      acov_obs = acov_obs
+      acov_obs = acov_obs, acov_res = acov_res
     )
   } else {
     se_list <- NULL
@@ -1214,6 +1256,118 @@ lav_residuals <- function(object, type = "raw", h1 = TRUE,
     out$summary <- combined_summary
   }
 
+  # the asymptotic covariance matrix of the residuals (acov = TRUE): a
+  # single (joint) matrix for all the groups (and levels), attached at the
+  # top level
+  if (acov) {
+    out$acov <- lav_residuals_acov_joint(object,
+      acov_res = acov_res,
+      add_labels = add_labels, add_class = add_class
+    )
+  }
+
+  out
+}
+
+# the joint (stacked over the groups) ACOV of the residuals, as returned by
+# lavResiduals(acov = TRUE); acov_res is the output of lav_residuals_acov()
+#
+# the order of the rows/columns is the order of the (internal) vector of
+# sample statistics, which depends on the setting (continuous/categorical
+# data, conditional.x, multilevel); therefore, the matrix has row/column
+# names (if add_labels = TRUE): lhs~~rhs for the (co)variances, lhs~1 for the
+# means/intercepts, lhs|t1 for the thresholds and lhs~rhs for the regression
+# slopes (conditional.x), followed by .g2, .g3, ... for the second, third,
+# ... group, and by .l2 for the second level (as in the names of coef())
+lav_residuals_acov_joint <- function(object, acov_res = NULL,
+                                     add_labels = TRUE, add_class = FALSE) {
+  out <- attr(acov_res, "full")
+  if (is.null(out)) {
+    out <- lav_mat_bdiag(acov_res)
+  }
+  out <- unname(as.matrix(out))
+
+  if (add_labels) {
+    names_1 <- unlist(lav_residuals_acov_names(object, acov_res = acov_res))
+    if (length(names_1) == nrow(out)) {
+      rownames(out) <- colnames(out) <- names_1
+    }
+  }
+  if (add_class) {
+    class(out) <- c("lavaan.matrix.symmetric", "matrix")
+  }
+
+  out
+}
+
+# the names of the rows/columns of the ACOV of the residuals (per group)
+#
+# we do not hard-code the layout of the vector of sample statistics here:
+# lav_residuals_se() is used to map a vector of positions (1, 2, 3, ...,
+# instead of the standard errors) to the (labeled) elements of the output
+# of lavResiduals(), so that the names always correspond to the elements
+# where the standard errors are shown
+lav_residuals_acov_names <- function(object, acov_res = NULL) {
+  lavdata <- object@Data
+  ngroups <- lavdata@ngroups
+  nlevels <- lavdata@nlevels
+
+  # 'ACOV' matrices with the squared positions on the diagonal
+  n_g <- vapply(acov_res, NROW, integer(1L))
+  acov_pos <- lapply(n_g, function(n) diag(seq_len(n)^2, nrow = n))
+  pos_list <- lav_residuals_se(object,
+    add_class = FALSE, add_labels = TRUE, acov_res = acov_pos
+  )
+
+  out <- vector("list", length = ngroups)
+  for (g in seq_len(ngroups)) {
+    names_g <- paste0("r", seq_len(n_g[g])) # should all be overwritten
+    for (l in seq_len(nlevels)) {
+      b <- (g - 1L) * nlevels + l
+      for (el in names(pos_list[[b]])) {
+        x <- pos_list[[b]][[el]]
+        if (is.null(x) || el %in% c("cov.x.se", "mean.x.se")) {
+          next
+        }
+        if (el %in% c("cov.se", "res.cov.se")) {
+          # lower triangle, including the diagonal
+          keep <- which(lower.tri(x, diag = TRUE))
+          pos <- x[keep]
+          lab <- paste0(colnames(x)[col(x)[keep]], "~~",
+                        rownames(x)[row(x)[keep]])
+        } else if (el == "res.slopes.se") {
+          pos <- as.vector(x)
+          lab <- paste0(rownames(x)[as.vector(row(x))], "~",
+                        colnames(x)[as.vector(col(x))])
+        } else if (el == "th.se") {
+          pos <- as.vector(x)
+          lab <- names(x)
+        } else {
+          # mean.se, res.int.se
+          pos <- as.vector(x)
+          lab <- paste0(names(x), "~1")
+        }
+        ok <- which(is.finite(pos) & pos > 0)
+        names_g[round(pos[ok])] <- lab[ok]
+      }
+      # suffix: second, third, ... group and/or level
+      suffix <- paste0(
+        if (g > 1L) paste0(".g", g) else "",
+        if (l > 1L) paste0(".l", l) else ""
+      )
+      if (nchar(suffix) > 0L) {
+        # the positions of this block
+        blk_pos <- unlist(lapply(pos_list[[b]], function(x) {
+          x <- as.vector(x)
+          round(x[is.finite(x) & x > 0])
+        }))
+        blk_pos <- unique(blk_pos)
+        names_g[blk_pos] <- paste0(names_g[blk_pos], suffix)
+      }
+    }
+    out[[g]] <- names_g
+  }
+
   out
 }
 
@@ -1320,6 +1474,7 @@ lav_residuals_acov <- function(object, type = "raw", z_type = "standardized",
   # shortcut for normalized
   if (z_type == "normalized") {
     acov_res <- acov_obs
+    attr(acov_res, "full") <- lav_mat_bdiag(acov_obs)
     return(acov_res)
   } else {
     if (z_type == "standardized") {
@@ -1563,6 +1718,11 @@ lav_residuals_acov <- function(object, type = "raw", z_type = "standardized",
       acov_res_all <- cor_all %*% acov_res_all %*% t(cor_all)
     }
     attr(acov_res, "full") <- acov_res_all
+  } else if (z_type == "standardized.mplus") {
+    # the same (simplified) formula, for all the groups jointly
+    delta_all <- do.call(rbind, mm_delta)
+    attr(acov_res, "full") <- lav_mat_bdiag(acov_obs) -
+      delta_all %*% vcov_1 %*% t(delta_all)
   }
 
   acov_res
@@ -1779,7 +1939,7 @@ lav_residuals_cor_jacobian_ml <- function(object, sampstat, type, g = 1L) {
 lav_residuals_se <- function(object, type = "raw", z_type = "standardized",
                              h1_acov = "unstructured",
                              add_class = FALSE, add_labels = FALSE,
-                             acov_obs = NULL) {
+                             acov_obs = NULL, acov_res = NULL) {
   # slots
   lavdata <- object@Data
   lavmodel <- object@Model
@@ -1789,11 +1949,13 @@ lav_residuals_se <- function(object, type = "raw", z_type = "standardized",
   # data there is one block per level within each group)
   se_list <- vector("list", length = lavmodel@nblocks)
 
-  # get ACOV per group (reuse acov_obs if provided)
-  acov_res <- lav_residuals_acov(
-    object = object, type = type,
-    z_type = z_type, h1_acov = h1_acov, acov_obs = acov_obs
-  )
+  # get ACOV per group (reuse acov_obs if provided), unless it is provided
+  if (is.null(acov_res)) {
+    acov_res <- lav_residuals_acov(
+      object = object, type = type,
+      z_type = z_type, h1_acov = h1_acov, acov_obs = acov_obs
+    )
+  }
 
   # labels
   if (add_labels) {
