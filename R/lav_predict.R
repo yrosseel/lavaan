@@ -2777,10 +2777,18 @@ lav_predict_fy_eta_i <- function(lavmodel = NULL, lavdata = NULL,
 
         sd_obs <- theta_sd[obs]
         yhat_obs <- yhat[obs]
-        prob <- pnorm((upper - yhat_obs) / sd_obs) -
-          pnorm((lower - yhat_obs) / sd_obs)
-        prob[prob < .Machine$double.eps] <- .Machine$double.eps
-        fy[obs] <- if (log) log(prob) else prob
+        if (log) {
+          # no floor at .Machine$double.eps: the objective would be flat in
+          # eta (see lav_predict_log_prob_interval())
+          fy[obs] <- lav_predict_log_prob_interval(
+            zl = (lower - yhat_obs) / sd_obs, zu = (upper - yhat_obs) / sd_obs
+          )
+        } else {
+          prob <- pnorm((upper - yhat_obs) / sd_obs) -
+            pnorm((lower - yhat_obs) / sd_obs)
+          prob[prob < .Machine$double.eps] <- .Machine$double.eps
+          fy[obs] <- prob
+        }
       }
     }
 
@@ -2951,8 +2959,10 @@ lav_predict_theta_block_logp <- function(block = NULL, y = NULL, yhat = NULL,
       y = y[o_idx], var_idx = block$idx[o_idx], th = th, th_idx = th_idx
     )
     if (length(o_idx) == 1L) {
-      prob <- pnorm((bounds$upper - m_o) / block$sd_oo) -
-        pnorm((bounds$lower - m_o) / block$sd_oo)
+      return(logp + lav_predict_log_prob_interval(
+        zl = (bounds$lower - m_o) / block$sd_oo,
+        zu = (bounds$upper - m_o) / block$sd_oo
+      ))
     } else if (length(o_idx) == 2L) {
       zl <- (bounds$lower - m_o) / block$sd_oo
       zu <- (bounds$upper - m_o) / block$sd_oo
@@ -2960,6 +2970,23 @@ lav_predict_theta_block_logp <- function(block = NULL, y = NULL, yhat = NULL,
         upper_x = zu[1L], upper_y = zu[2L],
         lower_x = zl[1L], lower_y = zl[2L], rho = block$rho
       )
+      if (!is.finite(prob) || prob < sqrt(.Machine$double.eps)) {
+        # small probability: the difference of the four cdf values has lost
+        # its accuracy if the rectangle is in an upper tail; reflect these
+        # variables (z -> -z), so that only lower tails are needed
+        flip <- zl > 0
+        sgn <- 1 - 2 * flip
+        a <- ifelse(flip, -zu, zl)
+        b <- ifelse(flip, -zl, zu)
+        prob <- pbinorm(
+          upper_x = b[1L], upper_y = b[2L],
+          lower_x = a[1L], lower_y = a[2L], rho = block$rho * prod(sgn)
+        )
+        if (!is.finite(prob) || prob < .Machine$double.xmin) {
+          prob <- .Machine$double.xmin
+        }
+      }
+      return(logp + log(prob))
     } else {
       prob <- lav_predict_ghk_prob(
         lower = bounds$lower - m_o, upper = bounds$upper - m_o,
@@ -2973,6 +3000,41 @@ lav_predict_theta_block_logp <- function(block = NULL, y = NULL, yhat = NULL,
   }
 
   logp
+}
+
+# log(pnorm(zu) - pnorm(zl)), elementwise, for zl < zu. If the probability is
+# small, the difference is computed in the lower tail (after a reflection, if
+# zl > 0) and on the log scale, so that the result is still accurate (and not
+# constant) far in the tails: with a floor (at .Machine$double.eps) on the
+# probability, the objective of lav_predict_eta_ebm_ml() is flat in eta if
+# the starting values are far from the data, and the optimizer does not
+# move. For probabilities above sqrt(.Machine$double.eps), the result is the
+# plain log of the difference (as before).
+lav_predict_log_prob_interval <- function(zl = NULL, zu = NULL) {
+  prob <- pnorm(zu) - pnorm(zl)
+  small_idx <- which(!(prob >= sqrt(.Machine$double.eps)))
+  if (length(small_idx) == 0L) {
+    return(log(prob))
+  }
+  out <- prob
+  out[-small_idx] <- log(prob[-small_idx])
+
+  a <- zl[small_idx]
+  b <- zu[small_idx]
+  flip <- which(a > 0)
+  if (length(flip) > 0L) {
+    tmp <- a[flip]
+    a[flip] <- -b[flip]
+    b[flip] <- -tmp
+  }
+  log_b <- pnorm(b, log.p = TRUE)
+  log_a <- pnorm(a, log.p = TRUE)
+  tmp <- log_b + log1p(-exp(log_a - log_b))
+  # zl == zu (or not a number): smallest (log) probability
+  tmp[!is.finite(tmp)] <- log(.Machine$double.xmin)
+  out[small_idx] <- tmp
+
+  out
 }
 
 # lower and upper thresholds of the observed categories 'y' (1-based) of the
