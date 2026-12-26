@@ -776,31 +776,27 @@ lav_mvnorm_missing_logl_hessian_samplestats <- # nolint
       sinv_method = sinv_method
     )
 
-    h11 <- matrix(0, p_1, p_1)
-    h21 <- matrix(0, p_1 * (p_1 + 1) / 2, p_1)
-    h22 <- matrix(0, p_1 * (p_1 + 1) / 2, p_1 * (p_1 + 1) / 2)
-
-    # for each pattern, compute sigma.inv
+    # the ingredients per pattern
+    pat <- vector("list", pat_n)
     for (p in seq_len(pat_n)) {
-      # observed variables
       var_idx <- yp[[p]]$var.idx
-      pat_freq <- yp[[p]]$freq
-
-      # invert Sigma for this pattern
-      sigma_inv_1 <- lav_mvn_mi_pattern_inv(
-        sigma_inv = sigma_inv, na_idx = which(!var_idx)
+      pat[[p]] <- list(
+        var_idx = var_idx,
+        # invert Sigma for this pattern
+        sigma_inv_1 = lav_mvn_mi_pattern_inv(
+          sigma_inv = sigma_inv, na_idx = which(!var_idx)
+        ),
+        freq = yp[[p]]$freq, my = yp[[p]]$MY, sy = yp[[p]]$SY
       )
-
-      # observed-information blocks for this pattern
-      info <- lav_mvn_mi_info_obs_pattern(
-        sigma_inv_1 = sigma_inv_1, var_idx = var_idx, p_1 = p_1,
-        my = yp[[p]]$MY, sy = yp[[p]]$SY, mu = mu, sigma_1 = sigma_1
-      )
-
-      h11 <- h11 + pat_freq * info$i11
-      h21 <- h21 + pat_freq * info$i21
-      h22 <- h22 + pat_freq * info$i22
     }
+
+    # observed-information blocks, summed over the patterns
+    info <- lav_mvn_mi_info_sum(
+      pat = pat, p_1 = p_1, mu = mu, sigma_1 = sigma_1
+    )
+    h11 <- info$i11
+    h21 <- info$i21
+    h22 <- info$i22
 
     h12 <- t(h21)
 
@@ -852,30 +848,13 @@ lav_mvn_mi_info_expected <- function(y = NULL,
   )
   p_1 <- terms$p_1
 
-  i11 <- matrix(0, p_1, p_1)
-  i21 <- matrix(0, p_1 * (p_1 + 1) / 2, p_1)
-  i22 <- matrix(0, p_1 * (p_1 + 1) / 2, p_1 * (p_1 + 1) / 2)
-
-  for (p in seq_along(terms$pat)) {
-    this <- terms$pat[[p]]
-    if (is.null(this$my)) {
-      s_inv <- matrix(0, p_1, p_1)
-      s_inv[this$var_idx, this$var_idx] <- this$sigma_inv_1
-
-      i11 <- i11 + this$freq * s_inv
-      i22 <- i22 + this$freq * lav_mvn_kron_dup_half(s_inv)
-    } else {
-      info <- lav_mvn_mi_info_obs_pattern(
-        sigma_inv_1 = this$sigma_inv_1, var_idx = this$var_idx, p_1 = p_1,
-        my = this$my, sy = this$sy,
-        mu = terms$mu, sigma_1 = sigma_1
-      )
-
-      i11 <- i11 + this$freq * info$i11
-      i21 <- i21 + this$freq * info$i21
-      i22 <- i22 + this$freq * info$i22
-    }
-  }
+  # information blocks, summed over the patterns
+  info <- lav_mvn_mi_info_sum(
+    pat = terms$pat, p_1 = p_1, mu = terms$mu, sigma_1 = sigma_1
+  )
+  i11 <- info$i11
+  i21 <- info$i21
+  i22 <- info$i22
 
   out <- rbind(
     cbind(i11, t(i21)),
@@ -889,6 +868,86 @@ lav_mvn_mi_info_expected <- function(y = NULL,
   )
 
   out
+}
+
+# the blocks of the (expected or observed) information of the saturated
+# model, summed over the missing patterns (not divided by N):
+#
+#   i11 = sum_p f_p S_p
+#   i21 = sum_p f_p D' (t_p %x% S_p)
+#   i22 = sum_p f_p 0.5 D' (S_p %x% T_p) D
+#
+# where S_p is the (zero-padded) inverse of the observed part of Sigma,
+# t_p = S_p (my_p - mu) and T_p = S_p (2 W_p - Sigma) S_p, with W_p = sy_p +
+# (my_p - mu)(my_p - mu)'; if my is NULL for a pattern, t_p = 0 and T_p =
+# S_p (the expected information); see lav_mvn_mi_info_obs_pattern() for a
+# single pattern
+#
+# pat: a list with (per pattern) var_idx, sigma_inv_1, freq, my, sy (see
+# lav_mvn_mi_info_terms())
+#
+# the kronecker products are not formed per pattern: the elements of
+# sum_p f_p (S_p %x% T_p) are the elements of crossprod(SS, TT), where the
+# rows of SS and TT are f_p vec(S_p) and vec(T_p); the duplication matrix
+# is applied only once
+lav_mvn_mi_info_sum <- function(pat = NULL,
+                                p_1 = NULL,
+                                mu = NULL,
+                                sigma_1 = NULL,
+                                max_elements = 2e7) {
+  p2 <- p_1 * p_1
+  npat <- length(pat)
+  i11 <- matrix(0, p_1, p_1)
+  k21 <- matrix(0, p2, p_1)
+  k22 <- matrix(0, p2, p2)
+
+  # chunks of patterns (to limit the memory that is needed)
+  chunk <- max(1L, as.integer(max_elements %/% p2))
+  for (start in seq.int(1L, npat, by = chunk)) {
+    idx <- start:min(npat, start + chunk - 1L)
+    ss <- matrix(0, length(idx), p2)
+    tt <- matrix(0, length(idx), p2)
+    tm <- matrix(0, length(idx), p_1)
+    for (i in seq_along(idx)) {
+      this <- pat[[idx[i]]]
+      var_idx <- this$var_idx
+      s_inv <- matrix(0, p_1, p_1)
+      s_inv[var_idx, var_idx] <- this$sigma_inv_1
+      ss[i, ] <- this$freq * s_inv
+      if (is.null(this$my)) {
+        tt[i, ] <- s_inv
+      } else {
+        diff <- this$my - mu[var_idx]
+        tm[i, var_idx] <- this$sigma_inv_1 %*% diff
+        w_tilde <- this$sy + tcrossprod(diff)
+        t_inv <- matrix(0, p_1, p_1)
+        t_inv[var_idx, var_idx] <- this$sigma_inv_1 %*%
+          (2 * w_tilde - sigma_1[var_idx, var_idx, drop = FALSE]) %*%
+          this$sigma_inv_1
+        tt[i, ] <- t_inv
+      }
+    }
+    i11 <- i11 + matrix(colSums(ss), p_1, p_1)
+    # (t %x% S)[(a,i), j] = t_a S_ij
+    k21 <- k21 + matrix(
+      aperm(array(crossprod(ss, tm), c(p_1, p_1, p_1)), c(1L, 3L, 2L)),
+      p2, p_1
+    )
+    # (S %x% T)[(i,k), (j,l)] = S_ij T_kl
+    k22 <- k22 + matrix(
+      aperm(
+        array(crossprod(ss, tt), c(p_1, p_1, p_1, p_1)),
+        c(3L, 1L, 4L, 2L)
+      ),
+      p2, p2
+    )
+  }
+
+  list(
+    i11 = i11,
+    i21 = lav_mat_dup_pre(k21),
+    i22 = 0.5 * lav_mat_dup_pre_post(k22)
+  )
 }
 
 # the ingredients of the (expected or observed) information, per missing

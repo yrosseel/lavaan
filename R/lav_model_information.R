@@ -225,7 +225,12 @@ lav_model_info_mi_stream <- function(type = "expected",
                                      lavimplied = NULL,
                                      lavh1 = NULL,
                                      delta = NULL,
-                                     col_idx = NULL) {
+                                     col_idx = NULL,
+                                     zero_x = TRUE) {
+  # zero_x: if TRUE (the default), the moments of the exogenous covariates
+  # (fixed.x = TRUE) do not contribute (as in the information of the
+  # saturated model); if FALSE, they are treated as all the other moments
+  # (as in the hessian: see lav_model_hessian())
   structured <- TRUE
   if (!is.null(lavoptions) &&
     !is.null(lavoptions$h1.information[1]) &&
@@ -255,6 +260,7 @@ lav_model_info_mi_stream <- function(type = "expected",
       mean_1 <- lavh1$implied$mean[[g]]
       sigma_1 <- lavh1$implied$cov[[g]]
     }
+    x_idx <- if (zero_x) lavsamplestats@x.idx[[g]] else integer(0L)
     terms <- lav_mvn_mi_info_terms(
       type = type,
       y = lavdata@X[[g]],
@@ -263,11 +269,11 @@ lav_model_info_mi_stream <- function(type = "expected",
       yp = lavsamplestats@missing[[g]],
       mu = mean_1,
       sigma_1 = sigma_1,
-      x_idx = lavsamplestats@x.idx[[g]]
+      x_idx = x_idx
     )
     info_g <- lav_mvn_mi_info_delta(
       terms = terms, sigma_1 = sigma_1, delta = delta[[g]],
-      x_idx = lavsamplestats@x.idx[[g]], col_idx = col_idx
+      x_idx = x_idx, col_idx = col_idx
     )
     if (!is.null(col_idx)) {
       diag_group[[g]] <- group_w[g] * attr(info_g, "diag")

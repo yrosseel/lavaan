@@ -10,7 +10,15 @@ lav_model_grad <- function(lavmodel = NULL,
                                delta = NULL,
                                m_el_idx = NULL,
                                x_el_idx = NULL,
-                               ceq_simple = FALSE) {
+                               ceq_simple = FALSE,
+                               omega_fixed = NULL) {
+  # omega_fixed: a list with elements omega and omega_mu (one matrix per
+  # block): if provided, they are used instead of the values computed by
+  # lav_model_omega() from the data and the current parameter values (ML
+  # approach only); the result is then the gradient of the linear function
+  # of the model-implied moments with these (fixed) weights; used by
+  # lav_model_hessian() for the term of the hessian that involves the
+  # second derivatives of the model-implied moments
   nmat <- lavmodel@nmat
   estimator <- lavmodel@estimator
   representation <- lavmodel@representation
@@ -221,7 +229,10 @@ lav_model_grad <- function(lavmodel = NULL,
     lavdata@nlevels == 1L && !composites_flag && !dpd_flag &&
     !lavmodel@conditional.x) || gls_omega_flag || uls_omega_flag) {
   correlation <- lavmodel@correlation
-    if (meanstructure) {
+    if (!is.null(omega_fixed)) {
+      omega <- omega_fixed$omega
+      omega_mu <- omega_fixed$omega_mu
+    } else if (meanstructure) {
       omega <- lav_model_omega(
         sigma_hat = sigma_hat, mu_hat = mu_hat,
         lavsamplestats = lavsamplestats,
