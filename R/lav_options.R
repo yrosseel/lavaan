@@ -1461,9 +1461,26 @@ lav_options_set <- function(opt = NULL) {
     opt$observed.information <- rep(opt$observed.information, 2L)
   }
 
+  # new in 0.7-4: if observed.information (for the test statistics) is not
+  # set by the user, the choice between "hessian" and "h1" is a property of
+  # each (scaled) test statistic: "hessian" for yuan.bentler.mplus (this is
+  # how this test statistic is defined), and "h1" for all the other ones
+  # (see lav_test_obsinfo_options()); in this way, the value of a test
+  # statistic does not depend on the other test statistics that are
+  # requested, and lavTest() gives the same value as a model that was fitted
+  # with this test statistic
+  # (until 0.7-4: a single choice for all the test statistics: "h1" as soon
+  # as more than one test statistic was requested)
+  #
+  # the value that is stored here is the one of the first scaled test
+  # statistic (or "hessian", if there is none); it is used for the PML test
+  # statistics and the FMG family, and (together with the hidden
+  # .observed.information.test.default flag) by the scaled test statistics
+  opt$.observed.information.test.default <- FALSE
   if (all(opt$observed.information[2] != c("hessian", "h1"))) {
     if (opt$observed.information[2] == "default") {
-      if (any(opt$test %in% c(
+      opt$.observed.information.test.default <- TRUE
+      test_scaled <- opt$test[opt$test %in% c(
         "satorra.bentler",
         "yuan.bentler",
         "yuan.bentler.mplus",
@@ -1471,33 +1488,15 @@ lav_options_set <- function(opt = NULL) {
         "mean.var.adjusted.corrected",
         "scaled.shifted",
         "scaled.shifted.corrected"
-      ))) {
-        # the browne.residual.* tests do not use observed.information;
-        # ignore them when deciding between h1 and hessian (otherwise
-        # the browne test that is added by default since 0.7-3 would
-        # silently alter the scaled test statistics)
-        ntest_eff <- sum(!grepl("^browne", opt$test))
-        if (ntest_eff > 1L) {
-          opt$observed.information[2] <- "h1" # CHANGED in 0.6-6!
-          if (any(opt$test == "yuan.bentler.mplus")) {
-            lav_msg_warn(gettext(
-              "observed_information for ALL test statistics is set to h1."
-            ))
-          }
-        } else {
-          # the first non-browne test (a browne.residual.* test may
-          # have been sorted to the front)
-          test_eff <- opt$test[!grepl("^browne", opt$test)]
-          if (opt$estimator == "PML" ||
-            test_eff[1] == "yuan.bentler.mplus") {
-            opt$observed.information[2] <- "hessian"
-          } else {
-            opt$observed.information[2] <- "h1" # CHANGED in 0.6-6!
-          }
-        }
-      } else {
+      )]
+      if (length(test_scaled) == 0L) {
         # default is "hessian"
         opt$observed.information[2] <- "hessian"
+      } else if (opt$estimator == "PML" ||
+        test_scaled[1] == "yuan.bentler.mplus") {
+        opt$observed.information[2] <- "hessian"
+      } else {
+        opt$observed.information[2] <- "h1" # CHANGED in 0.6-6!
       }
     }
   }

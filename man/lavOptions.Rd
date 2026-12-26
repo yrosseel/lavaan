@@ -1006,7 +1006,19 @@ Estimation options:
       the observed information matrix of the unrestricted (h1) model. If
       the argument is a vector with two elements, the first element
       is used for the computation of the standard errors, while the
-      second element is used for the (robust) test statistic.}
+      second element is used for the (robust) test statistic. If the
+      second element is not set (the default), the choice is made for each
+      scaled test statistic separately: \code{"hessian"} for
+      \code{"yuan.bentler.mplus"} (this is how this test statistic is
+      defined), and \code{"h1"} for all the other scaled test statistics
+      (\code{"satorra.bentler"}, \code{"yuan.bentler"},
+      \code{"scaled.shifted"}, \code{"mean.var.adjusted"}, ...). In this
+      way, the value of a test statistic does not depend on the other test
+      statistics that are requested, and \code{lavTest()} gives the same
+      value as a model that was fitted with this test statistic. (Until
+      0.7-4, \code{"h1"} was used for all the test statistics as soon as
+      more than one scaled test statistic was requested.) This only matters
+      if the observed information is used for the test statistics.}
    \item{\code{information_bread}:}{Only used when the standard errors are
       based on a sandwich-type (robust) covariance matrix
       (\code{se = "robust.sem"} or \code{se = "robust.huber.white"}).

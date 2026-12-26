@@ -41,6 +41,26 @@ lav_test_info_attr <- function(lavdata = NULL, lavoptions = NULL) {
   )
 }
 
+# the observed.information option for a single (scaled) test statistic
+#
+# if the user did not set observed.information for the test statistics (the
+# hidden .observed.information.test.default flag, set by lav_options_set()),
+# the choice between "hessian" and "h1" is a property of the test statistic:
+# "hessian" for yuan.bentler.mplus, and "h1" for all the other ones; in all
+# the other cases (set by the user, estimator PML, or an object that was
+# created by an older version of lavaan), the options are returned as is
+lav_test_obsinfo_options <- function(lavoptions = NULL, test = "standard") {
+  if (!isTRUE(lavoptions$.observed.information.test.default) ||
+      lavoptions$estimator == "PML" ||
+      length(lavoptions$observed.information) < 2L) {
+    return(lavoptions)
+  }
+  lavoptions$observed.information[2] <-
+    if (test[1] == "yuan.bentler.mplus") "hessian" else "h1"
+
+  lavoptions
+}
+
 # do the test-specific information options (second element) match the ones
 # used for the standard errors (first element)? if not, E.inv (and Delta,
 # WLS.V) must be recomputed with the test-specific options; returns the

@@ -682,6 +682,13 @@ lav_model_test <- function(lavobject = NULL,
         test_1 = test_1, lavoptions = lavoptions, test = test
       )
 
+      # observed.information for this test statistic ("h1", unless it was
+      # set by the user); the stored E.inv/Delta/WLS.V can only be reused
+      # if they were computed with the same setting
+      lavoptions_t <- lav_test_obsinfo_options(lavoptions, test = this_test)
+      reuse_flag <- identical(lavoptions_t$observed.information,
+                              lavoptions$observed.information)
+
       out <- lav_test_sb(
         lavobject = NULL,
         lavsamplestats = lavsamplestats,
@@ -689,11 +696,11 @@ lav_model_test <- function(lavobject = NULL,
         lavimplied = lavimplied,
         lavdata = lavdata,
         lavh1 = lavh1,
-        lavoptions = lavoptions,
+        lavoptions = lavoptions_t,
         test_unscaled = unscaled_test,
-        e_inv = attr(vcov_1, "E.inv"),
-        delta = attr(vcov_1, "Delta"),
-        wls_v = attr(vcov_1, "WLS.V"),
+        e_inv = if (reuse_flag) attr(vcov_1, "E.inv") else NULL,
+        delta = if (reuse_flag) attr(vcov_1, "Delta") else NULL,
+        wls_v = if (reuse_flag) attr(vcov_1, "WLS.V") else NULL,
         m_gamma = attr(vcov_1, "Gamma"),
         test = this_test,
         method = "original", # since 0.6-13
@@ -709,6 +716,14 @@ lav_model_test <- function(lavobject = NULL,
         test_1 = test_1, lavoptions = lavoptions, test = test
       )
 
+      # observed.information for this test statistic ("hessian" for
+      # yuan.bentler.mplus, "h1" for yuan.bentler, unless it was set by the
+      # user); the stored E.inv can only be reused if it was computed with
+      # the same setting
+      lavoptions_t <- lav_test_obsinfo_options(lavoptions, test = this_test)
+      reuse_flag <- identical(lavoptions_t$observed.information,
+                              lavoptions$observed.information)
+
       out <- lav_test_yb(
         lavobject = NULL,
         lavsamplestats = lavsamplestats,
@@ -716,9 +731,9 @@ lav_model_test <- function(lavobject = NULL,
         lavdata = lavdata,
         lavimplied = lavimplied,
         lavh1 = lavh1,
-        lavoptions = lavoptions,
+        lavoptions = lavoptions_t,
         test_unscaled = unscaled_test,
-        e_inv = attr(vcov_1, "E.inv"),
+        e_inv = if (reuse_flag) attr(vcov_1, "E.inv") else NULL,
         b0_group = attr(vcov_1, "B0.group"),
         test = this_test,
         mimic = lavoptions$mimic,
