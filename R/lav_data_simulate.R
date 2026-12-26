@@ -580,7 +580,6 @@ lav_data_simulate_sl <- function( # user-specified model    # nolint start
     )
   }
 
-  group_values <- lav_pt_group_values(lav)
   if (lav_debug()) {
     cat("initial lav\n")
     print(as.data.frame(lav))
@@ -765,7 +764,8 @@ lav_data_simulate_sl <- function( # user-specified model    # nolint start
   # the model-implied moments for the population
   sigma_hat <- lav_model_sigma(lavmodel = fit@Model)
   mu_hat <- lav_model_mu(lavmodel = fit@Model)
-  if (fit@Model@categorical) {
+  categorical_flag <- fit@Model@categorical
+  if (categorical_flag) {
     th <- lav_model_th(lavmodel = fit@Model)
   }
 
@@ -773,7 +773,7 @@ lav_data_simulate_sl <- function( # user-specified model    # nolint start
     cat("\nModel-implied moments (before Vale-Maurelli):\n")
     print(sigma_hat)
     print(mu_hat)
-    if (exists("TH")) print(th)
+    if (categorical_flag) print(th)
   }
 
   # ngroups
@@ -835,15 +835,17 @@ lav_data_simulate_sl <- function( # user-specified model    # nolint start
     }
 
     # any categorical variables?
-    ov_ord <- lav_pt_vnames(lav, type = "ov.ord", group = group_values[g])
-    if (length(ov_ord) > 0L) {
-      ov_names <- lav_pt_vnames(lav, type = "ov", group = group_values[g])
-      # use thresholds to cut
-      for (o in ov_ord) {
-        o_idx <- which(o == ov_names)
-        th_idx <- which(lav$op == "|" & lav$lhs == o &
-          lav$group == group_values[g])
-        th_val <- c(-Inf, sort(lav$ustart[th_idx]), +Inf)
+    if (categorical_flag) {
+      # cut at the model-implied thresholds: (tau - nu - lambda alpha), times
+      # the scaling factors; these are on the same scale as sigma_hat (the
+      # raw thresholds in the parameter table are not, for example if
+      # parameterization = "theta", or if the intercept of an ordered
+      # variable is not zero)
+      # th_idx: the column of the ordered variable for each threshold (zero
+      # for the numeric variables)
+      th_idx <- fit@Model@th.idx[[g]]
+      for (o_idx in unique(th_idx[th_idx > 0L])) {
+        th_val <- c(-Inf, sort(th[[g]][th_idx == o_idx]), +Inf)
         tmp_o <- x[[g]][, o_idx]
         if (ordered_center) {
           # center first (so the cut also works when the model-implied 'mean'

@@ -535,10 +535,9 @@ lav_simulate_pop_moments_fit <- function(fit = NULL, ordered_center = TRUE) {
   group_values <- lav_pt_group_values(lavpartable)
   sigma_hat <- lav_model_sigma(lavmodel = fit@Model)
   mu_hat <- lav_model_mu(lavmodel = fit@Model)
-  tau <- lavpartable$ustart
-  if (is.null(tau) || anyNA(tau[lavpartable$op == "|"])) {
-    tau <- lavpartable$est
-  }
+  # the model-implied thresholds (tau - nu - lambda alpha, times the scaling
+  # factors): this is where lavSimulateData() cuts the latent responses
+  th_hat <- lav_model_th(lavmodel = fit@Model)
 
   out <- list(cov = vector("list", ngroups), mean = vector("list", ngroups),
               th = vector("list", ngroups), nobs = fit@Data@nobs)
@@ -564,9 +563,7 @@ lav_simulate_pop_moments_fit <- function(fit = NULL, ordered_center = TRUE) {
       for (o in ov_ord) {
         o_idx <- match(o, ov_names)
         o_sd <- sqrt(cov_g[o_idx, o_idx])
-        th_idx <- which(lavpartable$op == "|" & lavpartable$lhs == o &
-                        lavpartable$group == group_values[g])
-        o_tau <- sort(tau[th_idx])
+        o_tau <- sort(th_hat[[g]][fit@Model@th.idx[[g]] == o_idx])
         if (!ordered_center) {
           o_tau <- o_tau - mean_g[o_idx]
         }
