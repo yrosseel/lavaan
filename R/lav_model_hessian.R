@@ -104,7 +104,9 @@ lav_model_hessian <- function(lavmodel = NULL,
       estimator = lavmodel@estimator,
       estimator_args = lavmodel@estimator.args,
       meanstructure = TRUE, conditional_x = FALSE,
-      correlation = lavmodel@correlation, num_idx = lavmodel@num.idx
+      # correlation = TRUE: only the Delta-augmented mode gets here (see
+      # lav_model_hessian_mi_flag()), where omega is not diagonal-zeroed
+      correlation = FALSE, num_idx = lavmodel@num.idx
     ), silent = TRUE)
     lavoptions2 <- lavoptions
     lavoptions2$h1.information <- "structured"
@@ -121,6 +123,48 @@ lav_model_hessian <- function(lavmodel = NULL,
       hessian_1 <- NULL
     } else {
       omega_fixed <- list(omega = omega, omega_mu = attr(omega, "mu"))
+    }
+  }
+
+  # the same idea if conditional.x = TRUE: the gradient is
+  # -1/N t(Delta) g, where g is the gradient of the loglikelihood with
+  # respect to the model-implied statistics (the regression coefficients
+  # and the residual covariances), so that the first term is
+  # 1/N t(Delta) H Delta, where H is minus the hessian of the
+  # loglikelihood with respect to these statistics (formed per group; the
+  # number of statistics is usually small if conditional.x = TRUE)
+  if (lav_model_hessian_mi_condx_flag(
+    lavmodel = lavmodel, lavsamplestats = lavsamplestats, lavdata = lavdata
+  )) {
+    hessian_1 <- try({
+      sigma_hat <- lav_model_sigma(lavmodel = lavmodel, extra = TRUE)
+      mu_hat <- lav_model_mu(lavmodel = lavmodel)
+      pi_hat <- lav_model_pi(lavmodel = lavmodel)
+      delta <- lav_model_delta(lavmodel = lavmodel, ceq_simple = ceq_simple)
+      post <- vector("list", length = lavmodel@nblocks)
+      info_group <- vector("list", length = lavmodel@nblocks)
+      for (g in seq_len(lavmodel@nblocks)) {
+        post[[g]] <- lav_model_grad_condx_mi_post(
+          yp = lavsamplestats@missing[[g]],
+          res_int = mu_hat[[g]], res_slopes = pi_hat[[g]],
+          res_cov = sigma_hat[[g]]
+        )
+        h_g <- lav_mvreg_mi_logl_hessian_samp(
+          yp = lavsamplestats@missing[[g]],
+          res_int = mu_hat[[g]], res_slopes = pi_hat[[g]],
+          res_cov = sigma_hat[[g]], res_cov_inv = attr(sigma_hat[[g]], "inv")
+        )
+        info_group[[g]] <- (-1 / lavsamplestats@ntotal *
+          crossprod(delta[[g]], h_g %*% delta[[g]]))
+      }
+      Reduce("+", info_group)
+    }, silent = TRUE)
+    if (inherits(hessian_1, "try-error") || !all(is.finite(hessian_1)) ||
+      !all(is.finite(unlist(post)))) {
+      # fall back to the numerical approximation of the full hessian
+      hessian_1 <- NULL
+    } else {
+      omega_fixed <- list(post = post)
     }
   }
 
@@ -244,7 +288,25 @@ lav_model_hessian_mi_flag <- function(lavmodel = NULL,
     lav_model_info_mi_stream_flag(
       lavmodel = lavmodel, lavsamplestats = lavsamplestats, lavdata = lavdata
     ) &&
-    !lavmodel@composites &&
+    # correlation = TRUE: only in the Delta-augmented mode (free ~*~
+    # scaling parameters), where the gradient is crossprod(Delta, g)
+    (!lavmodel@correlation || lav_model_delta_free(lavmodel)) &&
+    !lav_model_rs_flag(lavmodel)
+}
+
+# the same, if conditional.x = TRUE (the gradient with missing values does
+# not depend on group_weight in this case)
+lav_model_hessian_mi_condx_flag <- function(lavmodel = NULL,
+                                            lavsamplestats = NULL,
+                                            lavdata = NULL) {
+  if (is.null(lavdata) || is.null(lavsamplestats)) {
+    return(FALSE)
+  }
+  lavmodel@estimator == "ML" &&
+    lavdata@nlevels == 1L &&
+    lavsamplestats@missing.flag &&
+    lavmodel@conditional.x &&
+    !lavmodel@group.w.free &&
     !lavmodel@correlation &&
     !lav_model_rs_flag(lavmodel)
 }

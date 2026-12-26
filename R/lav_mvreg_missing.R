@@ -416,9 +416,6 @@ lav_mvreg_mi_logl_hessian_samp <- function(yp = NULL,
                                            res_cov_inv = NULL) {
   # construct model-implied Beta
   beta_1 <- lav_mvreg_beta1(beta_1, res_int, res_slopes)
-  p_1 <- NCOL(beta_1)
-  nx1 <- NROW(beta_1) # 1 + nexo
-  pstar <- p_1 * (p_1 + 1) / 2
 
   # global inverse
   res_cov_inv <- lav_mvn_sigma_inv(
@@ -426,51 +423,13 @@ lav_mvreg_mi_logl_hessian_samp <- function(yp = NULL,
     sinv_method = sinv_method
   )
 
-  h11 <- matrix(0, nx1 * p_1, nx1 * p_1)
-  h21 <- matrix(0, pstar, nx1 * p_1)
-  h22 <- matrix(0, pstar, pstar)
-
-  for (p in seq_len(length(yp))) {
-    var_idx <- yp[[p]]$var.idx
-    pat_freq <- yp[[p]]$freq
-
-    # invert res.cov for this pattern
-    sigma_inv_1 <- lav_mvn_mi_pattern_inv(
-      sigma_inv = res_cov_inv, na_idx = which(!var_idx)
-    )
-
-    # zero-padded pattern inverse
-    s_inv <- matrix(0, p_1, p_1)
-    s_inv[var_idx, var_idx] <- sigma_inv_1
-
-    kern <- lav_mvreg_mi_pat_kernel(yp_1 = yp[[p]], beta_1 = beta_1)
-
-    # beta-beta block: vec(Beta) positions of the observed y variables
-    obs_idx <- which(var_idx)
-    idx_o <- as.vector(outer(seq_len(nx1), (obs_idx - 1L) * nx1, "+"))
-    h11[idx_o, idx_o] <- (h11[idx_o, idx_o]
-      + (sigma_inv_1 %x% yp[[p]]$WXX))
-
-    # sigma-beta block: zero-padded C.p (per-pattern beta kernel)
-    c_bar <- matrix(0, nx1, p_1)
-    c_bar[, var_idx] <- kern$c_p
-    h21 <- h21 + lav_mat_dup_pre(s_inv %x% (s_inv %*% t(c_bar)))
-
-    # sigma-sigma block
-    aaa <- (sigma_inv_1 %*%
-      (2 * (kern$w_tilde / pat_freq) -
-        res_cov[var_idx, var_idx, drop = FALSE]) %*%
-      sigma_inv_1)
-    tmp22 <- matrix(0, p_1, p_1)
-    tmp22[var_idx, var_idx] <- aaa
-    h22 <- h22 + pat_freq * lav_mvn_kron_dup_half(s_inv, tmp22)
-  }
-
-  h12 <- t(h21)
+  out <- lav_mvreg_mi_info_sum(
+    yp = yp, beta_1 = beta_1, res_cov = res_cov, res_cov_inv = res_cov_inv
+  )
 
   -1 * rbind(
-    cbind(h11, h12),
-    cbind(h21, h22)
+    cbind(out$i11, t(out$i21)),
+    cbind(out$i21, out$i22)
   )
 }
 
@@ -504,10 +463,6 @@ lav_mvreg_mi_info_expected <- function(yp = NULL,
                                        res_cov = NULL,
                                        res_cov_inv = NULL,
                                        sinv_method = "eigen") {
-  p_1 <- NCOL(res_cov)
-  nx1 <- NROW(yp[[1]]$WXX) # 1 + nexo
-  pstar <- p_1 * (p_1 + 1) / 2
-
   # global inverse
   res_cov_inv <- lav_mvn_sigma_inv(
     sigma_1 = res_cov, sigma_inv = res_cov_inv,
@@ -517,31 +472,118 @@ lav_mvreg_mi_info_expected <- function(yp = NULL,
   # N
   n <- sum(sapply(yp, "[[", "freq")) # implicitly: removed empty cases!
 
+  out <- lav_mvreg_mi_info_sum(
+    yp = yp, beta_1 = NULL, res_cov = res_cov, res_cov_inv = res_cov_inv
+  )
+
+  lav_mat_bdiag(out$i11, out$i22) / n
+}
+
+# the blocks of the (expected or observed) information for Beta and
+# vech(res.cov), summed over the missing patterns (not divided by N):
+#
+#   i11 = sum_p (S_p %x% WXX_p)
+#   i21 = sum_p D' (S_p %x% (S_p C_p'))
+#   i22 = sum_p f_p 0.5 D' (S_p %x% T_p) D
+#
+# where S_p is the (zero-padded) inverse of the observed part of res.cov,
+# C_p is the (zero-padded) beta kernel of the pattern, and T_p =
+# S_p (2 W_p - res.cov) S_p, with W_p the residual cross-product matrix of
+# the pattern, divided by f_p (see lav_mvreg_mi_pat_kernel()); if beta_1 is
+# NULL, i21 = 0 and T_p = S_p (the expected information)
+#
+# as in lav_mvn_mi_info_sum(), the kronecker products of i21 and i22 are
+# not formed per pattern: the elements of sum_p (S_p %x% T_p) are the
+# elements of crossprod(SS, TT), where the rows of SS and TT are vec(S_p)
+# and vec(T_p); the duplication matrix is applied only once
+lav_mvreg_mi_info_sum <- function(yp = NULL,
+                                  beta_1 = NULL,
+                                  res_cov = NULL,
+                                  res_cov_inv = NULL,
+                                  max_elements = 2e7) {
+  p_1 <- NCOL(res_cov)
+  nx1 <- NROW(yp[[1]]$WXX) # 1 + nexo
+  p2 <- p_1 * p_1
+  npat <- length(yp)
+  observed <- !is.null(beta_1)
+
   i11 <- matrix(0, nx1 * p_1, nx1 * p_1)
-  i22 <- matrix(0, pstar, pstar)
+  k21 <- matrix(0, p2, nx1 * p_1)
+  k22 <- matrix(0, p2, p2)
 
-  for (p in seq_len(length(yp))) {
-    var_idx <- yp[[p]]$var.idx
-    pat_freq <- yp[[p]]$freq
+  # chunks of patterns (to limit the memory that is needed)
+  chunk <- max(1L, as.integer(max_elements %/% p2))
+  for (start in seq.int(1L, npat, by = chunk)) {
+    idx <- start:min(npat, start + chunk - 1L)
+    ss <- matrix(0, length(idx), p2)
+    tt <- matrix(0, length(idx), p2)
+    if (observed) {
+      mm <- matrix(0, length(idx), p_1 * nx1)
+    }
+    for (i in seq_along(idx)) {
+      this <- yp[[idx[i]]]
+      var_idx <- this$var.idx
+      pat_freq <- this$freq
 
-    # invert res.cov for this pattern
-    sigma_inv_1 <- lav_mvn_mi_pattern_inv(
-      sigma_inv = res_cov_inv, na_idx = which(!var_idx)
+      # invert res.cov for this pattern
+      sigma_inv_1 <- lav_mvn_mi_pattern_inv(
+        sigma_inv = res_cov_inv, na_idx = which(!var_idx)
+      )
+
+      # zero-padded pattern inverse
+      s_inv <- matrix(0, p_1, p_1)
+      s_inv[var_idx, var_idx] <- sigma_inv_1
+      ss[i, ] <- s_inv
+
+      # beta-beta block: vec(Beta) positions of the observed y variables
+      obs_idx <- which(var_idx)
+      idx_o <- as.vector(outer(seq_len(nx1), (obs_idx - 1L) * nx1, "+"))
+      i11[idx_o, idx_o] <- i11[idx_o, idx_o] + (sigma_inv_1 %x% this$WXX)
+
+      if (observed) {
+        kern <- lav_mvreg_mi_pat_kernel(yp_1 = this, beta_1 = beta_1)
+
+        # sigma-beta block: S_p C_p' (p_1 x nx1, zero-padded)
+        m_p <- matrix(0, p_1, nx1)
+        m_p[var_idx, ] <- sigma_inv_1 %*% t(kern$c_p)
+        mm[i, ] <- m_p
+
+        # sigma-sigma block
+        t_inv <- matrix(0, p_1, p_1)
+        t_inv[var_idx, var_idx] <- sigma_inv_1 %*%
+          (2 * (kern$w_tilde / pat_freq) -
+            res_cov[var_idx, var_idx, drop = FALSE]) %*%
+          sigma_inv_1
+        tt[i, ] <- pat_freq * t_inv
+      } else {
+        tt[i, ] <- pat_freq * s_inv
+      }
+    }
+    if (observed) {
+      # (S %x% M)[(i,k), (j,l)] = S_ij M_kl
+      k21 <- k21 + matrix(
+        aperm(
+          array(crossprod(ss, mm), c(p_1, p_1, p_1, nx1)),
+          c(3L, 1L, 4L, 2L)
+        ),
+        p2, nx1 * p_1
+      )
+    }
+    # (S %x% T)[(i,k), (j,l)] = S_ij T_kl
+    k22 <- k22 + matrix(
+      aperm(
+        array(crossprod(ss, tt), c(p_1, p_1, p_1, p_1)),
+        c(3L, 1L, 4L, 2L)
+      ),
+      p2, p2
     )
-
-    # beta block
-    obs_idx <- which(var_idx)
-    idx_o <- as.vector(outer(seq_len(nx1), (obs_idx - 1L) * nx1, "+"))
-    i11[idx_o, idx_o] <- (i11[idx_o, idx_o]
-      + (sigma_inv_1 %x% yp[[p]]$WXX))
-
-    # sigma block
-    s_inv <- matrix(0, p_1, p_1)
-    s_inv[var_idx, var_idx] <- sigma_inv_1
-    i22 <- i22 + pat_freq * lav_mvn_kron_dup_half(s_inv)
   }
 
-  lav_mat_bdiag(i11, i22) / n
+  list(
+    i11 = i11,
+    i21 = lav_mat_dup_pre(k21),
+    i22 = 0.5 * lav_mat_dup_pre_post(k22)
+  )
 }
 
 # 5b: unit observed information Beta and vech(res.cov) from the extended
