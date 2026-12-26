@@ -807,6 +807,10 @@ lav_fit <- function(object, fit_measures = "all",
     }
   }
 
+  # missing = "ml": the robust CFI/TLI, RMSEA and GFI share the same
+  # (expensive) ingredients; they are computed once, and stored here
+  fiml_cache <- new.env(parent = emptyenv())
+
   # BASELINE FAMILY
   if (any(fit_cfi %in% fit_measures)) {
 
@@ -828,7 +832,8 @@ lav_fit <- function(object, fit_measures = "all",
         standard_test = standard_test,
         scaled_test = scaled_test,
         robust = fm_args$robust,
-        cat_nonpd = fm_args$cat_nonpd
+        cat_nonpd = fm_args$cat_nonpd,
+        fiml_cache = fiml_cache
       )
     )
   }
@@ -890,7 +895,8 @@ lav_fit <- function(object, fit_measures = "all",
         robust = fm_args$robust,
         cat_nonpd = fm_args$cat_nonpd,
         n_override = rmsea_n,
-        h1_model = h1_model
+        h1_model = h1_model,
+        fiml_cache = fiml_cache
       )
     )
   }
@@ -932,7 +938,8 @@ lav_fit <- function(object, fit_measures = "all",
         ci_level = gfi_ci_level,
         robust = fm_args$robust,
         cat_nonpd = fm_args$cat_nonpd,
-        h1_model = h1_model
+        h1_model = h1_model,
+        fiml_cache = fiml_cache
       )
     )
     # return the value under the old (requested) name

@@ -1063,8 +1063,9 @@ lav_residuals <- function(object, type = "raw", h1 = TRUE,
   # SEs. We compute it (at most) once here and pass it down to avoid computing
   # it twice (see issue #291).
   #
-  # the ACOV of the residuals themselves (acov_res) is only computed here if
-  # it is part of the output (acov = TRUE); it is then also passed down
+  # the ACOV of the residuals themselves (acov_res) is computed here if it is
+  # part of the output (acov = TRUE), or if it is needed more than once; it
+  # is then passed down
   acov_obs <- NULL
   acov_res <- NULL
   if (se || zstat) {
@@ -1078,7 +1079,9 @@ lav_residuals <- function(object, type = "raw", h1 = TRUE,
     acov_type <- type
     acov_z_type <- "standardized"
   }
-  if (acov) {
+  # (also if the standard errors and the summary need the same matrix: it is
+  # then computed only once, see issue #672)
+  if (acov || ((se || zstat) && summary)) {
     acov_obs <- lav_residuals_acov_obs(object, h1_acov = h1_acov)
     acov_res <- lav_residuals_acov(object,
       type = acov_type, z_type = acov_z_type,
@@ -1185,12 +1188,26 @@ lav_residuals <- function(object, type = "raw", h1 = TRUE,
     if (type %in% c("normalized", "standardized", "standardized.mplus")) {
       summary_type <- "raw"
     }
+    # the same holds for the ACOV of the residuals, if it was computed above
+    # (for the same type of residuals, with h1_acov = "unstructured")
+    summary_acov_res <- NULL
+    if (!is.null(acov_res) && identical(h1_acov, "unstructured") &&
+        acov_z_type == "standardized") {
+      summary_acov_res <- acov_res
+      # all the other types are (functions of) the raw residuals
+      attr(summary_acov_res, "type") <-
+        if (acov_type %in% c("cor.bentler", "cor.bollen")) {
+          acov_type
+        } else {
+          "raw"
+        }
+    }
     args <- c(
       list(
         object = object, type = summary_type, h1_acov = h1_acov,
         add_class = add_class,
         summary_blocks_combined = summary_blocks_combined,
-        acov_obs = summary_acov_obs
+        acov_obs = summary_acov_obs, acov_res = summary_acov_res
       ),
       summary_options_1
     )
@@ -2181,7 +2198,8 @@ lav_residuals_summary <- function(object, type = c("rmr", "srmr", "crmr"),
                                   unbiased_test_val = 0.05,
                                   unbiased_pvalue = FALSE,
                                   summary_blocks_combined = FALSE,
-                                  add_class = FALSE, acov_obs = NULL) {
+                                  add_class = FALSE, acov_obs = NULL,
+                                  acov_res = NULL) {
   # imply flags
   if (pvalue) {
     zstat <- TRUE
@@ -2215,31 +2233,34 @@ lav_residuals_summary <- function(object, type = c("rmr", "srmr", "crmr"),
 
   # residual point estimates (and, if needed, their ACOV) per requested type;
   # acov_obs is reused across types to avoid recomputing it (issue #291)
+  # acov_res (optional): the ACOV of the residuals as computed by the caller
+  # (z_type = "standardized", h1_acov = "unstructured"), for the type of
+  # residuals in its attribute "type"; reused for that type (issue #672)
+  get_acov <- function(acov_type) {
+    if (!is.null(acov_res) && identical(attr(acov_res, "type"), acov_type)) {
+      return(acov_res)
+    }
+    lav_residuals_acov(
+      object = object, type = acov_type, z_type = "standardized",
+      h1_acov = "unstructured", acov_obs = acov_obs
+    )
+  }
   if ("rmr" %in% type) {
     rmr_list <- lav_residuals(object = object, type = "raw")
     if (se || unbiased) {
-      rmr_list_se <- lav_residuals_acov(
-        object = object, type = "raw", z_type = "standardized",
-        h1_acov = "unstructured", acov_obs = acov_obs
-      )
+      rmr_list_se <- get_acov("raw")
     }
   }
   if ("srmr" %in% type) {
     srmr_list <- lav_residuals(object = object, type = "cor.bentler")
     if (se || unbiased) {
-      srmr_list_se <- lav_residuals_acov(
-        object = object, type = "cor.bentler", z_type = "standardized",
-        h1_acov = "unstructured", acov_obs = acov_obs
-      )
+      srmr_list_se <- get_acov("cor.bentler")
     }
   }
   if ("crmr" %in% type) {
     crmr_list <- lav_residuals(object = object, type = "cor.bollen")
     if (se || unbiased) {
-      crmr_list_se <- lav_residuals_acov(
-        object = object, type = "cor.bollen", z_type = "standardized",
-        h1_acov = "unstructured", acov_obs = acov_obs
-      )
+      crmr_list_se <- get_acov("cor.bollen")
     }
   }
 

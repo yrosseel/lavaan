@@ -221,7 +221,8 @@ lav_fit_rmsea_lavobject <- function(lavobject = NULL, fit_measures = "rmsea",
                                     robust = TRUE,
                                     cat_nonpd = "na",
                                     n_override = NULL,
-                                    h1_model = NULL) {
+                                    h1_model = NULL,
+                                    fiml_cache = NULL) {
   # check lavobject
   stopifnot(inherits(lavobject, "lavaan"))
 
@@ -285,7 +286,8 @@ lav_fit_rmsea_lavobject <- function(lavobject = NULL, fit_measures = "rmsea",
       lav_fit_fiml_corrected(lavobject,
         baseline_model = NULL,
         version = version,
-        h1_model = h1_model
+        h1_model = h1_model,
+        baseline = FALSE, cache = fiml_cache
       ),
       silent = TRUE
     )
