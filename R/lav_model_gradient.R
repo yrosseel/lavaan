@@ -588,6 +588,11 @@ lav_model_grad <- function(lavmodel = NULL,
             res_cov = sigma_hat[[g]]
           )
         }
+        # the first row of Delta is the group weight (its element of the
+        # gradient is set below)
+        if (group_w_free) {
+          post <- c(0, post)
+        }
 
         # the objective is sum_g (nobs_g/ntotal) * 0.5 * (-2*logl_g/nobs_g
         # - h1_g), so dF/dtheta = -(1/ntotal) * sum_g dlogl_g/dtheta;
@@ -667,6 +672,11 @@ lav_model_grad <- function(lavmodel = NULL,
 
       # POST <- c(POST.beta, POST.sigma1 + POST.sigma2)
       post <- c(post_beta, post_sigma)
+      # the first row of Delta is the group weight (its element of the
+      # gradient is set below)
+      if (group_w_free) {
+        post <- c(0, post)
+      }
 
       group_dx <- as.numeric(-1 * crossprod(delta[[g]], post))
 
@@ -917,7 +927,12 @@ lav_model_grad <- function(lavmodel = NULL,
 
     # fill in in dx
     gw_mat_idx <- which(names(lavmodel@GLIST) == "gw")
-    gw_x_idx <- unlist(lavmodel@x.free.idx[gw_mat_idx])
+    if (lavmodel@ceq.simple.only && !ceq_simple) {
+      # the gradient is not packed: use the 'unco' positions
+      gw_x_idx <- unlist(lavmodel@x.unco.idx[gw_mat_idx])
+    } else {
+      gw_x_idx <- unlist(lavmodel@x.free.idx[gw_mat_idx])
+    }
     dx[gw_x_idx] <- dx_gw
   }
 

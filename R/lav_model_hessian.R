@@ -110,11 +110,21 @@ lav_model_hessian <- function(lavmodel = NULL,
     ), silent = TRUE)
     lavoptions2 <- lavoptions
     lavoptions2$h1.information <- "structured"
+    delta <- lav_model_delta(lavmodel = lavmodel, ceq_simple = ceq_simple)
+    if (lavmodel@group.w.free) {
+      # the first row of Delta (per group) is the group weight: remove it;
+      # the gradient of the group weight parameters does not depend on the
+      # data or on the other parameters (and the other elements of the
+      # gradient do not depend on the group weights), so that the first
+      # term has zero rows/columns for these parameters; their (diagonal)
+      # contribution is part of the second term
+      delta <- lapply(delta, function(x) x[-1L, , drop = FALSE])
+    }
     hessian_1 <- try(lav_model_info_mi_stream(
       type = "observed",
       lavmodel = lavmodel, lavsamplestats = lavsamplestats,
       lavdata = lavdata, lavoptions = lavoptions2,
-      delta = lav_model_delta(lavmodel = lavmodel, ceq_simple = ceq_simple),
+      delta = delta,
       zero_x = FALSE
     ), silent = TRUE)
     if (inherits(omega, "try-error") || inherits(hessian_1, "try-error") ||
@@ -141,6 +151,10 @@ lav_model_hessian <- function(lavmodel = NULL,
       mu_hat <- lav_model_mu(lavmodel = lavmodel)
       pi_hat <- lav_model_pi(lavmodel = lavmodel)
       delta <- lav_model_delta(lavmodel = lavmodel, ceq_simple = ceq_simple)
+      if (lavmodel@group.w.free) {
+        # remove the row of the group weight (see above)
+        delta <- lapply(delta, function(x) x[-1L, , drop = FALSE])
+      }
       post <- vector("list", length = lavmodel@nblocks)
       info_group <- vector("list", length = lavmodel@nblocks)
       for (g in seq_len(lavmodel@nblocks)) {
@@ -284,10 +298,14 @@ lav_model_hessian_mi_flag <- function(lavmodel = NULL,
   }
   # with missing values, the patterns are already weighted by nobs/ntotal
   # (see lav_model_omega()), and the callers use group_weight = FALSE
+  # (group.w.free = TRUE is fine here, unlike in
+  # lav_model_info_mi_stream_flag(): see lav_model_hessian())
   !group_weight &&
-    lav_model_info_mi_stream_flag(
-      lavmodel = lavmodel, lavsamplestats = lavsamplestats, lavdata = lavdata
-    ) &&
+    lavmodel@estimator == "ML" &&
+    lavdata@nlevels == 1L &&
+    lavsamplestats@missing.flag &&
+    lavmodel@meanstructure &&
+    !lavmodel@conditional.x &&
     # correlation = TRUE: only in the Delta-augmented mode (free ~*~
     # scaling parameters), where the gradient is crossprod(Delta, g)
     (!lavmodel@correlation || lav_model_delta_free(lavmodel)) &&
@@ -306,7 +324,6 @@ lav_model_hessian_mi_condx_flag <- function(lavmodel = NULL,
     lavdata@nlevels == 1L &&
     lavsamplestats@missing.flag &&
     lavmodel@conditional.x &&
-    !lavmodel@group.w.free &&
     !lavmodel@correlation &&
     !lav_model_rs_flag(lavmodel)
 }
