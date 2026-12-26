@@ -449,6 +449,20 @@ lav_fit <- function(object, fit_measures = "all",
     scaled_test <- lav_test_rename(scaled_test, check = TRUE)[1] # only 1
   }
 
+  # categorical data: only the ADF version of Browne's residual test is
+  # available
+  if (object@Model@categorical && !standard_test %in% test_names) {
+    if (standard_test == "browne.residual.nt") {
+      lav_msg_warn(gettext("normal theory version of Browne's residual test
+        not available in the categorical setting; switching to ADF."))
+      standard_test <- "browne.residual.adf"
+    } else if (standard_test %in% c("browne.residual.nt.model",
+                                    "browne.residual.adf.model")) {
+      lav_msg_stop(gettext("the model-based version of Browne's residual
+        test is not available in the categorical setting."))
+    }
+  }
+
   # which test statistic do we need?
   rerun_lavtest_flag <- FALSE
   if (!standard_test %in% test_names) {
@@ -462,9 +476,12 @@ lav_fit <- function(object, fit_measures = "all",
   # do we have a scaled test statistic? if so, which one?
   scaled_test_names <- lav_test_scaled_names
   scaled_flag <- FALSE
+  # (also if a scaled test is requested explicitly (fm_args), but the
+  # object has no scaled test statistic at all: it is then computed below)
   if (!fmg_standard_test &&
       scaled_test != "none" &&
-      any(test_names %in% scaled_test_names)) {
+      (any(test_names %in% scaled_test_names) ||
+       scaled_test %in% scaled_test_names)) {
     scaled_flag <- TRUE
     # note: object@Options$scaled.test holds the *base* statistic that was
     # scaled (eg "browne.residual.nt.model"), not the name of a scaled
@@ -480,19 +497,43 @@ lav_fit <- function(object, fit_measures = "all",
   if (rerun_lavtest_flag) {
     this_test <- standard_test
     if (scaled_flag) {
-      this_test <- unique(this_test, scaled_test)
+      this_test <- unique(c(this_test, scaled_test))
     }
     lavtest_scaled_test <- standard_test
     if (fmg_standard_test) {
       lavtest_scaled_test <- scaled_test
     }
-    test <- lavTest(object,
-                    test = this_test, scaled_test = lavtest_scaled_test,
-                    drop_list_single = FALSE
-    )
+    test <- try(lavTest(object,
+                        test = this_test, scaled_test = lavtest_scaled_test,
+                        drop_list_single = FALSE
+    ), silent = TRUE)
+    # the scaled test statistic can not be computed for this model (for
+    # example, yuan.bentler for (D)WLS): no scaled/robust fit measures
+    if (inherits(test, "try-error") && scaled_flag) {
+      lav_msg_warn(gettextf(
+        "the scaled test statistic %s could not be computed for this model;
+         the scaled and robust fit measures are not available.",
+        dQuote(scaled_test)))
+      scaled_flag <- FALSE
+      scaled_test <- "none"
+      this_test <- standard_test
+      lavtest_scaled_test <- "standard"
+      test <- try(lavTest(object, test = this_test,
+                          drop_list_single = FALSE), silent = TRUE)
+    }
+    if (inherits(test, "try-error")) {
+      lav_msg_stop(gettextf(
+        "the test statistic %1$s could not be computed for this model: %2$s",
+        dQuote(standard_test), conditionMessage(attr(test, "condition"))))
+    }
     # replace in object, if we pass it to lav_fit_* functions
     object@test <- test
     test_names <- unname(sapply(test, "[[", "test"))
+    if (!standard_test %in% test_names) {
+      lav_msg_stop(gettextf(
+        "the test statistic %s is not available for this model.",
+        dQuote(standard_test)))
+    }
   }
 
 
@@ -817,6 +858,9 @@ lav_fit <- function(object, fit_measures = "all",
     # rerun baseline?
     if (rerun_lavtest_flag) {
       object@Options$test <- this_test
+      # the scaled test (if any) should scale the same statistic as for the
+      # user model (see lavTest() above)
+      object@Options$scaled.test <- lavtest_scaled_test
       fit_indep <- try(lav_object_independence(object), silent = TRUE)
       # override object
       object@baseline$test <- fit_indep@test
