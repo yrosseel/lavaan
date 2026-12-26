@@ -2446,19 +2446,49 @@ lav_samp_from_moments <- function(sample_cov = NULL,
     # this failed with a cryptic error. (The browne.residual.nt test
     # does not read this slot: it uses the fast kernel, or recomputes
     # at test time.)
+    # correlation structure: the normal-theory Gamma of the sample
+    # correlations (delta method)
     if (!nacov_user && is.null(nacov[[g]]) &&
-      !categorical && !correlation &&
+      !categorical &&
       estimator %in% c("WLS", "DWLS", "ULS", "DLS") &&
       "robust.sem.nt" %in% lavoptions$se) {
-      nacov[[g]] <- lav_samp_gamma_nt(
-        m_cov          = cov[[g]],
-        m_mean         = mean[[g]],
-        x_idx          = x_idx[[g]],
-        fixed_x        = fixed_x,
-        conditional_x  = conditional_x,
-        meanstructure  = meanstructure,
-        slopestructure = conditional_x
-      )
+      if (correlation) {
+        cor_names <- if (conditional_x && !is.null(joint_names_g)) {
+          # joint [y, x] metric
+          joint_names_g
+        } else {
+          ov_names[[g]]
+        }
+        if (conditional_x && is.null(cov[[g]])) {
+          lav_msg_stop(gettext("se = \"robust.sem.nt\" is not available
+            for a correlation structure if conditional_x = TRUE and only
+            the residual (y | x) sample statistics are provided; provide
+            the joint sample statistics, or the NACOV= argument."))
+        }
+        nacov[[g]] <- lav_samp_partial_cor_gamma_nt(
+          m_cov         = cov[[g]],
+          cor_idx       = if (length(correlation_ov) > 0L) {
+            which(cor_names %in% correlation_ov)
+          } else {
+            seq_along(cor_names)
+          },
+          meanstructure = meanstructure,
+          fixed_x       = fixed_x,
+          x_idx         = x_idx[[g]],
+          conditional_x = conditional_x,
+          m_mean        = mean[[g]]
+        )
+      } else {
+        nacov[[g]] <- lav_samp_gamma_nt(
+          m_cov          = cov[[g]],
+          m_mean         = mean[[g]],
+          x_idx          = x_idx[[g]],
+          fixed_x        = fixed_x,
+          conditional_x  = conditional_x,
+          meanstructure  = meanstructure,
+          slopestructure = conditional_x
+        )
+      }
       # group.w.free: add the group-weight element (weight 1), as for
       # the Gamma in lav_samp_from_data
       if (group_w_free) {

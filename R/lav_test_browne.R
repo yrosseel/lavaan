@@ -128,10 +128,17 @@ lav_test_browne <- function(lavobject = NULL,
   # complete-data NT Gamma; under missing = "ml" the correct Gamma is the
   # inverted missing-data information (as computed by lav_object_gamma),
   # and ignoring the information loss badly inflates the statistic
+  # note: not for a correlation structure on the least-squares route
+  # (where the sample statistics are the correlations; not the ML route,
+  # which runs in the covariance metric): the residuals are those of the
+  # correlations, and Gamma is the normal-theory covariance matrix of the
+  # sample correlations (delta method, see lav_object_gamma)
+  cor_ls_flag <- lavmodel@correlation && !isTRUE(lavoptions$.correlation.ml)
   fixed_x_flag <- length(unlist(lavsamplestats@x.idx)) > 0L
   fast_flag <- FALSE
   if (!adf && !lineq_flag && !lavmodel@conditional.x &&
       !lavmodel@group.w.free && !fixed_x_flag &&
+      !cor_ls_flag &&
       lavdata@missing == "listwise") {
     fast_flag <- TRUE
     if (model_based) {
@@ -268,7 +275,13 @@ lav_test_browne <- function(lavobject = NULL,
         # inversion in the orthogonal-complement space
         stat_g <- as.numeric(NA)
         gamma_chol <- tryCatch(chol(gamma_g), error = function(e) NULL)
-        if (!is.null(gamma_chol)) {
+        if (!is.null(gamma_chol) && ncol(delta_g) == 0L) {
+          # no free parameters (for example the baseline model of a
+          # correlation structure): nothing to project out
+          gi_res <- backsolve(gamma_chol,
+                              forwardsolve(t(gamma_chol), res))
+          stat_g <- drop(crossprod(res, gi_res))
+        } else if (!is.null(gamma_chol)) {
           gi_res <- backsolve(gamma_chol,
                               forwardsolve(t(gamma_chol), res))
           gi_delta <- backsolve(gamma_chol,

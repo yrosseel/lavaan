@@ -221,7 +221,8 @@ efa <- function(data = NULL,
   # WLS, DWLS, DLS, ...), the matrix is analyzed as a covariance matrix
   # (correlation = FALSE): a correlation structure would change the results
   # (GLS: another estimator, only asymptotically equivalent; ULS/DWLS:
-  # Browne's residual test statistic is not available) (github issue #675);
+  # Browne's residual test statistic is the one of the correlations, with
+  # another value) (github issue #675);
   # an explicit correlation = argument is left alone
   if (is.null(dotdotdot$correlation) && is.null(dotdotdot$ordered) &&
     is.null(dotdotdot$sample.th) && is.null(dotdotdot$sample_th)) {

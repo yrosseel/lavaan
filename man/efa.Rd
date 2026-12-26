@@ -37,9 +37,9 @@ efa(data = NULL, nfactors = 1L, sample_cov = NULL, sample_nobs = NULL,
     (\code{correlation = FALSE}), because a correlation structure would
     change the results: for GLS, it is a different estimator (only
     asymptotically equivalent), with different loadings and fit measures
-    in finite samples; for ULS and DWLS, the loadings are the same, but
-    the default test statistic (Browne's residual-based test) is not
-    available. Set \code{correlation = TRUE} or \code{correlation = FALSE}
+    in finite samples; for ULS, the loadings are the same, but the
+    default test statistic (Browne's residual-based test) is then based
+    on the correlations, and has a different value. Set \code{correlation = TRUE} or \code{correlation = FALSE}
     explicitly to overrule this.}
 \item{sample_nobs}{Number of observations if the full data frame is missing
     and only the sample variance-covariance matrix is given.}

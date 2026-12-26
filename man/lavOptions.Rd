@@ -1108,6 +1108,12 @@ Estimation options:
       If \code{"robust"}, either \code{"robust.sem"} or
       \code{"robust.huber.white"} is used depending on the estimator,
       the mimic option, and whether the data are complete or not.
+      If \code{"robust.sem.nt"} (the default for \code{estimator =
+      "ULS"} and \code{"DWLS"} with continuous data), the sandwich is
+      based on the normal-theory covariance matrix of the sample
+      statistics; as this matrix only depends on the sample moments, these
+      standard errors are also available if only \code{sample_cov} is
+      provided (for \code{"ULS"}; also for a correlation structure).
       For the non-iterative estimators with delta-method standard errors
       over the sample moments (\code{"MGM"}, \code{"JS"}/\code{"JSA"}),
       \code{"robust"} selects the ADF (distribution-free) moment
@@ -1143,7 +1149,14 @@ Estimation options:
       data, the NT model-based version is available since 0.7-4 (also
       with \code{conditional_x = TRUE}); in a few other settings where no
       suitable Gamma matrix is available, only the standard statistic is
-      computed. See also the
+      computed. For \code{estimator = "ULS"} and \code{"DWLS"} with
+      continuous data, the default is \code{c("standard",
+      "browne.residual.nt")} (or \code{"browne.residual.adf"} if
+      \code{se = "robust.sem"}); since 0.7-5, this is also the default
+      for a correlation structure (\code{correlation = TRUE}), where the
+      residuals are those of the correlations, and Gamma is the
+      (normal-theory or ADF) covariance matrix of the sample
+      correlations. See also the
       \code{\link{lavTest}} function to extract (alternative)
       test statistics from a fitted lavaan object. FMG test names such as
       \code{"peba4"}, \code{"pols3"}, \code{"pall"}, and \code{"all"} can be

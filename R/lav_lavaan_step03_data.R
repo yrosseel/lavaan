@@ -130,8 +130,19 @@ lav_step03_data <- function(slot_data = NULL,
       (!is.null(slot_sample_stats) &&
        length(slot_sample_stats@NACOV) > 0L &&
        !any(vapply(slot_sample_stats@NACOV, is.null, logical(1L))))
+    # se = "robust.sem.nt" for the least-squares estimators (the default
+    # for continuous ULS): the normal-theory Gamma only needs the sample
+    # moments, and is computed in lav_samp_from_moments()
+    nt_moments_flag <- lavoptions$se == "robust.sem.nt" &&
+      !isTRUE(lavoptions$.categorical) &&
+      toupper(lavoptions$estimator) %in% c("WLS", "DWLS", "ULS", "DLS")
     if (any(lavoptions$se == c("robust.sem", "robust.sem.nt")) &&
-      !nacov_flag) {
+      !nacov_flag && !nt_moments_flag) {
+      if (lavoptions$se == "robust.sem.nt") {
+        lav_msg_stop(gettextf(
+          "se = %s requires full data or a user-provided NACOV= argument
+          for this estimator.", dQuote(lavoptions$se)))
+      }
       lav_msg_stop(gettextf(
         "se = %s requires full data or a user-provided NACOV= argument.",
         dQuote(lavoptions$se)))
