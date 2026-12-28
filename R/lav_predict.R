@@ -2237,15 +2237,10 @@ lav_predict_eta_ebm_ml <- function(lavobject = NULL, # for convenience
     }
 
     # newton: all unique cases at once. Cases without any observed data, and
-    # cases where Newton-Raphson did not converge, are left to solve_i(); so are
-    # all cases if residual covariances connect three or more ordered items
+    # cases where Newton-Raphson did not converge, are left to solve_i()
     todo_idx <- seq_along(rep_idx)
     batch_list <- vector("list", length(rep_idx))
-    newton_flag <- optim_method == "newton" &&
-      all(vapply(theta_blocks_g[[g]], function(b) {
-        length(b$o_idx) < 3L
-      }, logical(1L)))
-    if (newton_flag) {
+    if (optim_method == "newton") {
       y_u <- unname(data_obs[[g]][rep_idx, , drop = FALSE])
       x_u <- NULL
       if (!is.null(exo[[g]])) {

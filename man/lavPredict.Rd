@@ -172,8 +172,7 @@ the \code{"optim()"} function is used with the BFGS method. If
 \code{"newton"}, a Newton-Raphson algorithm with analytic derivatives is used
 for all the (unique) response patterns at once, which is usually much faster;
 if this algorithm does not converge for a response pattern, the BFGS method is
-used instead, with a warning. The BFGS method is also used for models where
-residual covariances connect three or more ordered indicators.
+used instead, with a warning.
 The choice of the algorithm is visible if
 \code{method = "ML"} and no finite ML estimate exists: for example, if all the
 (ordered) indicators of a latent variable with positive loadings are in the
