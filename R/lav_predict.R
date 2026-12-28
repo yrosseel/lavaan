@@ -1804,6 +1804,22 @@ lav_predict_eap_i <- function(f_obj = NULL, mode = NULL, scale_cov = NULL,
   list(eta = eta_mean, acov = acov)
 }
 
+# a PSOCK cluster on the local machine. The nodes must use the same version of
+# lavaan: also if it was loaded from a library that is not on the default
+# library path (the lib.loc= argument of library()), where the nodes would find
+# another version of lavaan, or none at all
+lav_predict_make_cluster <- function(ncpus = 2L) {
+  cl <- parallel::makePSOCKcluster(rep("localhost", ncpus))
+  lib <- .libPaths()
+  pkg <- getNamespaceInfo("lavaan", "path")
+  if (file.exists(file.path(pkg, "Meta", "package.rds"))) { # installed
+    lib <- unique(c(dirname(pkg), lib))
+  }
+  # by name: a function from this namespace would load lavaan in the nodes
+  parallel::clusterCall(cl, ".libPaths", lib)
+  cl
+}
+
 lav_predict_parallel_mode <- function(parallel = "no", ncpus = NULL,
                                       n_tasks = 1L) {
   # number of unique optimisations above which "auto" switches on forking
@@ -2298,7 +2314,22 @@ lav_predict_eta_ebm_ml <- function(lavobject = NULL, # for convenience
         num_idx = which(var_type == "numeric"), na_idx = which(is.na(y_u)),
         blocks = theta_blocks_g[[g]], cache = new.env(parent = emptyenv())
       )
-      nr <- lav_predict_batch_scores(dat,
+      # "auto": only if the computations are expensive (EAP scores, or
+      # simulated block probabilities)
+      batch_mode <- lav_predict_parallel_mode(parallel, ncpus, length(rep_idx))
+      if (parallel == "auto" && !eap &&
+            !any(vapply(theta_blocks_g[[g]], function(b) {
+              length(b$o_idx) > 2L
+            }, logical(1L)))) {
+        batch_mode <- "no"
+      }
+      if (batch_mode == "snow" && is.null(cl)) {
+        # also used for the remaining cases, and for the other groups
+        cl <- lav_predict_make_cluster(ncpus)
+        on.exit(parallel::stopCluster(cl), add = TRUE)
+      }
+      nr <- lav_predict_batch_parallel(dat,
+        run_mode = batch_mode, ncpus = ncpus, cl = cl,
         acov = se_flag, eap = eap, eap_args = eap_args
       )
       ok <- which(nr$done)

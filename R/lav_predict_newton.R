@@ -811,3 +811,42 @@ lav_predict_batch_scores <- function(dat = NULL, acov = FALSE, eap = FALSE,
   }
   out
 }
+
+# same, but the cases are divided over the processes: one chunk per process, so
+# that every process still handles many cases at once
+lav_predict_batch_parallel <- function(dat = NULL, run_mode = "no",
+                                       ncpus = 1L, cl = NULL, acov = FALSE,
+                                       eap = FALSE, eap_args = list()) {
+  if (run_mode == "no") {
+    return(lav_predict_batch_scores(dat,
+      acov = acov, eap = eap, eap_args = eap_args
+    ))
+  }
+  ncase <- nrow(dat$y)
+  nchunk <- min(ncase, if (run_mode == "snow") length(cl) else ncpus)
+  chunks <- split(seq_len(ncase), rep_len(seq_len(nchunk), ncase))
+  dat_list <- lapply(unname(chunks), function(idx) {
+    lav_predict_batch_subset(dat, idx)
+  })
+  if (run_mode == "snow") {
+    res <- parallel::parLapply(cl, dat_list, lav_predict_batch_scores,
+      acov = acov, eap = eap, eap_args = eap_args
+    )
+  } else {
+    res <- parallel::mclapply(dat_list, lav_predict_batch_scores,
+      acov = acov, eap = eap, eap_args = eap_args, mc.cores = nchunk
+    )
+  }
+
+  # back in the original order
+  row_idx <- order(unlist(chunks, use.names = FALSE))
+  out <- list(
+    eta = do.call(rbind, lapply(res, "[[", "eta"))[row_idx, , drop = FALSE],
+    done = unlist(lapply(res, "[[", "done"))[row_idx]
+  )
+  if (acov || eap) {
+    out$acov <- do.call(rbind, lapply(res, "[[", "acov"))[row_idx, ,
+      drop = FALSE]
+  }
+  out
+}

@@ -201,8 +201,12 @@ values is a useful score: use \code{method = "EBM"} or \code{"EAP"} instead.}
   Windows) and \code{"snow"} (a PSOCK cluster). The default, \code{"auto"},
   uses \code{"multicore"} automatically (on non-Windows platforms) when a
   large number of distinct optimizations is required, and runs serially
-  otherwise. Because the computation is deterministic, the results do not
-  depend on the value of this argument.}
+  otherwise. If \code{optim_method = "newton"}, the response patterns are
+  divided over the processes; this is mainly useful for EAP scores with
+  several latent variables, and for models where residual covariances connect
+  three or more ordered indicators (the other cases are usually fast enough,
+  and \code{"auto"} runs them serially). Because the computation is
+  deterministic, the results do not depend on the value of this argument.}
 \item{ncpus}{Integer. The number of processes to use in parallel computation.
   By default, this is 2 (following CRAN policy). You may set this to a higher
   value (for example, the number of available cores, minus two) if you wish to
