@@ -81,6 +81,26 @@ lav_predict_batch_obj <- function(eta = NULL, dat = NULL, deriv = FALSE) {
     w2[dat$na_idx] <- 0
   }
 
+  # blocks of items with residual covariances: the joint density of the block
+  # replaces the univariate densities of its items
+  extra <- vector("list", length(dat$units))
+  for (b in seq_along(dat$units)) {
+    unit <- dat$units[[b]]
+    v <- unit$block$idx
+    extra[[b]] <- lav_predict_batch_block(
+      block = unit$block,
+      y = dat$y[unit$rows, v, drop = FALSE],
+      yhat = yhat[unit$rows, v, drop = FALSE],
+      lower = dat$lower[unit$rows, v, drop = FALSE],
+      upper = dat$upper[unit$rows, v, drop = FALSE],
+      deriv = deriv
+    )
+    logp[unit$rows, v] <- 0
+    logp[unit$rows, v[1L]] <- extra[[b]]$logp
+    s1[unit$rows, v] <- extra[[b]]$s1
+    w2[unit$rows, v] <- 0
+  }
+
   dev <- eta - dat$mu
   dev_v <- dev %*% dat$v_inv
   out <- list(obj = 0.5 * rowSums(dev_v * dev) - rowSums(logp))
@@ -88,6 +108,13 @@ lav_predict_batch_obj <- function(eta = NULL, dat = NULL, deriv = FALSE) {
     out$grad <- dev_v - s1 %*% dat$lambda
     out$hess <- w2 %*% dat$lambda2 +
       rep(as.numeric(dat$v_inv), each = nrow(eta))
+    for (b in seq_along(dat$units)) {
+      unit <- dat$units[[b]]
+      lambda_b <- dat$lambda[unit$block$idx, , drop = FALSE]
+      # row (i, j) of w: lambda_i' lambda_j
+      out$hess[unit$rows, ] <- out$hess[unit$rows, , drop = FALSE] +
+        extra[[b]]$w %*% (lambda_b %x% lambda_b)
+    }
   }
   out
 }
@@ -98,7 +125,242 @@ lav_predict_batch_subset <- function(dat = NULL, idx = NULL) {
     dat[[nm]] <- dat[[nm]][idx, , drop = FALSE]
   }
   dat$na_idx <- which(is.na(dat$y))
+  dat$units <- lav_predict_batch_units(dat)
   dat
+}
+
+# the cases for which (the observed part of) each block of items with residual
+# covariances is needed: one unit per block, and per pattern of missing values
+# within the block. If fewer than two items are observed, the univariate
+# density is exact, and no unit is needed. The blocks are kept in the
+# environment dat$cache, to avoid setting them up more than once.
+lav_predict_batch_units <- function(dat = NULL) {
+  units <- list()
+  for (b in seq_along(dat$blocks)) {
+    block <- dat$blocks[[b]]
+    obs <- !is.na(dat$y[, block$idx, drop = FALSE])
+    key <- do.call(paste0, lapply(seq_len(ncol(obs)), function(j) +obs[, j]))
+    for (k in unique(key[rowSums(obs) > 1L])) {
+      rows <- which(key == k)
+      nm <- paste(b, k)
+      if (is.null(dat$cache[[nm]])) {
+        o <- obs[rows[1L], ]
+        dat$cache[[nm]] <- if (all(o)) {
+          block
+        } else {
+          lav_predict_theta_block_prep(
+            theta = block$theta[o, o, drop = FALSE],
+            idx = block$idx[o], ord = block$ord[o]
+          )
+        }
+      }
+      units <- c(units, list(list(rows = rows, block = dat$cache[[nm]])))
+    }
+  }
+  units
+}
+
+# log of the joint density of the items of a block (see
+# lav_predict_theta_block_logp()) for all cases at once, with its first
+# derivatives (s1: ncase x nitem) and minus its second derivatives
+# (w: ncase x nitem^2) with respect to the linear predictor; at most two of the
+# items are ordered
+lav_predict_batch_block <- function(block = NULL, y = NULL, yhat = NULL,
+                                    lower = NULL, upper = NULL,
+                                    deriv = FALSE) {
+  c_idx <- block$c_idx
+  o_idx <- block$o_idx
+  nitem <- length(block$idx)
+  n <- nrow(y)
+  logp <- numeric(n)
+  s1 <- matrix(0, n, nitem)
+  w <- matrix(0, n, nitem * nitem)
+  pos <- matrix(seq_len(nitem * nitem), nitem, nitem)
+
+  # numeric items: multivariate normal density
+  jac <- matrix(0, length(o_idx), nitem) # d m_o / d yhat
+  jac[, o_idx] <- diag(length(o_idx))
+  m_o <- yhat[, o_idx, drop = FALSE]
+  if (length(c_idx) > 0L) {
+    theta_cc_inv <- chol2inv(block$chol_cc)
+    res_c <- y[, c_idx, drop = FALSE] - yhat[, c_idx, drop = FALSE]
+    tmp <- res_c %*% theta_cc_inv
+    logp <- -0.5 * rowSums(tmp * res_c) - sum(log(diag(block$chol_cc))) -
+      0.5 * length(c_idx) * log(2 * pi)
+    s1[, c_idx] <- tmp
+    w[, pos[c_idx, c_idx]] <- rep(as.numeric(theta_cc_inv), each = n)
+    if (length(o_idx) > 0L) {
+      m_o <- m_o + tcrossprod(res_c, block$b_oc)
+      jac[, c_idx] <- -block$b_oc
+    }
+  }
+
+  # ordered items: probability of a rectangle
+  if (length(o_idx) > 0L) {
+    lo <- lower[, o_idx, drop = FALSE] - m_o
+    up <- upper[, o_idx, drop = FALSE] - m_o
+    rect <- if (length(o_idx) == 1L) {
+      lav_predict_batch_rect1(lo, up, sd = block$sd_oo, deriv = deriv)
+    } else {
+      lav_predict_batch_rect2(lo, up, sd = block$sd_oo, rho = block$rho,
+                              deriv = deriv)
+    }
+    logp <- logp + rect$logp
+    if (deriv) {
+      s1 <- s1 + rect$s1 %*% jac
+      w <- w + rect$w %*% (jac %x% jac)
+    }
+  }
+
+  list(logp = logp, s1 = s1, w = w)
+}
+
+# log P(lo < z < up), z ~ N(0, sd^2), and its derivatives with respect to the
+# mean (s1), and minus the second derivatives (w), if deriv = TRUE
+lav_predict_batch_rect1 <- function(lo = NULL, up = NULL, sd = 1,
+                                    deriv = FALSE) {
+  tmp <- lav_predict_batch_interval(lo / sd, up / sd, deriv = deriv)
+  out <- list(logp = as.numeric(tmp$logp))
+  if (deriv) {
+    out$s1 <- -tmp$d1 / sd
+    out$w <- tmp$w / (sd * sd)
+  }
+  out
+}
+
+# same, for two correlated variables
+lav_predict_batch_rect2 <- function(lo = NULL, up = NULL, sd = c(1, 1),
+                                    rho = 0, deriv = FALSE) {
+  n <- nrow(lo)
+  zl <- lo / rep(sd, each = n)
+  zu <- up / rep(sd, each = n)
+  # reflect the variables with two large bounds: more accurate probabilities
+  flip <- zl > 0
+  sgn <- 1 - 2 * flip
+  a <- ifelse(flip, -zu, zl)
+  b <- ifelse(flip, -zl, zu)
+  r <- rho * sgn[, 1L] * sgn[, 2L]
+  s <- sqrt(1 - rho * rho)
+  prob <- pbinorm(
+    upper_x = b[, 1L], upper_y = b[, 2L],
+    lower_x = a[, 1L], lower_y = a[, 2L], rho = r
+  )
+  # small probabilities: the difference of the four cdf values is not accurate;
+  # pbinorm() may also return NaN if rho < -0.925 and a bound is infinite
+  small <- which(is.na(prob) | prob < sqrt(.Machine$double.eps))
+  prob[small] <- 1
+  logp <- log(prob)
+  if (length(small) > 0L) {
+    logp[small] <- lav_predict_batch_rect2_tail(
+      a = a[small, , drop = FALSE], b = b[small, , drop = FALSE],
+      r = r[small], s = s
+    )
+  }
+
+  if (!deriv) {
+    return(list(logp = logp))
+  }
+
+  # everything relative to prob, and on the log scale
+  # d/dz of phi(z) * A(z), with A(z) the conditional probability
+  part <- function(z, a2, b2) {
+    fin <- is.finite(z)
+    z0 <- ifelse(fin, z, 0)
+    phi <- ifelse(fin, dnorm(z0, log = TRUE), -Inf) - logp
+    cb <- (b2 - r * z0) / s # conditional on the other variable
+    ca <- (a2 - r * z0) / s
+    g <- exp(phi + lav_predict_batch_interval(ca, cb)$logp)
+    list(
+      g = g,
+      h = -z0 * g - (r / s) *
+        (exp(phi + dnorm(cb, log = TRUE)) - exp(phi + dnorm(ca, log = TRUE)))
+    )
+  }
+  phi2 <- function(x, y) {
+    ok <- is.finite(x) & is.finite(y)
+    out <- numeric(n)
+    out[ok] <- exp(dnorm(x[ok], log = TRUE) - logp[ok] +
+                     dnorm((y[ok] - r[ok] * x[ok]) / s, log = TRUE)) / s
+    out
+  }
+  u1 <- part(b[, 1L], a[, 2L], b[, 2L])
+  l1 <- part(a[, 1L], a[, 2L], b[, 2L])
+  u2 <- part(b[, 2L], a[, 1L], b[, 1L])
+  l2 <- part(a[, 2L], a[, 1L], b[, 1L])
+  # derivatives of prob with respect to the (reflected) means
+  c1 <- sgn[, 1L] / sd[1L]
+  c2 <- sgn[, 2L] / sd[2L]
+  g1 <- -c1 * (u1$g - l1$g)
+  g2 <- -c2 * (u2$g - l2$g)
+  h11 <- c1 * c1 * (u1$h - l1$h)
+  h22 <- c2 * c2 * (u2$h - l2$h)
+  h12 <- c1 * c2 * (phi2(b[, 1L], b[, 2L]) - phi2(b[, 1L], a[, 2L]) -
+    phi2(a[, 1L], b[, 2L]) + phi2(a[, 1L], a[, 2L]))
+  w12 <- g1 * g2 - h12
+  list(
+    logp = logp,
+    s1 = cbind(g1, g2, deparse.level = 0),
+    w = cbind(g1 * g1 - h11, w12, w12, g2 * g2 - h22, deparse.level = 0)
+  )
+}
+
+# the log-probability of a rectangle (a, b), for two standard normal variables
+# with correlation r (s = sqrt(1 - r^2)), if this probability is small: the log
+# of the integral of phi(x) P(a2 < z2 < b2 | x) over x in (a1, b1). The log of
+# the integrand is concave: find the mode, and the points (on both sides) where
+# the integrand is negligible, by bisection, and use Gauss-Legendre quadrature
+# on both sides of the mode
+lav_predict_batch_rect2_tail <- function(a = NULL, b = NULL, r = 0, s = 1) {
+  n <- nrow(a)
+  cond <- function(x, deriv = FALSE) {
+    lav_predict_batch_interval(
+      (a[, 2L] - r * x) / s, (b[, 2L] - r * x) / s, deriv = deriv
+    )
+  }
+  log_f <- function(x) dnorm(x, log = TRUE) + cond(x)$logp
+
+  bounds <- abs(cbind(a, b))
+  bounds[is.infinite(bounds)] <- 0
+  large <- 10 + bounds[cbind(seq_len(n), max.col(bounds, "first"))]
+  x_lo <- lo <- pmax(a[, 1L], -large)
+  x_up <- up <- pmin(b[, 1L], large)
+  for (iter in seq_len(50L)) {
+    x <- (lo + up) / 2
+    increasing <- -x - (r / s) * cond(x, deriv = TRUE)$d1 > 0
+    lo <- ifelse(increasing, x, lo)
+    up <- ifelse(increasing, up, x)
+  }
+  mode <- (lo + up) / 2
+  f_mode <- log_f(mode)
+
+  gl <- lav_predict_gauss_legendre(40L)
+  total <- 0
+  for (side in c(-1, 1)) {
+    # the second derivative of log_f is at most -1: 9 is always sufficient
+    width <- pmin(if (side < 0) mode - x_lo else x_up - mode, 9)
+    lo <- numeric(n)
+    up <- width
+    for (iter in seq_len(30L)) {
+      x <- (lo + up) / 2
+      inside <- log_f(mode + side * x) > f_mode - 37
+      lo <- ifelse(inside, x, lo)
+      up <- ifelse(inside, up, x)
+    }
+    for (k in seq_along(gl$x)) {
+      total <- total +
+        gl$w[k] * up * exp(log_f(mode + side * up * gl$x[k]) - f_mode)
+    }
+  }
+  f_mode + log(total)
+}
+
+# nodes and weights for Gauss-Legendre quadrature on (0, 1)
+lav_predict_gauss_legendre <- function(n = 40L) {
+  i <- seq_len(n - 1L)
+  jacobi <- matrix(0, n, n)
+  jacobi[cbind(i, i + 1L)] <- jacobi[cbind(i + 1L, i)] <- i / sqrt(4 * i^2 - 1)
+  tmp <- eigen(jacobi, symmetric = TRUE)
+  list(x = (tmp$values + 1) / 2, w = tmp$vectors[1L, ]^2)
 }
 
 # cholesky factors L (A = L L') of ncase symmetric matrices, stored as rows
@@ -146,8 +408,8 @@ lav_predict_batch_solve <- function(l = NULL, b = NULL) {
 # objective of f_eta_i() in lav_predict_eta_ebm_ml(). Given eta, the linear
 # predictor is offset_i + Lambda eta_i, and the log-density of each item is
 # concave in the linear predictor; hence the objective is strictly convex, and
-# has a unique minimum. Only for conditionally independent items (no residual
-# covariances).
+# has a unique minimum. Blocks of items with residual covariances (see
+# lav_predict_theta_blocks()) are handled by lav_predict_batch_block().
 #
 # in dat: y, offset, lower, upper: ncase x nvar; mu: ncase x nfac;
 # v_inv: nfac x nfac; scale: the (model-implied) standard deviations of the
@@ -163,6 +425,8 @@ lav_predict_batch_newton <- function(dat = NULL, start = NULL, acov = FALSE,
                                      max_step = 5) {
   ncase <- nrow(dat$y)
   d <- ncol(dat$lambda)
+
+  dat$units <- lav_predict_batch_units(dat)
 
   eta <- start
   converged <- logical(ncase)

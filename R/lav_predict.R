@@ -2238,11 +2238,13 @@ lav_predict_eta_ebm_ml <- function(lavobject = NULL, # for convenience
 
     # newton: all unique cases at once. Cases without any observed data, and
     # cases where Newton-Raphson did not converge, are left to solve_i(); so are
-    # all cases if there are residual covariances
+    # all cases if residual covariances connect three or more ordered items
     todo_idx <- seq_along(rep_idx)
     batch_list <- vector("list", length(rep_idx))
     newton_flag <- optim_method == "newton" &&
-      length(theta_blocks_g[[g]]) == 0L
+      all(vapply(theta_blocks_g[[g]], function(b) {
+        length(b$o_idx) < 3L
+      }, logical(1L)))
     if (newton_flag) {
       y_u <- unname(data_obs[[g]][rep_idx, , drop = FALSE])
       x_u <- NULL
@@ -2298,7 +2300,8 @@ lav_predict_eta_ebm_ml <- function(lavobject = NULL, # for convenience
         v_inv = if (ml) diag(nfac) * 1e-05 else unname(vetax_inv[[g]]),
         scale = sqrt(var_eta),
         theta_sd = unname(theta_sd), ord_idx = ord_idx,
-        num_idx = which(var_type == "numeric"), na_idx = which(is.na(y_u))
+        num_idx = which(var_type == "numeric"), na_idx = which(is.na(y_u)),
+        blocks = theta_blocks_g[[g]], cache = new.env(parent = emptyenv())
       )
       nr <- lav_predict_batch_scores(dat,
         acov = se_flag, eap = eap, eap_args = eap_args
