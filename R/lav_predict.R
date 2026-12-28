@@ -1840,7 +1840,12 @@ lav_predict_eta_ebm_ml <- function(lavobject = NULL, # for convenience
                                    local_independence = FALSE) {
   optim_method <- tolower(optim_method)
 
-  stopifnot(optim_method %in% c("nlminb", "bfgs"))
+  optim_methods <- c("nlminb", "bfgs", "newton")
+  if (!isTRUE(optim_method %in% optim_methods)) {
+    lav_msg_stop(gettextf(
+      "%1$s argument must be one of %2$s.",
+      "optim_method=", lav_msg_view(optim_methods, log_sep = "or")))
+  }
 
   # EAP (posterior means by numerical integration): the posterior mode and
   # its Laplace covariance (computed below for every case) centre and scale
@@ -2167,7 +2172,7 @@ lav_predict_eta_ebm_ml <- function(lavobject = NULL, # for convenience
             control = list(rel.tol = 1e-8),
             y_i = y_i, x_i = x_i, mu_i = mu_i, dummy_y = dummy_y
           )
-        } else if (optim_method == "bfgs") {
+        } else { # "bfgs", or fallback for "newton"
           out <- optim(
             par = start_1, fn = f_eta_i,
             gr = NULL,
@@ -2231,25 +2236,131 @@ lav_predict_eta_ebm_ml <- function(lavobject = NULL, # for convenience
       list(eta = eta_i, se = se_i, acov = acov_i)
     }
 
+    # newton: all unique cases at once. Cases without any observed data, and
+    # cases where Newton-Raphson did not converge, are left to solve_i(); so are
+    # all cases if there are residual covariances, or if EAP scores are needed
+    todo_idx <- seq_along(rep_idx)
+    batch_list <- vector("list", length(rep_idx))
+    newton_flag <- optim_method == "newton" && !eap &&
+      length(theta_blocks_g[[g]]) == 0L
+    if (newton_flag) {
+      y_u <- unname(data_obs[[g]][rep_idx, , drop = FALSE])
+      x_u <- NULL
+      if (!is.null(exo[[g]])) {
+        x_u <- exo[[g]][rep_idx, , drop = FALSE]
+      }
+      # the linear predictor is a linear function of the (regular) latent
+      # scores x: yhat_i = offset_i + Lambda x_i
+      eta_0 <- matrix(0, nrow(y_u), max(nfac2,
+        if (x_dummy_flag[g]) ncol(fy_mlist_g[[g]]$lambda) else 0L))
+      y_dummy_idx <- lavmodel@ov.y.dummy.lv.idx[[g]]
+      if (length(y_dummy_idx) > 0L) {
+        eta_0[, y_dummy_idx] <- y_u[, lavmodel@ov.y.dummy.ov.idx[[g]]]
+      }
+      if (x_dummy_flag[g]) {
+        eta_0[, lavmodel@ov.x.dummy.lv.idx[[g]]] <- x_u
+      }
+      offset <- unname(lav_lisrel_eyetax(
+        mlist = fy_mlist_g[[g]], exo = x_u, eta = eta_0,
+        n = nrow(y_u), sample_mean = lavsamplestats@mean[[g]],
+        ov_y_dummy_ov_idx = lavmodel@ov.y.dummy.ov.idx[[g]],
+        ov_x_dummy_ov_idx = lavmodel@ov.x.dummy.ov.idx[[g]],
+        ov_y_dummy_lv_idx = y_dummy_idx,
+        ov_x_dummy_lv_idx = lavmodel@ov.x.dummy.lv.idx[[g]],
+        delta = FALSE
+      ))
+      # Lambda: directly from the model matrices, as in lav_lisrel_eyetax() (a
+      # difference of two linear predictors is not accurate if an intercept is
+      # large). The latent variables also have an effect through the observed
+      # dependent variables
+      lambda_g <- unname(fy_mlist_g[[g]]$lambda)
+      lambda_u <- lambda_g[, seq_len(nfac), drop = FALSE]
+      if (length(y_dummy_idx) > 0L && !is.null(fy_mlist_g[[g]]$beta)) {
+        lambda_u <- lambda_u + lambda_g[, y_dummy_idx, drop = FALSE] %*%
+          unname(fy_mlist_g[[g]]$beta)[y_dummy_idx, seq_len(nfac), drop = FALSE]
+      }
+      # the scale of the latent variables (ML scores do not need a positive
+      # variance)
+      var_eta <- diag(unname(vetax[[g]]))
+      var_eta[!(var_eta > 0)] <- 1
+      var_type <- lavdata@ov$type[match(lavdata@ov.names[[g]],
+                                        lavdata@ov$name)]
+      ord_idx <- which(var_type == "ordered")
+      bounds <- lav_predict_batch_bounds(
+        y = y_u, ord_idx = ord_idx, th = th, th_idx = th_idx
+      )
+      dat <- list(
+        y = y_u, offset = offset, lower = bounds$lower, upper = bounds$upper,
+        mu = unname(eetax[[g]][rep_idx, , drop = FALSE]),
+        lambda = lambda_u,
+        lambda2 = lambda_u[, rep(seq_len(nfac), nfac), drop = FALSE] *
+          lambda_u[, rep(seq_len(nfac), each = nfac), drop = FALSE],
+        v_inv = if (ml) diag(nfac) * 1e-05 else unname(vetax_inv[[g]]),
+        scale = sqrt(var_eta),
+        theta_sd = unname(theta_sd), ord_idx = ord_idx,
+        num_idx = which(var_type == "numeric"), na_idx = which(is.na(y_u))
+      )
+      nr <- lav_predict_batch_newton(dat,
+        start = matrix(0, length(rep_idx), nfac),
+        acov = se_flag
+      )
+      nr$done <- nr$converged & rowSums(!is.na(y_u)) > 0L
+      ok <- which(nr$done)
+      # do not hide that BFGS is used: it may stop at the starting values if
+      # the response pattern is extremely improbable
+      n_bfgs <- sum(!nr$done & rowSums(!is.na(y_u)) > 0L)
+      if (n_bfgs > 0L) {
+        lav_msg_warn(gettextf(
+          "%1$s did not find the factor scores of %2$s response pattern(s).
+          These scores are computed with %3$s, and may be inaccurate.",
+          "optim_method = \"newton\"", n_bfgs, "\"bfgs\""))
+      }
+      if (length(ok) > 0L) {
+        eta_ok <- nr$eta[ok, , drop = FALSE]
+        acov_ok <- NULL
+        if (se_flag) {
+          acov_ok <- nr$acov[ok, , drop = FALSE]
+        }
+        if (length(lavmodel@ov.y.dummy.lv.idx[[g]]) > 0L) {
+          eta_ok <- cbind(
+            eta_ok, y_u[ok, lavmodel@ov.y.dummy.ov.idx[[g]], drop = FALSE]
+          )
+        }
+        batch_list[ok] <- lapply(seq_along(ok), function(u) {
+          acov_u <- matrix(as.numeric(NA), nfac, nfac)
+          if (se_flag) {
+            acov_u <- matrix(acov_ok[u, ], nfac, nfac)
+          }
+          tmp_d <- diag(acov_u)
+          tmp_d[tmp_d < 0] <- as.numeric(NA)
+          list(eta = eta_ok[u, ], se = sqrt(tmp_d), acov = acov_u)
+        })
+        todo_idx <- todo_idx[-ok]
+      }
+    }
+
     # optimise once per unique case, serially or in parallel
-    run_mode <- lav_predict_parallel_mode(parallel, ncpus, length(rep_idx))
+    todo_rep <- rep_idx[todo_idx]
+    run_mode <- lav_predict_parallel_mode(parallel, ncpus, length(todo_rep))
     if (run_mode == "multicore") {
-      res_list <- parallel::mclapply(rep_idx, solve_i,
-        mc.cores = min(ncpus, length(rep_idx))
+      res_list <- parallel::mclapply(todo_rep, solve_i,
+        mc.cores = min(ncpus, length(todo_rep))
       )
     } else if (run_mode == "snow") {
       if (is.null(cl)) {
         cl0 <- parallel::makePSOCKcluster(
-          rep("localhost", min(ncpus, length(rep_idx)))
+          rep("localhost", min(ncpus, length(todo_rep)))
         )
         on.exit(parallel::stopCluster(cl0), add = TRUE)
-        res_list <- parallel::parLapply(cl0, rep_idx, solve_i)
+        res_list <- parallel::parLapply(cl0, todo_rep, solve_i)
       } else {
-        res_list <- parallel::parLapply(cl, rep_idx, solve_i)
+        res_list <- parallel::parLapply(cl, todo_rep, solve_i)
       }
     } else {
-      res_list <- lapply(rep_idx, solve_i)
+      res_list <- lapply(todo_rep, solve_i)
     }
+    batch_list[todo_idx] <- res_list
+    res_list <- batch_list
     for (u in seq_along(rep_idx)) {
       fs[[g]][rep_idx[u], ] <- res_list[[u]]$eta
     }

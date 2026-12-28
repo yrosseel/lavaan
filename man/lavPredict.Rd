@@ -168,7 +168,22 @@ posterior means given all the observed data (new in 0.7-1).}
 \item{optim_method}{Character string. Only used in the categorical case.
 If \code{"nlminb"} (the default in 0.5), the \code{"nlminb()"} function is used
 for the optimization. If \code{"bfgs"} or \code{"BFGS"} (the default in 0.6),
-the \code{"optim()"} function is used with the BFGS method.}
+the \code{"optim()"} function is used with the BFGS method. If
+\code{"newton"}, a Newton-Raphson algorithm with analytic derivatives is used
+for all the (unique) response patterns at once, which is usually much faster;
+if this algorithm does not converge for a response pattern, the BFGS method is
+used instead, with a warning. The BFGS method is also used if
+\code{method = "EAP"}, and for models with residual covariances (unless
+\code{local_independence = TRUE}).
+The choice of the algorithm is visible if
+\code{method = "ML"} and no finite ML estimate exists: for example, if all the
+(ordered) indicators of a latent variable with positive loadings are in the
+lowest (or highest) category, the likelihood keeps increasing if the score goes
+to minus (or plus) infinity. For these response patterns, \code{"bfgs"} and
+\code{"nlminb"} return \code{NA} or an arbitrary value, while
+\code{"newton"} returns the (finite) maximum after adding a very weak prior that
+stabilizes the computations, with a very large standard error. None of these
+values is a useful score: use \code{method = "EBM"} or \code{"EAP"} instead.}
 \item{eta}{An optional matrix, vector or list, containing latent variable
   values. Used for computations when \code{type = "ov"},
   \code{"yhat"}, \code{"resid"} or \code{"fy"}; if not provided, the factor
