@@ -2238,10 +2238,10 @@ lav_predict_eta_ebm_ml <- function(lavobject = NULL, # for convenience
 
     # newton: all unique cases at once. Cases without any observed data, and
     # cases where Newton-Raphson did not converge, are left to solve_i(); so are
-    # all cases if there are residual covariances, or if EAP scores are needed
+    # all cases if there are residual covariances
     todo_idx <- seq_along(rep_idx)
     batch_list <- vector("list", length(rep_idx))
-    newton_flag <- optim_method == "newton" && !eap &&
+    newton_flag <- optim_method == "newton" &&
       length(theta_blocks_g[[g]]) == 0L
     if (newton_flag) {
       y_u <- unname(data_obs[[g]][rep_idx, , drop = FALSE])
@@ -2300,11 +2300,9 @@ lav_predict_eta_ebm_ml <- function(lavobject = NULL, # for convenience
         theta_sd = unname(theta_sd), ord_idx = ord_idx,
         num_idx = which(var_type == "numeric"), na_idx = which(is.na(y_u))
       )
-      nr <- lav_predict_batch_newton(dat,
-        start = matrix(0, length(rep_idx), nfac),
-        acov = se_flag
+      nr <- lav_predict_batch_scores(dat,
+        acov = se_flag, eap = eap, eap_args = eap_args
       )
-      nr$done <- nr$converged & rowSums(!is.na(y_u)) > 0L
       ok <- which(nr$done)
       # do not hide that BFGS is used: it may stop at the starting values if
       # the response pattern is extremely improbable
