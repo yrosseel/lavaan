@@ -454,7 +454,11 @@ Data summary options:
       with a factor (N-1)/N.  If \code{"default"}, the value is set depending 
       on the estimator and the likelihood option: it is set to \code{TRUE} if 
       maximum likelihood estimation is used and \code{likelihood="normal"}, 
-      and \code{FALSE} otherwise.}
+      and \code{FALSE} otherwise. For the least-squares estimators (GLS, ULS
+      and WLS), the default is to combine the N-1 version of the covariance
+      matrix with a Gamma matrix that is computed from the raw data using N
+      (as EQS and LISREL do); set \code{sample_cov_rescale = TRUE} to use N
+      for both.}
     \item{\code{ridge}:}{Logical. If \code{TRUE}, a small constant value is
       added to the diagonal elements of the covariance (or correlation)
       matrix before analysis. The value can be set using the
