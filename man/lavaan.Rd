@@ -48,7 +48,12 @@ lavaan(model = NULL, data = NULL, ordered = NULL, aux = NULL,
     adjusted accordingly (so CFI/TLI remain correct), and the auxiliary
     (nuisance) parameters are hidden from the default output (use
     \code{remove_aux = FALSE} in \code{parameterEstimates()} to show them; they
-    are always part of \code{coef()}). With \code{missing = "two.stage"} or
+    are always part of \code{coef()}). In a two-level model, the auxiliary
+    variables are saturated correlates at both levels: at each level, they
+    are freely correlated with each other and with the model observed
+    variables of that level, and their means are part of the between level;
+    an auxiliary variable that does not vary within the clusters is part of
+    the between level only. With \code{missing = "two.stage"} or
     \code{"robust.two.stage"}, the auxiliary variables are instead included in
     the first-stage EM run that estimates the saturated summary statistics the
     model is fitted to, so they also affect the model estimates; the two-stage

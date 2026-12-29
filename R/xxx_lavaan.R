@@ -283,7 +283,38 @@ lavaan <- function(
       if (length(aux_names) > 0L) {
         aux_satcor <- TRUE
         # add the saturated-correlates block to the (flat) model
-        flat_model <- lav_aux_satcor_flat(flat_model, aux_names, ov_names)
+        # (two-level: an auxiliary variable that does not vary within the
+        # clusters is a between-level variable)
+        aux_between <- character(0L)
+        if (length(ov_names_l) > 0L && is.data.frame(data) &&
+          is.character(cluster) && all(cluster %in% names(data))) {
+          cluster_id <- interaction(data[cluster], drop = TRUE)
+          for (a in aux_names) {
+            within_var <- tapply(data[[a]], cluster_id, function(x) {
+              x <- x[!is.na(x)]
+              if (length(x) > 1L) max(x) - min(x) else 0
+            })
+            if (all(within_var == 0)) {
+              aux_between <- c(aux_between, a)
+            }
+          }
+        }
+        flat_model <- lav_aux_satcor_flat(flat_model, aux_names, ov_names,
+          ov_names_l = ov_names_l, aux_between = aux_between
+        )
+        # the observed variables per level
+        if (length(ov_names_l) > 0L) {
+          ov_names_l <- lapply(ov_names_l, function(x) {
+            nl <- length(x)
+            lapply(seq_len(nl), function(l) {
+              if (l == nl) {
+                unique(c(x[[l]], aux_names))
+              } else {
+                unique(c(x[[l]], setdiff(aux_names, aux_between)))
+              }
+            })
+          })
+        }
         # add the auxiliary variables to the observed variable names, so they
         # are read from the data and enter the FIML likelihood (endogenous)
         if (is.list(ov_names)) {

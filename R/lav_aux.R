@@ -119,102 +119,134 @@ lav_aux_clean_names <- function(aux      = NULL,
 #   aux_i ~ 1        (auxiliary means)
 #   aux_i ~~ ov_k    (auxiliary correlated with every model observed variable)
 # lavParTable() expands these per group/block, just like ordinary syntax.
-lav_aux_satcor_flat <- function(flat_model = NULL,
-                                aux        = character(0L),
-                                ov_names   = character(0L)) {
+lav_aux_satcor_flat <- function(flat_model  = NULL,
+                                aux         = character(0L),
+                                ov_names    = character(0L),
+                                ov_names_l  = list(),
+                                aux_between = character(0L)) {
   if (length(aux) == 0L) {
     return(flat_model)
   }
-  ov <- setdiff(unique(unlist(ov_names)), aux)
-  na <- length(aux)
+  ov_all <- setdiff(unique(unlist(ov_names)), aux)
 
-  lhs <- character(0L)
-  op  <- character(0L)
-  rhs <- character(0L)
-
-  # aux ~~ aux (variances + covariances)
-  for (i in seq_len(na)) {
-    for (j in i:na) {
-      lhs <- c(lhs, aux[i]); op <- c(op, "~~"); rhs <- c(rhs, aux[j])
+  # the rows for a single block: 'aux_b' are the auxiliary variables of this
+  # block, 'ov_b' the model observed variables of this block
+  block_rows <- function(aux_b = character(0L), ov_b = character(0L),
+                         means = TRUE) {
+    na <- length(aux_b)
+    lhs <- character(0L)
+    op  <- character(0L)
+    rhs <- character(0L)
+    # aux ~~ aux (variances + covariances)
+    for (i in seq_len(na)) {
+      for (j in i:na) {
+        lhs <- c(lhs, aux_b[i]); op <- c(op, "~~"); rhs <- c(rhs, aux_b[j])
+      }
     }
-  }
-  # aux ~ 1 (means)
-  lhs <- c(lhs, aux); op <- c(op, rep("~1", na)); rhs <- c(rhs, rep("", na))
-  # aux ~~ model observed variables
-  for (a in aux) {
-    for (v in ov) {
-      lhs <- c(lhs, a); op <- c(op, "~~"); rhs <- c(rhs, v)
+    # aux ~ 1 (means)
+    if (means) {
+      lhs <- c(lhs, aux_b); op <- c(op, rep("~1", na))
+      rhs <- c(rhs, rep("", na))
     }
+    # aux ~~ model observed variables
+    for (a in aux_b) {
+      for (v in ov_b) {
+        lhs <- c(lhs, a); op <- c(op, "~~"); rhs <- c(rhs, v)
+      }
+    }
+    list(lhs = lhs, op = op, rhs = rhs)
   }
-  nn <- length(lhs)
 
-  # multiple groups, defined by 'group:' blocks in the model syntax: the
-  # blocks are determined by the position of the rows (the rows that follow
-  # a 'group:' row), so we must add the auxiliary rows at the end of every
-  # block (appending them once would add them to the last group only)
-  block_op_idx <- which(flat_model$op == ":")
-  if (length(block_op_idx) > 0L &&
-      all(tolower(flat_model$lhs[block_op_idx]) == "group") &&
-      !is.null(flat_model$block) &&
-      length(unique(flat_model$block)) > 1L) {
+  # add the rows 'new' (a list with lhs/op/rhs) after row 'after' of the
+  # flat model; all the other columns are padded by type
+  add_rows <- function(flat_model, new, after = 0L, block = 1L) {
+    nn <- length(new$lhs)
     n_flat <- length(flat_model$lhs)
-    block_values <- unique(flat_model$block)
-    # new row order: per block, the old rows followed by the auxiliary rows
-    # (old rows are 1..n_flat, the new rows of block b are n_flat +
-    # (b - 1) * nn + 1..nn)
-    row_idx <- integer(0L)
-    for (b in seq_along(block_values)) {
-      row_idx <- c(row_idx, which(flat_model$block == block_values[b]),
-                   n_flat + (b - 1L) * nn + seq_len(nn))
+    if (nn == 0L) {
+      return(flat_model)
     }
-    nb <- length(block_values)
+    row_idx <- c(seq_len(after), n_flat + seq_len(nn))
+    if (after < n_flat) {
+      row_idx <- c(row_idx, seq.int(after + 1L, n_flat))
+    }
     for (cn in names(flat_model)) {
       old <- flat_model[[cn]]
       val <- switch(cn,
-        lhs     = rep(lhs, times = nb),
-        op      = rep(op, times = nb),
-        rhs     = rep(rhs, times = nb),
-        block   = rep(block_values, each = nn),
-        mod.idx = rep(0L, nn * nb),
+        lhs     = new$lhs,
+        op      = new$op,
+        rhs     = new$rhs,
+        block   = rep(block, nn),
+        mod.idx = rep(0L, nn),
         NULL
       )
       if (is.null(val)) {
         if (is.character(old)) {
-          val <- rep("", nn * nb)
+          val <- rep("", nn)
         } else if (is.integer(old)) {
-          val <- rep(0L, nn * nb)
+          val <- rep(0L, nn)
         } else {
-          val <- rep(as.numeric(NA), nn * nb)
+          val <- rep(as.numeric(NA), nn)
         }
       }
       flat_model[[cn]] <- c(old, val)[row_idx]
     }
+    flat_model
+  }
+
+  block_op_idx <- which(flat_model$op == ":")
+
+  # no 'group:' or 'level:' blocks in the syntax: append the rows once
+  # (lavParTable() expands them per group)
+  if (length(block_op_idx) == 0L) {
+    flat_model <- add_rows(flat_model,
+      new = block_rows(aux, ov_all, means = TRUE),
+      after = length(flat_model$lhs), block = 1L
+    )
     attr(flat_model, "aux") <- aux
     return(flat_model)
   }
 
-  # append to each column of flat_model (handle the known columns explicitly,
-  # pad any other columns by type)
-  for (cn in names(flat_model)) {
-    val <- switch(cn,
-      lhs     = lhs,
-      op      = op,
-      rhs     = rhs,
-      block   = rep(1L, nn),
-      mod.idx = rep(0L, nn),
-      NULL
-    )
-    if (is.null(val)) {
-      old <- flat_model[[cn]]
-      if (is.character(old)) {
-        val <- rep("", nn)
-      } else if (is.integer(old)) {
-        val <- rep(0L, nn)
-      } else {
-        val <- rep(as.numeric(NA), nn)
-      }
+  # 'group:' and/or 'level:' blocks: the blocks are determined by the
+  # position of the rows (the rows that follow a block identifier), so the
+  # auxiliary rows are added at the end of every block (appending them once
+  # would add them to the last block only)
+  # - several groups: the same rows in every group
+  # - several levels: the (co)variances at every level, the means at the
+  #   last (between) level only; an auxiliary variable that does not vary
+  #   within the clusters (aux_between) is added to the last level only
+  n_flat <- length(flat_model$lhs)
+  header_lhs <- tolower(flat_model$lhs[block_op_idx])
+  level_values <- unique(flat_model$rhs[block_op_idx][header_lhs == "level"])
+  group_values <- unique(flat_model$rhs[block_op_idx][header_lhs == "group"])
+  nlevels <- length(level_values)
+  # the segments: the rows between two block identifiers
+  seg_start <- block_op_idx + 1L
+  seg_end <- c(block_op_idx[-1L] - 1L, n_flat)
+  # work backwards, so that the row numbers of the earlier segments stay valid
+  for (s in rev(seq_along(block_op_idx))) {
+    if (seg_end[s] < seg_start[s]) {
+      next # a block identifier followed by another one (group: 1 level: 1)
     }
-    flat_model[[cn]] <- c(flat_model[[cn]], val)
+    # group and level of this segment: the last identifiers up to this one
+    this_idx <- seq_len(s)
+    g_rhs <- flat_model$rhs[block_op_idx[this_idx]][header_lhs[this_idx] ==
+      "group"]
+    l_rhs <- flat_model$rhs[block_op_idx[this_idx]][header_lhs[this_idx] ==
+      "level"]
+    g <- if (length(g_rhs) > 0L) match(g_rhs[length(g_rhs)], group_values) else 1L
+    l <- if (length(l_rhs) > 0L) match(l_rhs[length(l_rhs)], level_values) else 1L
+    last_level <- nlevels == 0L || l == nlevels
+    # model observed variables of this block
+    ov_b <- ov_all
+    if (nlevels > 0L && length(ov_names_l) >= g &&
+      length(ov_names_l[[g]]) >= l) {
+      ov_b <- setdiff(ov_names_l[[g]][[l]], aux)
+    }
+    aux_b <- if (last_level) aux else setdiff(aux, aux_between)
+    flat_model <- add_rows(flat_model,
+      new = block_rows(aux_b, ov_b, means = last_level),
+      after = seg_end[s], block = flat_model$block[seg_end[s]]
+    )
   }
   # modifiers/constraints attributes are unchanged (all new rows are free)
   attr(flat_model, "aux") <- aux
@@ -238,31 +270,57 @@ lav_aux_satcor_baseline <- function(indep_partable = NULL,
   if (length(aux) == 0L) {
     return(indep_partable)
   }
-  ov <- setdiff(unique(unlist(ov_names)), aux)
-  na <- length(aux)
-  blk <- character(0L)
-  # auxiliary covariances (off-diagonal; variances already in independence pt)
-  if (na > 1L) {
-    for (i in 1:(na - 1L)) {
-      for (j in (i + 1L):na) {
-        blk <- c(blk, paste(aux[i], "~~", aux[j]))
+  pt_df <- as.data.frame(indep_partable, stringsAsFactors = FALSE)
+
+  # per block (group and/or level): the observed variables of this block are
+  # those with a variance in the independence model; in a two-level model,
+  # an auxiliary variable can be part of the between level only
+  var_idx <- which(pt_df$op == "~~" & pt_df$lhs == pt_df$rhs)
+  block_values <- unique(pt_df$block)
+  sat_list <- vector("list", length(block_values))
+  for (b in seq_along(block_values)) {
+    block_idx <- var_idx[pt_df$block[var_idx] == block_values[b]]
+    ov_block <- pt_df$lhs[block_idx]
+    aux_b <- aux[aux %in% ov_block]
+    ov_b <- ov_block[!ov_block %in% aux]
+    na <- length(aux_b)
+    lhs <- character(0L)
+    rhs <- character(0L)
+    # auxiliary covariances (off-diagonal; the variances are already in the
+    # independence partable)
+    if (na > 1L) {
+      for (i in 1:(na - 1L)) {
+        for (j in (i + 1L):na) {
+          lhs <- c(lhs, aux_b[i]); rhs <- c(rhs, aux_b[j])
+        }
       }
     }
-  }
-  # auxiliary ~~ model observed variables
-  for (a in aux) {
-    for (v in ov) {
-      blk <- c(blk, paste(a, "~~", v))
+    # auxiliary ~~ model observed variables
+    for (a in aux_b) {
+      for (v in ov_b) {
+        lhs <- c(lhs, a); rhs <- c(rhs, v)
+      }
     }
+    if (length(lhs) == 0L) {
+      next
+    }
+    sat_b <- data.frame(
+      lhs = lhs, op = rep("~~", length(lhs)), rhs = rhs,
+      user = rep(1L, length(lhs)),
+      block = rep(block_values[b], length(lhs)),
+      group = rep(pt_df$group[block_idx[1L]], length(lhs)),
+      stringsAsFactors = FALSE
+    )
+    if (!is.null(pt_df$level)) {
+      sat_b$level <- rep(pt_df$level[block_idx[1L]], length(lhs))
+    }
+    sat_list[[b]] <- sat_b
   }
-  if (length(blk) == 0L) {
+  sat_pt <- do.call("rbind", sat_list)
+  if (is.null(sat_pt) || nrow(sat_pt) == 0L) {
     return(indep_partable)
   }
 
-  sat_pt <- lavaanify(paste(blk, collapse = "\n"), ngroups = ngroups)
-  sat_pt <- sat_pt[, c("lhs", "op", "rhs", "user", "block", "group")]
-
-  pt_df <- as.data.frame(indep_partable, stringsAsFactors = FALSE)
   merged <- lav_partable_merge(pt_df, sat_pt,
     remove.duplicated = TRUE, warn = FALSE
   )
