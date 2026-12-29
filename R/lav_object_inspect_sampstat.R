@@ -66,9 +66,9 @@ lav_inspect_sampling_weights <- function(object,
   # two-level models: the (scaled) level-1 weights are stored in Lp
   twolevel_wt <- lavdata@nlevels > 1L &&
     !is.null(lavdata@Lp[[1]]$unit_weights)
+  # no sampling weights: an empty list
   if (length(lavdata@sampling.weights) == 0L && !twolevel_wt) {
-    lav_msg_stop(gettext(
-      "no sampling weights were used to fit this model."))
+    return(list())
   }
 
   n_g <- lavdata@ngroups
@@ -109,6 +109,29 @@ lav_inspect_mi_patterns_freq <- function(object,
     }
     if (add_class) {
       class(return_value[[g]]) <- c("lavaan.vector", "numeric")
+    }
+  }
+
+  lav_inspect_finalize_list(return_value, object,
+    drop_list_single_group = drop_list_single_group)
+}
+
+# case numbers per missing data pattern, per group; the order of the
+# patterns matches the rows of lavInspect(object, "patterns"); the numbers
+# are row numbers in the data of this group (lavInspect(object, "data"))
+lav_inspect_mi_patterns_case_idx <- function(object,
+    drop_list_single_group = FALSE) {
+
+  lavdata <- object@Data
+  n_g <- lavdata@ngroups
+  return_value <- vector("list", n_g)
+
+  for (g in seq_len(n_g)) {
+    if (!is.null(lavdata@Mp[[g]])) {
+      return_value[[g]] <- lapply(lavdata@Mp[[g]]$case.idx, as.integer)
+    } else {
+      # complete data: a single pattern
+      return_value[[g]] <- list(seq_len(as.integer(lavdata@nobs[[g]])))
     }
   }
 
@@ -271,6 +294,61 @@ lav_inspect_sampstat_var <- function(object, res = FALSE,
     if (add_class) {
       class(return_value[[b]]) <- c("lavaan.vector", "numeric")
     }
+  }
+
+  lav_inspect_finalize_block_list(return_value, object,
+    drop_list_single_group = drop_list_single_group)
+}
+
+# observed means of the observed variables, per group (or block); like
+# "sampstat", the values are taken from the h1 slot (if available), but
+# they are always returned, also if the model has no mean structure; if
+# conditional_x = TRUE, the means of the joint (y, x) variables
+lav_inspect_sampstat_mean <- function(object,
+    add_labels = FALSE, add_class = FALSE, drop_list_single_group = FALSE) {
+
+  lavsamplestats <- object@SampleStats
+  lavmodel <- object@Model
+  conditional_x <- lavmodel@conditional.x && object@Data@nlevels == 1L
+  h1_mean <- object@h1$implied$mean
+  nblocks <- lavmodel@nblocks
+
+  return_value <- vector("list", nblocks)
+  for (b in seq_len(nblocks)) {
+    if (!conditional_x && !is.null(h1_mean[[b]])) {
+      mean_b <- h1_mean[[b]]
+    } else if (object@Data@nlevels == 1L) {
+      # no h1 slot, or conditional_x: the joint (y, x) sample means
+      mean_b <- lavsamplestats@mean[[b]]
+    } else {
+      mean_b <- NULL
+    }
+    if (is.null(mean_b)) {
+      lav_msg_stop(gettext(
+        "the sample means are not available for this model."))
+    }
+    mean_b <- as.numeric(mean_b)
+
+    # only a covariance matrix was provided: no means to report
+    if (object@Data@data.type != "full" && !lavmodel@meanstructure &&
+        all(mean_b == 0)) {
+      lav_msg_stop(gettext(
+        "the sample means are not available: no sample means were provided
+         when the model was fitted."))
+    }
+
+    if (add_labels) {
+      if (length(object@pta$vnames$ov[[b]]) == length(mean_b)) {
+        names(mean_b) <- object@pta$vnames$ov[[b]]
+      } else if (length(object@pta$vnames$ov.nox[[b]]) == length(mean_b)) {
+        # categorical + conditional_x: the y variables only
+        names(mean_b) <- object@pta$vnames$ov.nox[[b]]
+      }
+    }
+    if (add_class) {
+      class(mean_b) <- c("lavaan.vector", "numeric")
+    }
+    return_value[[b]] <- mean_b
   }
 
   lav_inspect_finalize_block_list(return_value, object,

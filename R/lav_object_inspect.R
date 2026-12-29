@@ -227,6 +227,10 @@ lav_lavaan_lavinspect <- function(object,
     lav_inspect_sampstat(object, h1 = TRUE, std = TRUE,
       add_labels = add_labels, add_class = add_class,
       drop_list_single_group = drop_list_single_group)
+  } else if (what == "sampstat.mean") {
+    lav_inspect_sampstat_mean(object,
+      add_labels = add_labels, add_class = add_class,
+      drop_list_single_group = drop_list_single_group)
   } else if (what == "h1" || what == "missing.h1" || what == "sampstat.h1") {
     lav_inspect_sampstat(object, h1 = TRUE,
       add_labels = add_labels, add_class = add_class,
@@ -299,6 +303,8 @@ lav_lavaan_lavinspect <- function(object,
   } else if (what == "data") {
     lav_inspect_data(object, add_labels = add_labels,
       drop_list_single_group = drop_list_single_group)
+  } else if (what == "data.type") {
+    object@Data@data.type
   } else if (what == "case.idx") {
     lav_inspect_case_idx(object,
       drop_list_single_group = drop_list_single_group)
@@ -371,6 +377,9 @@ lav_lavaan_lavinspect <- function(object,
     lav_inspect_mi_patterns_freq(object,
       add_labels = add_labels, add_class = add_class,
       drop_list_single_group = drop_list_single_group)
+  } else if (what %in% c("patterns.case.idx", "pattern.case.idx")) {
+    lav_inspect_mi_patterns_case_idx(object,
+      drop_list_single_group = drop_list_single_group)
   } else if (what %in% c("patterns.stats", "pattern.stats",
                          "missing.stats")) {
     lav_inspect_mi_patterns_stats(object,
@@ -381,6 +390,9 @@ lav_lavaan_lavinspect <- function(object,
     lav_inspect_resp_patterns(object,
       add_labels = add_labels, add_class = add_class,
       drop_list_single_group = drop_list_single_group)
+  } else if (what %in% c("sampling.weights.name", "weights.name")) {
+    # the name of the sampling weights variable (character(0) if none)
+    as.character(object@Data@sampling.weights)
   } else if (what %in% c("sampling.weights", "weights")) {
     lav_inspect_sampling_weights(object,
       add_labels = add_labels, add_class = add_class,
@@ -526,6 +538,13 @@ lav_lavaan_lavinspect <- function(object,
     object@Model@categorical
   } else if (what == "fixed.x") {
     object@Model@fixed.x
+  } else if (what == "conditional.x") {
+    object@Model@conditional.x
+  } else if (what == "eq.constraints") {
+    # are there any equality constraints among the free parameters?
+    # (either the general ones, or the simple ones if ceq.simple = TRUE)
+    isTRUE(object@Model@eq.constraints) ||
+      isTRUE(object@Model@ceq.simple.only)
   } else if (what == "parameterization") {
     object@Model@parameterization
   } else if (what == "npar") {

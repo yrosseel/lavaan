@@ -137,6 +137,10 @@ Information about the data:
         names. The columns correspond to the output of
         \code{lav_object_vnames(object)}, while the rows correspond to the
         output of \code{lavInspect(object, "case_idx")}.}
+    \item{\code{"data_type"}:}{A character string. The type of data that
+        was used to fit the model: \code{"full"} (raw data),
+        \code{"moment"} (sample statistics only, for example a covariance
+        matrix), or \code{"none"} (no data).}
     \item{\code{"ordered"}:}{A character vector. The ordered variables.}
     \item{\code{"nobs"}:}{Numeric vector. The effective number of observations
         in each group that were used in the analysis. If sampling weights were
@@ -174,6 +178,14 @@ Information about the data:
         a single number (the number of observations). In the case of
         multiple groups: a list of integer vectors.
         Alias: \code{"pattern_freq"}.}
+    \item{\code{"patterns_case_idx"}:}{The cases per missing data
+        pattern: a list of integer vectors, in the same order as
+        the rows of the \code{"patterns"} matrix. The numbers are the row
+        numbers in the data that were used in the analysis (the rows of
+        \code{"data"}). If the data is complete, a single vector with
+        all the row numbers. In the case of multiple groups: a list of
+        such lists (the row numbers are counted within each group).
+        Alias: \code{"pattern_case_idx"}.}
     \item{\code{"patterns_stats"}:}{The sample statistics per missing data
         pattern, as used by the full information maximum likelihood (FIML)
         and two-stage estimation methods. Only available if
@@ -213,9 +225,13 @@ Information about the data:
         rescaled so that they sum to the number of observations within
         each group (\code{"group"}, the default), to the total number of
         observations (\code{"total"}), or not at all (\code{"none"}).
-        Only available if sampling weights were provided.
+        If no sampling weights were provided, an empty list is returned.
         In the case of multiple groups: a list of numeric vectors.
         Alias: \code{"weights"}.}
+    \item{\code{"sampling_weights_name"}:}{A character string. The name
+        of the sampling weights variable in the data.frame. If no sampling
+        weights were provided, an empty character vector. Alias:
+        \code{"weights_name"}.}
     \item{\code{"group"}:}{A character string. The group variable in
         the data.frame (if any).}
     \item{\code{"ngroups"}:}{Integer. The number of groups.}
@@ -276,6 +292,15 @@ Observed sample statistics:
          \code{"obs_std"}, \code{"observed_std"}, \code{"samp_std"},
          \code{"sample_std"}, \code{"samplestatistics_std"}.}
     \item{\code{"sampstat_h1"}:}{Deprecated. Do not use any longer.}
+    \item{\code{"sampstat_mean"}:}{Numeric vector. The observed means of
+        the observed variables. In contrast to \code{"sampstat"}, the means
+        are always returned, also if the model has no mean structure.
+        As for \code{"sampstat"}, the values are taken from the h1 slot
+        if it is available (the EM estimates if \code{missing = "ml"}).
+        If \code{conditional_x = TRUE}, the means of the joint (y, x)
+        variables are returned. For ordered variables, the mean is zero.
+        Not available if only a covariance matrix was provided as data.
+        In the case of multiple groups (or levels): a list of vectors.}
     \item{\code{"var"}:}{Numeric vector. The observed variances of the
         observed variables: the diagonal of the covariance matrix returned
         by \code{"sampstat"} (that is, the h1-based estimates if the h1
@@ -352,6 +377,12 @@ Model features:
         variables were part of the model.}
     \item{\code{"fixed_x"}:}{Logical. \code{TRUE} if the exogenous x-covariates
         are treated as fixed.}
+    \item{\code{"conditional_x"}:}{Logical. \code{TRUE} if the model was
+        fitted conditional on the exogenous x-covariates.}
+    \item{\code{"eq_constraints"}:}{Logical. \code{TRUE} if the model
+        contains equality constraints among the free parameters (for
+        example, because the same label was used for several parameters,
+        or because of the \code{group_equal} argument).}
     \item{\code{"parameterization"}:}{Character. Either \code{"delta"}
         (the Delta parameterization) or \code{"theta"} (the Theta
         parameterization); the stored value is in lower case.}
@@ -479,7 +510,13 @@ Optimizer information:
         smallest \code{fx} value is the one that provided the final
         solution (unless the initial run did better).
         Alias: \code{"random_starts"}.}
-    \item{\code{"npar"}:}{Integer. Number of free parameters (ignoring constraints).}
+    \item{\code{"npar"}:}{Integer. The number of free parameters, ignoring
+        the equality constraints: two parameters that are constrained to
+        be equal are counted as two parameters. This is not the number
+        that is used for the degrees of freedom and the information
+        criteria: use \code{fitMeasures(object, "npar")} to obtain the
+        number of free parameters where the equality constraints are
+        taken into account.}
 }
 
 Rotation information (only if the model contains efa blocks and a rotation
