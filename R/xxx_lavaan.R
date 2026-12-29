@@ -272,7 +272,10 @@ lavaan <- function(
       if (!is.null(dotdotdot$missing)) dotdotdot$missing else "")
     user_estimator <- toupper(
       if (!is.null(dotdotdot$estimator)) dotdotdot$estimator else "ML")
-    is_fiml <- user_missing %in% c("ml", "fiml", "direct", "direct.ml")
+    # (the '.x' versions are the same estimator once the covariates are
+    # random, which is the case here: we set fixed.x = FALSE below)
+    is_fiml <- user_missing %in% c("ml", "fiml", "direct", "direct.ml",
+                                   "ml.x", "fiml.x", "direct.x")
     is_ml_estimator <- user_estimator %in%
       c("", "DEFAULT", "ML", "MLR", "MLM", "MLMV", "MLMVS", "MLF")
     if (is_fiml && is_ml_estimator) {
@@ -280,6 +283,12 @@ lavaan <- function(
       aux_names <- lav_aux_clean_names(
         aux = aux, data = data, ov_names = ov_names, ordered = ordered
       )
+      if (length(aux_names) > 0L && isTRUE(dotdotdot$conditional.x)) {
+        # the saturated correlates need random covariates (fixed.x = FALSE)
+        lav_msg_stop(gettext(
+          "auxiliary (aux) variables with missing = \"ml\" are not available
+           if conditional_x = TRUE."))
+      }
       if (length(aux_names) > 0L) {
         aux_satcor <- TRUE
         # add the saturated-correlates block to the (flat) model

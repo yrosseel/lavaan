@@ -38,7 +38,8 @@ lavaan(model = NULL, data = NULL, ordered = NULL, aux = NULL,
     the missing-at-random (MAR) assumption more plausible under missing data.
     Only available (for now) with continuous data and one of
     \code{missing = "ml"}, \code{"two.stage"} or \code{"robust.two.stage"}.
-    With \code{missing = "ml"} (full-information ML), the auxiliary variables
+    With \code{missing = "ml"} or \code{"ml.x"} (full-information ML, and
+    an estimator of the ML family), the auxiliary variables
     are added to the model as a block of `saturated correlates' (Graham, 2003):
     each auxiliary variable is freely correlated with every other auxiliary
     variable, with every model observed variable, and has a free mean. The
