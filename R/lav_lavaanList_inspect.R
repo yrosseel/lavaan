@@ -179,6 +179,22 @@ lavListInspect <- function(object,
   } else if (what == "ntotal") { # only for original!
     sum(unlist(object@Data@nobs))
 
+    #### the datasets ####
+  } else if (what == "ndat") {
+    object@meta$ndat
+  } else if (what == "ok") {
+    object@meta$ok
+  } else if (what == "status") {
+    object@meta$status
+  } else if (what == "baseline.ok") {
+    if (is.null(object@meta$baseline.ok)) {
+      rep(FALSE, object@meta$ndat)
+    } else {
+      object@meta$baseline.ok
+    }
+  } else if (what == "store.slots") {
+    object@meta$store.slots
+
     #### from the model object (but stable) over datasets? ####
   } else if (what == "th.idx") {
     lav_lavaanlist_inspect_th_idx(object,

@@ -89,6 +89,27 @@ Information about the data (including missing patterns):
         (in each dataset).}
 }
 
+Information about the datasets:
+
+\describe{
+    \item{\code{"ndat"}:}{Integer. The number of datasets.}
+    \item{\code{"ok"}:}{Logical vector, one element per dataset.
+        \code{TRUE} if the model could be fitted to this dataset and the
+        optimizer converged; only these datasets are used by the methods
+        (for example \code{coef()} and \code{summary()}).}
+    \item{\code{"status"}:}{Character vector, one element per dataset:
+        \code{"ok"}, or the reason why the dataset is not used:
+        \code{"no convergence"}, \code{"empty category"} or
+        \code{"error"}.}
+    \item{\code{"baseline_ok"}:}{Logical vector, one element per dataset.
+        \code{TRUE} if the baseline model was fitted (and stored) for this
+        dataset. If \code{"baseline"} is not part of the
+        \code{store_slots} argument, all the elements are \code{FALSE}.}
+    \item{\code{"store_slots"}:}{Character vector. The slots that were
+        stored for each dataset (the \code{store_slots} argument of
+        \code{lavaanList()}).}
+}
+
 Model features:
 
 \describe{
