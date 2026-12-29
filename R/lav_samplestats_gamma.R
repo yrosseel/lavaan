@@ -114,7 +114,8 @@ lav_samp_wishart_y <- function(y = NULL, lavoptions = NULL, wt = NULL,
   if (!gradient && any(lavoptions$mimic == c("EQS", "LISREL"))) {
     return(y)
   }
-  if (is.null(y) || !(isTRUE(lavoptions$estimator == "ML") &&
+  # (estimator = "none": the joint model assembled by sam())
+  if (is.null(y) || !(isTRUE(lavoptions$estimator %in% c("ML", "none")) &&
     isTRUE(lavoptions$likelihood == "wishart")) ||
     isTRUE(lavoptions$sample.cov.rescale) ||
     isTRUE(lavoptions$sample.cov.robust)) {

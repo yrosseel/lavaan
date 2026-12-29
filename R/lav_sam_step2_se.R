@@ -60,6 +60,16 @@ lav_sam_wls_delta <- function(wls_v_g, delta_g, cols = NULL) {
   }
 }
 
+# the denominator of the step 2 vcov: n, or N - G if the (single-level) model
+# is fitted with the wishart likelihood (see also lav_model_vcov_n())
+lav_sam_step2_se_n <- function(fit = NULL, n = NULL) {
+  if (isTRUE(fit@Options$likelihood == "wishart") &&
+      fit@Model@estimator == "ML" && fit@Data@nlevels == 1L) {
+    n <- fit@SampleStats@ntotal - fit@SampleStats@ngroups
+  }
+  n
+}
+
 # Case B local SEs: across-group (equality) constraints in the measurement
 # model couple vech(VETA_g) across groups, so the NACOV of the stacked
 # structural statistics (step1$Gamma.eta.full) has nonzero cross-group blocks
@@ -110,7 +120,9 @@ lav_sam_step2_se_local_caseB <- function(fit_pa, step1) {
   # M = WD' (Dn Cov.full Dn) WD  ;  (Dn Cov.full Dn)[i,j] = n_i cov[i,j] n_j
   dcd <- cov_full * outer(dn, dn)
   m_cov <- crossprod(wd_all, dcd %*% wd_all)
-  vcov_1 <- (1 / (ntotal * ntotal)) * (e_inv %*% m_cov %*% e_inv)
+  # (wishart likelihood: N - G instead of N for one of the two factors)
+  n_vcov <- lav_sam_step2_se_n(fit = fit_pa, n = ntotal)
+  vcov_1 <- (1 / (ntotal * n_vcov)) * (e_inv %*% m_cov %*% e_inv)
   vcov_1
 }
 
@@ -562,6 +574,9 @@ lav_sam_step2_se <- function(fit = NULL, joint = NULL,
   } else {
     n <- nobs(fit)
   }
+  # the denominator of the vcov: n, but N - G for the wishart likelihood (as
+  # for the step 1 vcov, and the vcov of FIT.PA)
+  n_vcov <- lav_sam_step2_se_n(fit = fit, n = n)
 
   # total number of free parameters STRUC
   if (fit_pa@Model@ceq.simple.only) {
@@ -649,7 +664,7 @@ lav_sam_step2_se <- function(fit = NULL, joint = NULL,
 
   # se = "standard"
   if (lavoptions$se == "standard") {
-    vcov_1 <- 1 / n * i_22_inv
+    vcov_1 <- 1 / n_vcov * i_22_inv
     if (length(step2_free_idx) > n_step2_orig) {
       orig_idx <- seq_len(n_step2_orig)
       vcov_1 <- vcov_1[orig_idx, orig_idx, drop = FALSE]
@@ -847,12 +862,13 @@ lav_sam_step2_se <- function(fit = NULL, joint = NULL,
       v12 <- t(v21)
 
       a_inv <- -1 * i_22_inv
-      v2 <- 1 / n * (a_inv %*% v22 %*% a_inv)
-      v1 <- 1 / n * (a_inv %*%
+      v2 <- 1 / n_vcov * (a_inv %*% v22 %*% a_inv)
+      v1 <- 1 / n_vcov * (a_inv %*%
         (m_b %*% v12 + v21 %*% t(m_b) + m_b %*% v11 %*% t(m_b)) %*% a_inv)
       # information.meat.hc (new in 0.7-3): the casewise influence rows of
       # the stacked sandwich are IF_i = a_inv (g2_i + M_b h_i), and
-      # V2 + V1 = crossprod(IF) / n^2; HC2/HC3 leverage-adjust the columns
+      # V2 + V1 = crossprod(IF) / n^2 (or / (n * (N - G)) for the wishart
+      # likelihood); HC2/HC3 leverage-adjust the columns
       # of the structural regression coefficients (see lav_vcov_hc.R)
       hc <- lavoptions$information.meat.hc
       if (is.null(hc)) {
@@ -870,7 +886,7 @@ lav_sam_step2_se <- function(fit = NULL, joint = NULL,
           lavpartable = joint@ParTable, npar = ncol(if_rows),
           free_map = free_map, ntot = nrow(if_rows)
         )
-        hc_adj <- lav_hc_crossprod_diff(if_rows, w) / (n * n)
+        hc_adj <- lav_hc_crossprod_diff(if_rows, w) / (n * n_vcov)
         if (length(step2_free_idx) > n_step2_orig) {
           hc_adj <- hc_adj[seq_len(n_step2_orig), seq_len(n_step2_orig),
                            drop = FALSE]
@@ -880,7 +896,7 @@ lav_sam_step2_se <- function(fit = NULL, joint = NULL,
           n = n, npar = lav_hc_npar_struc(fit_pa@ParTable)) - 1) * (v2 + v1)
       }
     } else if (!robust) {
-      v2 <- 1 / n * i_22_inv # not the same as FIT.PA@vcov$vcov!!
+      v2 <- 1 / n_vcov * i_22_inv # not the same as FIT.PA@vcov$vcov!!
       v1 <- i_22_inv %*% i_21 %*% sigma_11 %*% i_12 %*% i_22_inv
     } else {
       # following Yuan & Chan 2002, eqs 4, 10, 11, 12, 13 and 14
@@ -966,8 +982,8 @@ lav_sam_step2_se <- function(fit = NULL, joint = NULL,
       v12 <- t(v21)
 
       a_inv <- -1 * i_22_inv
-      v2 <- 1 / n * (a_inv %*% v22 %*% a_inv)
-      v1 <- 1 / n * (a_inv %*%
+      v2 <- 1 / n_vcov * (a_inv %*% v22 %*% a_inv)
+      v1 <- 1 / n_vcov * (a_inv %*%
         (m_b %*% v12 + v21 %*% t(m_b) + m_b %*% v11 %*% t(m_b)) %*% a_inv)
     }
 

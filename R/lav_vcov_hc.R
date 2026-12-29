@@ -744,7 +744,8 @@ lav_sam_hc_local <- function(fit_pa = NULL, step1 = NULL, fit = NULL,
   if (is.null(vcov_pa)) {
     vcov_pa <- lav_sam_step2_se_vcov_pa(fit_pa)
   }
-  vcov_pa <- vcov_pa + adj / ntotal
+  # (the same denominator as vcov_pa: N - G for the wishart likelihood)
+  vcov_pa <- vcov_pa + adj / lav_sam_step2_se_n(fit = fit_pa, n = ntotal)
   if (length(step2_rm_idx) > 0L) {
     vcov_pa <- vcov_pa[-step2_rm_idx, -step2_rm_idx, drop = FALSE]
   }
