@@ -368,6 +368,8 @@ lav_options_set <- function(opt = NULL) {
     test = !identical(opt$test[1], "default"),
     information = !identical(opt$information[1], "default")
   )
+  # did the user ask for the wishart likelihood (or is it implied by mimic=)?
+  wishart_user <- opt$likelihood == "wishart"
   opt <- lav_options_mimic(opt)
 
   # store opt$estimator as estimator.orig in upper case
@@ -1397,6 +1399,17 @@ lav_options_set <- function(opt = NULL) {
     if (any(lav_options_estimatorgroup(opt$estimator) == c("PML", "FML"))) {
       opt$likelihood <- "normal"
     } else if (opt$likelihood == "default") {
+      opt$likelihood <- "normal"
+    } else if (opt$likelihood == "wishart" &&
+      (isTRUE(opt$.multilevel) || any(opt$missing == c("ml", "ml.x")))) {
+      # there is no wishart version of the two-level or the casewise (fiml)
+      # likelihood; no warning if wishart was only implied by mimic=
+      if (wishart_user) {
+        lav_msg_warn(gettextf(
+          "likelihood = %1$s is not available for two-level models or if
+           missing = %2$s; likelihood will be set to %3$s.",
+          dQuote("wishart"), dQuote("ml"), dQuote("normal")))
+      }
       opt$likelihood <- "normal"
     }
 

@@ -913,7 +913,10 @@ Estimation options:
       the covariance matrix has been divided by N, and both standard errors
       and test statistics are based on N. If \code{"default"}, it depends
       on the mimic option: if \code{mimic="lavaan"} or \code{mimic="Mplus"},
-      normal likelihood is used; otherwise, Wishart likelihood is used.}
+      normal likelihood is used; otherwise, Wishart likelihood is used.
+      For two-level models, or if \code{missing = "ml"} (or \code{"ml.x"}),
+      there is no Wishart version of the likelihood, and the normal
+      likelihood is always used.}
     \item{\code{link}:}{Not used yet. This is just a placeholder until
       the MML estimator is back.}
     \item{\code{information}:}{If \code{"expected"}, the expected 

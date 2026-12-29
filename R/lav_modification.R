@@ -196,9 +196,11 @@ modindices <- function(object,
 
   # create and fill in mi
   if (object@Data@nlevels == 1L) {
-    n <- object@SampleStats@ntotal
+    # N or N - G, as for the chi-square test statistic (issue #676)
+    tmp <- lav_test_score_n(object)
+    n <- tmp$n
     #if (object@Model@estimator %in% ("ML")) {
-      score <- -1 * score # due to gradient.logl
+      score <- -1 * score * tmp$score_scale # due to gradient.logl
     #}
   } else {
     # total number of clusters (over groups)

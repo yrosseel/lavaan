@@ -14,6 +14,36 @@ lav_model_vcov_boot_outlier_idx <- function(boot_draws, crit_ratio = 5) {
   which(sd_mad_ratio > crit_ratio & !constant_flag)
 }
 
+# the denominator that turns the 'unit' NVCOV into VCOV = NVCOV / n:
+# - normal likelihood: N, or the total number of clusters (two-level)
+# - otherwise (wishart likelihood, least-squares estimators): N - G
+lav_model_vcov_n <- function(lavmodel = NULL, lavsamplestats = NULL,
+                             lavdata = NULL, lavoptions = NULL) {
+  if (!(lavmodel@estimator %in% c("ML", "PML", "FML") &&
+    isTRUE(lavoptions$likelihood == "normal"))) {
+    return(lavsamplestats@ntotal - lavsamplestats@ngroups)
+  }
+
+  if (lavdata@nlevels > 1L) {
+    # total number of clusters (over groups)
+    n <- 0
+    for (g in seq_len(lavsamplestats@ngroups)) {
+      n <- n + lavdata@Lp[[g]]$nclusters[[2]]
+    }
+    return(n)
+  }
+
+  n <- lavsamplestats@ntotal
+  # new in 0.6-9 (to mimic method="lm" in effectLite)
+  # special case: univariate regression in each group
+  if (lavoptions$mimic == "lm" && all(lavmodel@modprop$uvreg)) {
+    n <- sum(unlist(lavsamplestats@nobs) -
+      (unlist(lavmodel@modprop$nexo) + 1L))
+    # always adding the intercept (for now)
+  }
+  n
+}
+
 # bootstrap based NVCOV
 lav_model_nvcov_bootstrap <- function(lavmodel = NULL,
                                       lavsamplestats = NULL,
@@ -126,18 +156,11 @@ lav_model_nvcov_bootstrap <- function(lavmodel = NULL,
   # multilevel models, lavaan divides by the (total) number of clusters --
   # not by ntotal -- so we must use the same denominator here (otherwise the
   # bootstrap standard errors would be off by a factor sqrt(ntotal/nclusters)).
-  # This mirrors the 'n' computation in lav_model_vcov().
-  likelihood <- lavoptions$likelihood
-  if (lavdata@nlevels > 1L &&
-      lavmodel@estimator %in% c("ML", "PML", "FML") &&
-      !is.null(likelihood) && likelihood == "normal") {
-    n <- 0
-    for (g in seq_len(lavsamplestats@ngroups)) {
-      n <- n + lavdata@Lp[[g]]$nclusters[[2]]
-    }
-  } else {
-    n <- lavsamplestats@ntotal
-  }
+  # (N - G for the wishart likelihood and the least-squares estimators)
+  n <- lav_model_vcov_n(
+    lavmodel = lavmodel, lavsamplestats = lavsamplestats,
+    lavdata = lavdata, lavoptions = lavoptions
+  )
   nvar_cov <- n * (cov(coef_1) * (nboot - 1) / nboot)
 
   # ceq.simple.only models (e.g. estimator = "IV" with equality constraints):
@@ -830,7 +853,6 @@ lav_model_vcov <- function(lavmodel = NULL,
     return(lavoptions$.rescale.vcov)
   }
 
-  likelihood <- lavoptions$likelihood
 #  information <- lavoptions$information[1] # first one is for vcov
   se <- lavoptions$se
 #  mimic <- lavoptions$mimic
@@ -955,28 +977,10 @@ lav_model_vcov <- function(lavmodel = NULL,
 
   if (!inherits(nvar_cov, "try-error")) {
     # denominator!
-    if (lavmodel@estimator %in% c("ML", "PML", "FML") &&
-      likelihood == "normal") {
-      if (lavdata@nlevels == 1L) {
-        n <- lavsamplestats@ntotal
-        # new in 0.6-9 (to mimic method="lm" in effectLite)
-        # special case: univariate regression in each group
-        if (lavoptions$mimic == "lm" &&
-          all(lavmodel@modprop$uvreg)) {
-          n <- sum(unlist(lavsamplestats@nobs) -
-            (unlist(lavmodel@modprop$nexo) + 1L))
-          # always adding the intercept (for now)
-        }
-      } else {
-        # total number of clusters (over groups)
-        n <- 0
-        for (g in 1:lavsamplestats@ngroups) {
-          n <- n + lavdata@Lp[[g]]$nclusters[[2]]
-        }
-      }
-    } else {
-      n <- lavsamplestats@ntotal - lavsamplestats@ngroups
-    }
+    n <- lav_model_vcov_n(
+      lavmodel = lavmodel, lavsamplestats = lavsamplestats,
+      lavdata = lavdata, lavoptions = lavoptions
+    )
 
     var_cov <- 1 / n * nvar_cov
 

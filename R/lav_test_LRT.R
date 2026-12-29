@@ -102,7 +102,8 @@ lavTestLRT <- function(object, ..., method = "default", test = "default",   # no
   # some general properties (taken from the first model)
   estimator <- object@Options$estimator
   ngroups <- object@Data@ngroups
-  ntotal <- object@SampleStats@ntotal
+  # N or N - G, as used by the test statistic (only needed for the RMSEA)
+  ntotal <- lav_inspect_ntotal(object = object)
 
   # TDJ: check for user-supplied h1 model
   user_h1_exists <- FALSE

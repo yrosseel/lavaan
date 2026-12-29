@@ -469,7 +469,10 @@ lav_model_test <- function(lavobject = NULL,
       nfac <- nfac / 2
       nfac <- nfac - 1
       nfac <- nfac * 2
-    } else if (lavoptions$estimator == "DLS") {
+    } else if (lavoptions$estimator == "DLS" &&
+      !isTRUE(lavoptions$estimator.args$dls_ftimes_nminus1)) {
+      # (if dls_ftimes_nminus1 = TRUE, the factor (n-1)/n is already part
+      #  of fx_group, as for GLS/WLS)
       nfac <- nfac / 2
       nfac <- nfac - 1
       nfac <- nfac * 2
