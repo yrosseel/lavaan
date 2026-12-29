@@ -148,6 +148,51 @@ lav_aux_satcor_flat <- function(flat_model = NULL,
   }
   nn <- length(lhs)
 
+  # multiple groups, defined by 'group:' blocks in the model syntax: the
+  # blocks are determined by the position of the rows (the rows that follow
+  # a 'group:' row), so we must add the auxiliary rows at the end of every
+  # block (appending them once would add them to the last group only)
+  block_op_idx <- which(flat_model$op == ":")
+  if (length(block_op_idx) > 0L &&
+      all(tolower(flat_model$lhs[block_op_idx]) == "group") &&
+      !is.null(flat_model$block) &&
+      length(unique(flat_model$block)) > 1L) {
+    n_flat <- length(flat_model$lhs)
+    block_values <- unique(flat_model$block)
+    # new row order: per block, the old rows followed by the auxiliary rows
+    # (old rows are 1..n_flat, the new rows of block b are n_flat +
+    # (b - 1) * nn + 1..nn)
+    row_idx <- integer(0L)
+    for (b in seq_along(block_values)) {
+      row_idx <- c(row_idx, which(flat_model$block == block_values[b]),
+                   n_flat + (b - 1L) * nn + seq_len(nn))
+    }
+    nb <- length(block_values)
+    for (cn in names(flat_model)) {
+      old <- flat_model[[cn]]
+      val <- switch(cn,
+        lhs     = rep(lhs, times = nb),
+        op      = rep(op, times = nb),
+        rhs     = rep(rhs, times = nb),
+        block   = rep(block_values, each = nn),
+        mod.idx = rep(0L, nn * nb),
+        NULL
+      )
+      if (is.null(val)) {
+        if (is.character(old)) {
+          val <- rep("", nn * nb)
+        } else if (is.integer(old)) {
+          val <- rep(0L, nn * nb)
+        } else {
+          val <- rep(as.numeric(NA), nn * nb)
+        }
+      }
+      flat_model[[cn]] <- c(old, val)[row_idx]
+    }
+    attr(flat_model, "aux") <- aux
+    return(flat_model)
+  }
+
   # append to each column of flat_model (handle the known columns explicitly,
   # pad any other columns by type)
   for (cn in names(flat_model)) {

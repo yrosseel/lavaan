@@ -41,6 +41,13 @@ efa <- function(data = NULL,
   # sampling weights?
   sampling_weights_flag <- !is.null(dotdotdot$sampling.weights)
 
+  # auxiliary variables? (aux=): they are not part of the factor model, but
+  # they must stay in the data, so that sem() can use them
+  aux_names <- character(0L)
+  if (is.character(dotdotdot$aux)) {
+    aux_names <- unique(dotdotdot$aux[nchar(dotdotdot$aux) > 0L])
+  }
+
   # if data= argument is used, convert to data.frame (eg matrix, tibble, ...)
   if (!is.null(data) && !inherits(data, "lavMoments")) {
     data <- as.data.frame(data)
@@ -92,6 +99,9 @@ efa <- function(data = NULL,
       if (sampling_weights_flag) {
         names_1 <- c(names_1, dotdotdot$sampling.weights)
       }
+      # keep the auxiliary variables (if they are not found in the data,
+      # sem() gives a warning)
+      names_1 <- unique(c(names_1, intersect(aux_names, names(data))))
       data <- data[, names_1, drop = FALSE]
     } else {
       ov_names <- names(data)
@@ -120,6 +130,8 @@ efa <- function(data = NULL,
         }
         ov_names <- setdiff(ov_names, dotdotdot$sampling.weights)
       }
+      # the auxiliary variables are not indicators of the factors
+      ov_names <- setdiff(ov_names, aux_names)
     }
   } else if (!is.null(sample_cov)) {
     # a list of matrices (multiple groups): take the names of the first

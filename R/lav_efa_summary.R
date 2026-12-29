@@ -42,11 +42,21 @@ lav_efa_summary <- function(object,
   mm_lambda <- std[lambda_idx]
   names(mm_lambda) <- NULL
 
+  # auxiliary variables (aux= with missing = "ml") are part of the model
+  # matrices, but they are not indicators of the factors: per block, the
+  # rows of the indicators (all the rows if there are no auxiliary variables)
+  ov_keep_idx <- lapply(seq_len(nblocks), function(b) {
+    which(!rownames(mm_lambda[[b]]) %in% object@Options$aux)
+  })
+  mm_lambda <- lapply(seq_len(nblocks), function(b) {
+    lav_efa_drop_aux_rows(mm_lambda[[b]], object@Options$aux)
+  })
+
   # THETA
   mm_theta <- std[theta_idx]
   # make THETA diagonal
   mm_theta <- lapply(seq_len(nblocks), function(b) {
-    tmp <- diag(mm_theta[[b]])
+    tmp <- diag(mm_theta[[b]])[ov_keep_idx[[b]]]
     class(tmp) <- c("lavaan.vector", "numeric")
     tmp
   })
@@ -64,7 +74,10 @@ lav_efa_summary <- function(object,
   eigvals <- NULL
   if (efa_args$eigenvalues) {
     eigvals <- lapply(seq_len(nblocks), function(b) {
-      tmp <- eigen(cov_1[[b]], only.values = TRUE)$values
+      keep_idx <- ov_keep_idx[[b]]
+      tmp <- eigen(cov_1[[b]][keep_idx, keep_idx, drop = FALSE],
+        only.values = TRUE
+      )$values
       names(tmp) <- paste("ev", seq_len(nrow(mm_lambda[[b]])), sep = "")
       class(tmp) <- c("lavaan.vector", "numeric")
       tmp
@@ -186,6 +199,9 @@ lav_efa_summary <- function(object,
     if (efa_args$lambda) {
       lambda_se <- se[lambda_idx]
       names(lambda_se) <- NULL
+      lambda_se <- lapply(seq_len(nblocks), function(b) {
+        lav_efa_drop_aux_rows(lambda_se[[b]], object@Options$aux)
+      })
     }
 
     # theta.se
@@ -193,7 +209,7 @@ lav_efa_summary <- function(object,
       theta_se <- se[theta_idx]
       # make theta.se diagonal
       theta_se <- lapply(seq_len(nblocks), function(b) {
-        tmp <- diag(theta_se[[b]])
+        tmp <- diag(theta_se[[b]])[ov_keep_idx[[b]]]
         class(tmp) <- c("lavaan.vector", "numeric")
         tmp
       })

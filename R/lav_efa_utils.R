@@ -52,6 +52,22 @@ lav_syntax_efa <- function(ov_names = NULL, nfactors = 1L,
   model
 }
 
+# remove the rows of the auxiliary variables (aux= with missing = "ml") from
+# a loading matrix (or a matrix with the same rows); the auxiliary variables
+# are observed variables of the model, but not indicators of the factors
+lav_efa_drop_aux_rows <- function(mm = NULL, aux = character(0L)) {
+  if (length(aux) == 0L || is.null(rownames(mm))) {
+    return(mm)
+  }
+  aux_idx <- which(rownames(mm) %in% aux)
+  if (length(aux_idx) == 0L) {
+    return(mm)
+  }
+  out <- mm[-aux_idx, , drop = FALSE]
+  class(out) <- class(mm)
+  out
+}
+
 # extract *standardized* loadings from efaList
 lav_efa_get_loadings <- function(object, ...) {
   # kill object$loadings if present
@@ -65,6 +81,10 @@ lav_efa_get_loadings <- function(object, ...) {
     lambda_idx <- which(names(std) == "lambda")
     mm_lambda <- std[lambda_idx]
     names(mm_lambda) <- NULL
+    # auxiliary variables are not indicators of the factors
+    mm_lambda <- lapply(mm_lambda, lav_efa_drop_aux_rows,
+      aux = x@Options$aux
+    )
     # if only single block, drop list
     if (length(mm_lambda) == 1L) {
       mm_lambda <- mm_lambda[[1]]
