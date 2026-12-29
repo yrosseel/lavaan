@@ -916,7 +916,10 @@ Estimation options:
       normal likelihood is used; otherwise, Wishart likelihood is used.
       For two-level models, or if \code{missing = "ml"} (or \code{"ml.x"}),
       there is no Wishart version of the likelihood, and the normal
-      likelihood is always used.}
+      likelihood is always used. For robust standard errors and scaled
+      test statistics, the matrix Gamma (and the first-order information) is
+      rescaled to match the N-1 version of the covariance matrix, unless
+      \code{mimic = "EQS"}: EQS (and LISREL) do not rescale Gamma.}
     \item{\code{link}:}{Not used yet. This is just a placeholder until
       the MML estimator is back.}
     \item{\code{information}:}{If \code{"expected"}, the expected 

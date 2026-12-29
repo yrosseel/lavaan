@@ -1020,6 +1020,7 @@ lav_sam_gamma_eta_g <- function(fit = NULL, jac_g = NULL, g = 1L,
   if (anyNA(m_y)) {
     return(NULL) # missing data: leave it to the (pairwise) NACOV path
   }
+  m_y <- lav_samp_wishart_y(m_y, lavoptions = lavoptions)
   n <- nrow(m_y)
   p <- ncol(m_y)
   meanstr <- lavmodel@meanstructure

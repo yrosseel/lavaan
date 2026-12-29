@@ -444,6 +444,7 @@ lav_hc_gamma_rows <- function(lavdata = NULL, lavoptions = NULL,
   if (!is.matrix(y) || anyNA(y)) {
     return(NULL)
   }
+  y <- lav_samp_wishart_y(y, lavoptions = lavoptions)
   n <- nrow(y)
   n_xi <- if (isTRUE(recipe$n.minus.one)) n - 1L else n
   zc <- lav_samp_gamma_zc(

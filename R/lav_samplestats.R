@@ -1151,6 +1151,8 @@ lav_samp_from_data <- function(lavdata = NULL,        # nolint start
         } else {
           y <- x[[g]]
         }
+        # wishart likelihood: use the scale of the sample covariance matrix
+        y <- lav_samp_wishart_y(y, lavoptions = lavoptions, wt = wt[[g]])
 
         if (length(lavdata@cluster) > 0L) {
           cluster_idx <- lavdata@Lp[[g]]$cluster.idx[[2]]

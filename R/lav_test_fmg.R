@@ -613,7 +613,7 @@ lav_test_fmg_ugamma <- function(lavobject = NULL,
     gamma <- vector("list", ngroups)
     for (g in seq_len(ngroups)) {
       gamma[[g]] <- lav_samp_gamma(
-        m_y = lavdata@X[[g]],
+        m_y = lav_samp_wishart_y(lavdata@X[[g]], lavoptions = lavoptions),
         meanstructure = lavoptions$meanstructure,
         unbiased = TRUE
       )
@@ -1036,7 +1036,7 @@ lav_test_fmg_ugamma_nested <- function(m0, m1, unbiased = FALSE) {
     gamma <- vector("list", ngroups)
     for (g in seq_len(ngroups)) {
       gamma[[g]] <- lav_samp_gamma(
-        m_y = lavdata@X[[g]],
+        m_y = lav_samp_wishart_y(lavdata@X[[g]], lavoptions = m1@Options),
         meanstructure = m1@Options$meanstructure,
         unbiased = TRUE
       )

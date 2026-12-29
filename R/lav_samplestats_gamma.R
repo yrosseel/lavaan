@@ -94,6 +94,44 @@ lav_gamma_used <- function(lavobject = NULL,
   )
 }
 
+# wishart likelihood: the sample covariance matrix (and hence the
+# model-implied one, and the weight matrix) is the 'N-1' version, while Gamma
+# and the first-order information are computed from the raw data, with divisor
+# N. To get both on the same scale, we multiply the deviations from the
+# (weighted) mean by sqrt(N/(N-1)): the 'N' version of the covariance matrix
+# of the new data is the 'N-1' version of the original data (the means do not
+# change). The scaling factors of the robust test statistics are then
+# identical for the normal and the wishart likelihood.
+#
+# but not if mimic = "EQS" (or "LISREL"): these programs do combine the N-1
+# version of the covariance matrix with the N version of Gamma, and we want
+# to reproduce their robust test statistics and standard errors; the casewise
+# scores (gradient = TRUE) are always rescaled, as they must sum to zero
+#
+# the data are returned unchanged for all other settings
+lav_samp_wishart_y <- function(y = NULL, lavoptions = NULL, wt = NULL,
+                               gradient = FALSE) {
+  if (!gradient && any(lavoptions$mimic == c("EQS", "LISREL"))) {
+    return(y)
+  }
+  if (is.null(y) || !(isTRUE(lavoptions$estimator == "ML") &&
+    isTRUE(lavoptions$likelihood == "wishart")) ||
+    isTRUE(lavoptions$sample.cov.rescale) ||
+    isTRUE(lavoptions$sample.cov.robust)) {
+    return(y)
+  }
+  y <- as.matrix(y)
+  if (is.null(wt)) {
+    n <- nrow(y)
+    center <- colMeans(y, na.rm = TRUE)
+  } else {
+    n <- sum(wt)
+    center <- colSums(y * wt, na.rm = TRUE) / colSums((!is.na(y)) * wt)
+  }
+  center <- rep(center, each = nrow(y))
+  center + sqrt(n / (n - 1)) * (y - center)
+}
+
 # the ADF 'meat': crossproduct of the (centered) casewise moment
 # contributions zc, divided by n; when cluster_idx is given, the
 # contributions are aggregated within clusters first (the G/(G-1)
@@ -425,6 +463,9 @@ lav_object_gamma <- function(lavobject = NULL,
       } else {
         y <- lavdata@X[[g]]
       }
+      # wishart likelihood: use the scale of the sample covariance matrix
+      y <- lav_samp_wishart_y(y, lavoptions = lavoptions,
+                              wt = lavdata@weights[[g]])
       if (length(lavdata@cluster) > 0L) {
         cluster_idx <- lavdata@Lp[[g]]$cluster.idx[[2]]
       } else {
