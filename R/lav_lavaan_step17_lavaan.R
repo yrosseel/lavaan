@@ -68,9 +68,12 @@ lav_step17_lavaan <- function(lavmc = NULL,
     if (lav_verbose()) {
       cat("computing standardized solution ... ")
     }
+    # remove_aux = FALSE: the standardized values are stored as columns of
+    # the parameter table, so we need a value for every row, including the
+    # rows of the auxiliary variables (aux= with missing = "ml")
     std <- standardizedSolution(lavaan,
       remove_eq = FALSE,
-      remove_ineq = FALSE, remove_def = FALSE
+      remove_ineq = FALSE, remove_def = FALSE, remove_aux = FALSE
     )
     if (lav_verbose()) {
       cat(" done.\n")
