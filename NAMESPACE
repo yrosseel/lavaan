@@ -98,6 +98,7 @@ export("lavaan", "cfa", "sem", "growth",
        "lavCor",
        "lavH1",
        "lavEvaluate",
+       "lavRefit",
 
        # API functions
 

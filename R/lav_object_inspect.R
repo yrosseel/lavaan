@@ -3053,12 +3053,18 @@ lav_inspect_vcov <- function(object, standardized = FALSE,
   }
 
   # alias?
-  if (remove_duplicated && lavmodel@eq.constraints) {
-    simple_flag <- lav_con_check_simple(lavmodel)
+  # (also if the simple equality constraints were absorbed, ceq.simple =
+  # TRUE: the vcov has one row for each free row of the parameter table, and
+  # lavScores(, remove_duplicated = TRUE) has one column for each label)
+  if (remove_duplicated &&
+      (lavmodel@eq.constraints || lavmodel@ceq.simple.only)) {
+    simple_flag <- lavmodel@ceq.simple.only || lav_con_check_simple(lavmodel)
     if (simple_flag) {
       tmp_lab <- lav_pt_labels(object@ParTable, type = "free")
       dup_flag <- duplicated(tmp_lab)
-      return_value <- return_value[!dup_flag, !dup_flag, drop = FALSE]
+      if (length(dup_flag) == nrow(return_value)) {
+        return_value <- return_value[!dup_flag, !dup_flag, drop = FALSE]
+      }
     } else {
       lav_msg_warn(
         gettext("alias is TRUE, but equality constraints do not appear

@@ -1140,6 +1140,9 @@ lav_start <- function(start_method = "default",
     if (is.null(start_user$group)) {
       start_user$group <- rep(1L, length(start_user$lhs))
     }
+    # multilevel: the same parameter (lhs, op, rhs, group) can appear in
+    # more than one level; match the level too, if both tables have one
+    match_level <- !is.null(start_user$level) && !is.null(lavpartable$level)
 
     # FIXME: avoid for loop!!!
     for (i in seq_along(lavpartable$lhs)) {
@@ -1153,6 +1156,10 @@ lav_start <- function(start_method = "default",
         start_user$op == op &
         start_user$rhs == rhs &
         start_user$group == grp)
+      if (match_level && length(start_user_idx) > 1L) {
+        start_user_idx <- start_user_idx[
+          start_user$level[start_user_idx] == lavpartable$level[i]]
+      }
       if (length(start_user_idx) == 1L &&
         is.finite(start_user$est[start_user_idx])) {
         start[i] <- start_user$est[start_user_idx]
