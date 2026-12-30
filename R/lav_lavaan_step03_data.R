@@ -61,6 +61,29 @@ lav_step03_data <- function(slot_data = NULL,
     } else {
       ov_names
     }
+    # multilevel + conditional.x: per level, the 'y' variables come first,
+    # followed by the covariates of this level; this is the order of the
+    # variables in the (unconditional) moments that are constructed from
+    # the conditional model-implied statistics (see
+    # lav_model_implied_cond2uncond()), and the sample statistics, the h1
+    # moments and the two-level kernels must use the same order; note: a
+    # covariate that is part of both levels is not a covariate here (it is
+    # decomposed, just like the 'y' variables)
+    if (lavoptions$conditional.x && length(ov_names_l) > 0L &&
+        length(ov_names_l[[1]]) > 1L) {
+      for (g in seq_along(ov_names_l)) {
+        tmp_x <- if (is.list(ov_names_x)) {
+          ov_names_x[[min(g, length(ov_names_x))]]
+        } else {
+          ov_names_x
+        }
+        tmp_all <- unlist(ov_names_l[[g]])
+        tmp_x <- tmp_x[!tmp_x %in% tmp_all[duplicated(tmp_all)]]
+        ov_names_l[[g]] <- lapply(ov_names_l[[g]], function(x) {
+          c(x[!x %in% tmp_x], x[x %in% tmp_x])
+        })
+      }
+    }
     lavdata <- lav_lavdata(
       data = data,
       group = group,

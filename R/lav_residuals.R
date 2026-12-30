@@ -971,13 +971,13 @@ lav_residuals <- function(object, type = "raw", h1 = TRUE,
       !lavmodel@categorical) {
     for (g in seq_len(lavdata@ngroups)) {
       b_w <- (g - 1L) * lavdata@nlevels + 1L
-      ov_w <- object@pta$vnames$ov[[b_w]]
+      ov_w <- lav_object_ov_names_layout(object)[[b_w]]
       if (is.null(est_list[[b_w]][["mean"]])) {
         next
       }
       for (l in seq_len(lavdata@nlevels)[-1L]) {
         b_l <- (g - 1L) * lavdata@nlevels + l
-        ov_l <- object@pta$vnames$ov[[b_l]]
+        ov_l <- lav_object_ov_names_layout(object)[[b_l]]
         shared <- ov_w[ov_w %in% ov_l]
         if (length(shared) == 0L ||
             is.null(est_list[[b_l]][["mean"]])) {
@@ -1425,6 +1425,31 @@ lav_residuals_acov_obs <- function(object, h1_acov = "unstructured") {
 lav_residuals_uncond_2l <- function(object) {
   object@Model@conditional.x && object@Data@nlevels > 1L &&
     !object@Model@categorical
+}
+
+# the names of the observed variables per block, in the order of the
+# (unconditional) sample statistics, h1 moments and model-implied moments
+# of the block; this is the order of the parameter table (pta$vnames$ov),
+# except for two-level models with conditional.x = TRUE: there, the 'y'
+# variables come first, followed by the covariates of the level (see
+# lav_step03_data() and lav_model_implied_cond2uncond())
+lav_object_ov_names_layout <- function(object) {
+  ov_names <- object@pta$vnames$ov
+  lavdata <- object@Data
+  if (lavdata@nlevels > 1L && object@Model@conditional.x &&
+      length(lavdata@ov.names.l) == lavdata@ngroups) {
+    for (g in seq_len(lavdata@ngroups)) {
+      for (l in seq_len(lavdata@nlevels)) {
+        b <- (g - 1L) * lavdata@nlevels + l
+        tmp <- lavdata@ov.names.l[[g]][[l]]
+        if (b <= length(ov_names) && length(tmp) == length(ov_names[[b]]) &&
+            all(tmp %in% ov_names[[b]])) {
+          ov_names[[b]] <- tmp
+        }
+      }
+    }
+  }
+  ov_names
 }
 
 # the 'unconditional' version of a two-level conditional.x object, to
@@ -1976,7 +2001,7 @@ lav_residuals_se <- function(object, type = "raw", z_type = "standardized",
 
   # labels
   if (add_labels) {
-    ov_names <- object@pta$vnames$ov
+    ov_names <- lav_object_ov_names_layout(object)
     # ov_names_res <- object@pta$vnames$ov.nox
     # ov_names_x <- object@pta$vnames$ov.x
   }

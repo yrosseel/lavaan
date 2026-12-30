@@ -759,23 +759,17 @@ lav_mvreg_cl_sc_2l <- function(y1 = NULL,
   # residuals for 'Y'
   y1_wb <- y1[, y1_idx, drop = FALSE]
 
-  if (length(x1_idx) > 0L) {
-    exo_wb <- cbind(1, y1[, x1_idx, drop = FALSE])
-    y1_wb_hat <- exo_wb %*% beta_wb
-    y1_wb_res <- y1_wb - y1_wb_hat
-  } else {
-    y1_wb_res <- y1_wb
-  }
+  # (if there are no covariates at all -- only covariates that are part of
+  #  both levels, which are 'y' variables here -- exo_wb is a column of
+  #  ones, and beta_wb contains the intercepts only)
+  exo_wb <- cbind(1, y1[, x1_idx, drop = FALSE])
+  y1_wb_hat <- exo_wb %*% beta_wb
+  y1_wb_res <- y1_wb - y1_wb_hat
 
   # residuals 'Y' (level 2)
   y2 <- ylp[[2]]$Y2
-  if (length(x1_idx) > 0L) {
-    exo_wb2 <- cbind(1, y2[, x1_idx, drop = FALSE])
-    y2w_res <- y2[, y1_idx, drop = FALSE] - exo_wb2 %*% beta_wb
-  } else {
-    exo_wb2 <- matrix(1, nrow(y2), 1L)
-    y2w_res <- y2[, y1_idx, drop = FALSE]
-  }
+  exo_wb2 <- cbind(1, y2[, x1_idx, drop = FALSE])
+  y2w_res <- y2[, y1_idx, drop = FALSE] - exo_wb2 %*% beta_wb
 
   # residual 'Z' (level 2)
   if (length(between_y_idx) > 0L) {

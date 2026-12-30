@@ -1261,7 +1261,7 @@ lav_inspect_sampstat <- function(object, h1 = TRUE,
     add_labels = FALSE, add_class = FALSE, drop_list_single_group = FALSE) {
 
   nblocks <- object@Model@nblocks
-  ov_names <- object@pta$vnames$ov
+  ov_names <- lav_object_ov_names_layout(object)
   ov_names_res <- object@pta$vnames$ov.nox
   ov_names_x   <- object@pta$vnames$ov.x
 
@@ -1805,7 +1805,7 @@ lav_inspect_implied <- function(object,
 
   lav_object_casewise_check(object, gettext("model-implied moments"))
   nblocks <- object@Model@nblocks
-  ov_names <- object@pta$vnames$ov
+  ov_names <- lav_object_ov_names_layout(object)
   ov_names_res <- object@pta$vnames$ov.nox
   ov_names_x   <- object@pta$vnames$ov.x
 

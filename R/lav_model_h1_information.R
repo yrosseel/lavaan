@@ -1051,10 +1051,45 @@ lav_model_h1_info_uncond2cond <- function(info = NULL, lavimplied = NULL,
   jac <- lav_model_implied_cond2uncond_jac(
     lavimplied = lavimplied, ngroups = ngroups, lavmodel = lavmodel
   )
+  # the 'own' unconditional moment of each conditional statistic: the mean
+  # for an intercept, the covariance with the covariate for a slope, and
+  # the (co)variance for a residual (co)variance; this is the Jacobian if
+  # the slopes and the means of the covariates are zero, and the covariance
+  # matrix of the covariates is the identity matrix
+  implied0 <- lavimplied
+  for (b in seq_along(implied0$res.cov)) {
+    if (!is.null(implied0$res.slopes[[b]])) {
+      implied0$res.slopes[[b]][] <- 0
+    }
+    if (!is.null(implied0$mean.x[[b]])) {
+      implied0$mean.x[[b]][] <- 0
+    }
+    if (!is.null(implied0$cov.x[[b]]) && NROW(implied0$cov.x[[b]]) > 0L) {
+      implied0$cov.x[[b]] <- diag(NROW(implied0$cov.x[[b]]))
+    }
+  }
+  jac0 <- lav_model_implied_cond2uncond_jac(
+    lavimplied = implied0, ngroups = ngroups, lavmodel = lavmodel
+  )
   if (!is.null(g)) {
     jac <- jac[g]
+    jac0 <- jac0[g]
   }
   for (i in seq_along(info)) {
+    # a covariate that is part of both levels is a 'y' variable in the
+    # conditional statistics (with an intercept, slopes on the other
+    # covariates of its level, and a residual variance), but its moments
+    # are fixed: the rows of its mean and its (co)variances are zero in
+    # the unconditional information matrix; the same should hold for its
+    # conditional statistics (just like the rows of Delta): without this,
+    # the slopes pick up information from the covariances with the other
+    # variables, and the information matrix is singular
+    zero_row <- diag(info[[i]]) == 0
+    if (any(zero_row)) {
+      own_zero <- colSums(abs(jac0[[i]][zero_row, , drop = FALSE])) > 0 &
+        colSums(abs(jac0[[i]][!zero_row, , drop = FALSE])) == 0
+      jac[[i]][, own_zero] <- 0
+    }
     info[[i]] <- crossprod(jac[[i]], info[[i]] %*% jac[[i]])
   }
   info

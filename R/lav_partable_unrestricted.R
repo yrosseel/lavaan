@@ -238,6 +238,20 @@ lav_pt_indep_or_unrestricted <- function(lavobject = NULL,
         ov_names_nox <- lavpta$vnames$ov.nox[[b]]
       }
 
+      # multilevel: the h1 moments (see below) follow the order of the
+      # variables in lavdata; this is the order of the parameter table,
+      # except if conditional.x = TRUE (see lav_step03_data())
+      ov_x_idx <- NULL
+      if (nlevels > 1L && !conditional_x && !is.null(lavpta) &&
+          length(lavdata@ov.names.l) >= g) {
+        tmp_names <- lavdata@ov.names.l[[g]][[l]]
+        if (length(tmp_names) == length(ov_names) &&
+            all(tmp_names %in% ov_names)) {
+          ov_names <- tmp_names
+        }
+        ov_x_idx <- match(lavpta$vnames$ov.x[[b]], ov_names)
+      }
+
       # only for multilevel, overwrite sample.cov and sample_mean
       if (nlevels > 1L) {
         if (independent) {
@@ -253,7 +267,9 @@ lav_pt_indep_or_unrestricted <- function(lavobject = NULL,
           } else if (length(ov_names_x) > 0L) {
             # better use lavdata@Lp[[g]]$ov.x.idx??
             # in case we have x/y mismatch across levels?
-            ov_x_idx <- lavpta$vidx$ov.x[[b]]
+            if (is.null(ov_x_idx)) {
+              ov_x_idx <- lavpta$vidx$ov.x[[b]]
+            }
             sample_cov_x <- lavh1$implied$cov[[b]][ov_x_idx,
               ov_x_idx,
               drop = FALSE

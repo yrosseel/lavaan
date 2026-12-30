@@ -947,6 +947,17 @@ lav_start <- function(start_method = "default",
           if (length(this_block_x) == 0L) {
             next
           }
+          if (conditional_x) {
+            # the order of the variables in the h1 moments: the covariates
+            # of this level (not those that are part of both levels) come
+            # last (see lav_step03_data())
+            tmp_blocks <- (g - 1L) * nlevels + seq_len(nlevels)
+            tmp_other <- lav_pt_vnames(lavpartable, "ov",
+              block = tmp_blocks[tmp_blocks != block])
+            tmp_x <- this_block_x[!this_block_x %in% tmp_other]
+            this_block_ov <- c(this_block_ov[!this_block_ov %in% tmp_x],
+                               this_block_ov[this_block_ov %in% tmp_x])
+          }
 
           # var/cov
           exo_idx <- which(lavpartable$group == group_values[g] &
