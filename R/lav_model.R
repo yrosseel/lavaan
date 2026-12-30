@@ -225,28 +225,13 @@ lav_model <- function(lavpartable = NULL,
     ov_num <- lav_pt_vnames(lavpartable, "ov.num", block = g)
     if (lavoptions$conditional.x) {
       if (nlevels > 1L) {
-        if (ngroups == 1L) {
-          other_block_names <- lav_pt_vnames(lavpartable, "ov",
-            block = seq_len(nblocks)[-g]
-          )
-        } else {
-          # TEST ME!
-          # which group is this?
-          this_group <- ceiling(g / nlevels)
-          blocks_within_group <- (this_group - 1L) * nlevels + seq_len(nlevels)
-          other_block_names <- lav_pt_vnames(lavpartable, "ov",
-            block = blocks_within_group[blocks_within_group != g]
-          )
-        }
-
-
-        if (length(ov_names_x) > 0L) {
-          idx <- which(ov_names_x %in% other_block_names)
-          if (length(idx) > 0L) {
-            ov_names_nox <- unique(c(ov_names_nox, ov_names_x[idx]))
-            ov_names_x <- ov_names_x[-idx]
-            ov_names <- ov_names_nox
-          }
+        condx_names <- lav_pt_vnames_condx_2l(lavpartable,
+          block = g, nlevels = nlevels
+        )
+        if (length(condx_names$x) < length(ov_names_x)) {
+          ov_names_nox <- condx_names$y
+          ov_names_x <- condx_names$x
+          ov_names <- ov_names_nox
         }
       }
       nvar[g] <- length(ov_names_nox)

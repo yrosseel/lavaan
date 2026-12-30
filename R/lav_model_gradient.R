@@ -1278,18 +1278,23 @@ lav_model_delta <- function(lavmodel = NULL, glist = NULL,
 # does not apply
 #
 # if conditional.x = TRUE, the Jacobian is in the conditional statistic
-# space, and no folding is needed; but cond2uncond = TRUE returns the
-# indices that are needed to fold its unconditional counterpart (see
-# lav_model_delta_cond2uncond): the variables are then ordered as [y, x]
-# per level, so that the positions of the (shared) y variables are the
-# same as in the conditional representation
+# space, with the rows vecr(cbind(res.int, res.slopes)), vech(res.cov) per
+# level; the same convention is used for the intercepts: the within-level
+# intercept of a shared variable is a function of the model parameters if
+# the variable depends on a covariate that is part of both levels (which
+# has a nonzero, fixed, within-level intercept if it is regressed on the
+# other covariates of the within level)
+#
+# cond2uncond = TRUE returns the indices that are needed to fold the
+# unconditional counterpart (see lav_model_delta_cond2uncond): the
+# variables are then ordered as [y, x] per level, so that the positions of
+# the (shared) y variables are the same as in the conditional representation
 lav_model_delta_fold_idx <- function(lavmodel = NULL, g = 1L,
                                      nrow_w = 0L, nrow_b = 0L,
                                      cond2uncond = FALSE) {
   empty <- list(w_idx = integer(0L), b_idx = integer(0L))
   if (!lavmodel@multilevel || !lavmodel@meanstructure ||
-      (lavmodel@conditional.x && !cond2uncond) || lavmodel@categorical ||
-      lavmodel@group.w.free || lavmodel@correlation ||
+      lavmodel@categorical || lavmodel@group.w.free || lavmodel@correlation ||
       !lavmodel@estimator %in% c("ML", "REML")) {
     return(empty)
   }
@@ -1312,16 +1317,21 @@ lav_model_delta_fold_idx <- function(lavmodel = NULL, g = 1L,
   if (is.null(ov_names[[1L]]) || is.null(ov_names[[2L]])) {
     return(empty)
   }
+  # (conditional.x: the intercepts and slopes of each variable)
+  nexo <- c(0L, 0L)
+  if (lavmodel@conditional.x && !cond2uncond) {
+    nexo <- lavmodel@nexo[(g - 1L) * 2L + 1:2]
+  }
   if (!cond2uncond &&
-      (nrow_w != p_w + p_w * (p_w + 1L) / 2L ||
-       nrow_b != p_b + p_b * (p_b + 1L) / 2L)) {
+      (nrow_w != p_w * (1L + nexo[1L]) + p_w * (p_w + 1L) / 2L ||
+       nrow_b != p_b * (1L + nexo[2L]) + p_b * (p_b + 1L) / 2L)) {
     return(empty)
   }
 
   shared <- ov_names[[1L]][ov_names[[1L]] %in% ov_names[[2L]]]
   list(
-    w_idx = match(shared, ov_names[[1L]]),
-    b_idx = match(shared, ov_names[[2L]])
+    w_idx = (match(shared, ov_names[[1L]]) - 1L) * (1L + nexo[1L]) + 1L,
+    b_idx = (match(shared, ov_names[[2L]]) - 1L) * (1L + nexo[2L]) + 1L
   )
 }
 

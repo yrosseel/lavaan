@@ -7,6 +7,7 @@ lav_step03_data <- function(slot_data = NULL,
                                    cluster = NULL,
                                    ov_names_x = NULL,
                                    ov_names_l = NULL,
+                                   ov_names_l_condx = NULL,
                                    ov_names_aux = NULL,
                                    ov_names_dv = NULL,
                                    ordered = NULL,
@@ -68,20 +69,27 @@ lav_step03_data <- function(slot_data = NULL,
     # lav_model_implied_cond2uncond()), and the sample statistics, the h1
     # moments and the two-level kernels must use the same order; note: a
     # covariate that is part of both levels is not a covariate here (it is
-    # decomposed, just like the 'y' variables)
+    # decomposed, just like the 'y' variables), and it comes after the
+    # other 'y' variables, as in the model matrices (see
+    # lav_pt_vnames_condx_2l())
     if (lavoptions$conditional.x && length(ov_names_l) > 0L &&
         length(ov_names_l[[1]]) > 1L) {
       for (g in seq_along(ov_names_l)) {
-        tmp_x <- if (is.list(ov_names_x)) {
-          ov_names_x[[min(g, length(ov_names_x))]]
-        } else {
-          ov_names_x
+        for (l in seq_along(ov_names_l[[g]])) {
+          tmp <- unlist(ov_names_l_condx[[g]][[l]], use.names = FALSE)
+          if (setequal(tmp, ov_names_l[[g]][[l]])) {
+            ov_names_l[[g]][[l]] <- tmp
+          }
         }
-        tmp_all <- unlist(ov_names_l[[g]])
-        tmp_x <- tmp_x[!tmp_x %in% tmp_all[duplicated(tmp_all)]]
-        ov_names_l[[g]] <- lapply(ov_names_l[[g]], function(x) {
-          c(x[!x %in% tmp_x], x[x %in% tmp_x])
-        })
+        # the two-level kernels assume that the variables of the first level
+        # have the same order in the data: rearrange them, without changing
+        # the positions of the variables that are only part of level 2
+        tmp_ov_names <- lav_step03_data_reorder(
+          tmp_ov_names, ov_names_l[[g]][[1]], g
+        )
+        ov_names_x <- lav_step03_data_reorder(
+          ov_names_x, ov_names_l[[g]][[1]], g
+        )
       }
     }
     lavdata <- lav_lavdata(
@@ -291,4 +299,21 @@ lav_step03_data <- function(slot_data = NULL,
     lavdata    = lavdata,
     lavoptions = lavoptions
   )
+}
+
+# rearrange the elements of x (or x[[g]], if x is a list with an element for
+# each group) that are part of 'target', so that they have the same order as
+# in 'target'; the positions of all the other elements do not change
+lav_step03_data_reorder <- function(x, target, g = 1L) {
+  reorder_names <- function(v) {
+    pos <- which(v %in% target)
+    v[pos] <- target[target %in% v]
+    v
+  }
+  if (!is.list(x)) {
+    x <- reorder_names(x)
+  } else if (g <= length(x)) {
+    x[[g]] <- reorder_names(x[[g]])
+  }
+  x
 }

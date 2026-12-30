@@ -523,12 +523,7 @@ lav_test_browne_2l <- function(lavobject = NULL,
       fold$b_idx <- length(s_h1_w) + fold$b_idx
       res[[g]][fold$b_idx] <- res[[g]][fold$b_idx] + res[[g]][fold$w_idx]
       res[[g]][fold$w_idx] <- 0
-      if (condx_flag) {
-        # the unconditional Delta is already folded (lav_model_delta)
-        delta[[g]][fold$b_idx, ] <- delta[[g]][fold$b_idx, , drop = FALSE] +
-          delta[[g]][fold$w_idx, , drop = FALSE]
-        delta[[g]][fold$w_idx, ] <- 0
-      }
+      # (Delta is already folded, see lav_model_delta())
     }
     fold_idx[[g]] <- fold
   }

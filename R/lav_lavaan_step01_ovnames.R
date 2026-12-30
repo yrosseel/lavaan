@@ -499,6 +499,8 @@ lav_step01_ovnames_namesl <- function(data = NULL,
       )
     }
     ov_names_l <- vector("list", length = tmp_ngroups) # per group
+    pt_l <- tmp_lav
+    nlevels <- tmp_nlevels
 
     for (g in seq_len(tmp_ngroups)) {
       ov_names_l[[g]] <- vector("list", length = tmp_nlevels)
@@ -528,6 +530,7 @@ lav_step01_ovnames_namesl <- function(data = NULL,
         lav_msg_stop(gettext("cluster argument is missing."))
       }
 
+      pt_l <- flat_model
       ngroups <- lav_pt_ngroups(flat_model)
       group_values <- lav_pt_group_values(flat_model)
       ov_names_l <- vector("list", length = ngroups)
@@ -542,9 +545,20 @@ lav_step01_ovnames_namesl <- function(data = NULL,
     }
   }
 
+  # per group and per level: the 'y' variables and the covariates; only
+  # needed if conditional.x = TRUE (see lav_step03_data())
+  ov_names_l_condx <- lapply(seq_along(ov_names_l), function(g) {
+    lapply(seq_len(nlevels), function(l) {
+      lav_pt_vnames_condx_2l(pt_l,
+        block = (g - 1L) * nlevels + l, nlevels = nlevels
+      )
+    })
+  })
+
   list(
     flat_model = flat_model,
-    ov_names_l = ov_names_l
+    ov_names_l = ov_names_l,
+    ov_names_l_condx = ov_names_l_condx
   )
 }
 

@@ -265,6 +265,7 @@ lavaan <- function(
   )
   flat_model <- temp$flat_model
   ov_names_l <- temp$ov_names_l
+  ov_names_l_condx <- temp$ov_names_l_condx
 
   # ------------ ov.names 6 ------ sanity check ordered --------------
   ordered_orig <- ordered
@@ -506,6 +507,7 @@ lavaan <- function(
     cluster          = cluster,
     ov_names_x       = ov_names_x,
     ov_names_l       = ov_names_l,
+    ov_names_l_condx = ov_names_l_condx,
     ov_names_aux     = ov_names_aux,
     ov_names_dv      = dv_data_names_all,
     ordered          = ordered,

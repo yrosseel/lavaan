@@ -1426,3 +1426,34 @@ lav_pt_vnames <- function(partable, type = NULL, ...,
   # ----- lav_pt_vnames ---- common ------------------------
   return_value
 }
+
+# two-level models with conditional.x = TRUE: the observed variables of a
+# block (level), split in
+# - y: the variables that are modeled in this block, in the order of the
+#      rows of the lambda matrix: the 'ov.nox' variables, followed by the
+#      covariates that are also part of the other level (these are
+#      decomposed in a within and a between part, just like the endogenous
+#      variables); of the latter, those that are endogenous at the other
+#      level come first (this is also their order in the data, see
+#      lav_step03_data())
+# - x: the covariates that are only part of this block, in the order of the
+#      columns of the gamma matrix
+# this order is used by the model matrices, the data (and therefore the
+# sample statistics and the h1 moments) and the starting values
+lav_pt_vnames_condx_2l <- function(partable, block = 1L, nlevels = 2L) {
+  group <- ceiling(block / nlevels)
+  other_blocks <- setdiff((group - 1L) * nlevels + seq_len(nlevels), block)
+
+  y_names <- lav_pt_vnames(partable, "ov.nox", block = block)
+  x_names <- lav_pt_vnames(partable, "ov.x", block = block)
+  other_ov <- unlist(lav_pt_vnames(partable, "ov", block = other_blocks))
+  other_y <- unlist(lav_pt_vnames(partable, "ov.nox", block = other_blocks))
+
+  split_x <- x_names[x_names %in% other_ov]
+  split_x <- c(split_x[split_x %in% other_y], split_x[!split_x %in% other_y])
+
+  list(
+    y = unique(c(y_names, split_x)),
+    x = x_names[!x_names %in% split_x]
+  )
+}

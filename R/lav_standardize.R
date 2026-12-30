@@ -97,11 +97,27 @@ lav_standardize_constraints <- function(out, partable, lavmodel) {
   out
 }
 
+# conditional.x = TRUE: the names of the 'y' variables (the rows of lambda)
+# and the names of the covariates (the rows of cov.x) in block 'g'. For
+# two-level models, a covariate that is part of both levels is one of the
+# 'y' variables in the model matrices (see lav_pt_vnames_condx_2l())
+lav_standardize_condx_names <- function(lavmodel, lavpartable, g) {
+  if (lavmodel@multilevel) {
+    lav_pt_vnames_condx_2l(lavpartable, block = g,
+      nlevels = lavmodel@nblocks %/% lavmodel@ngroups)
+  } else {
+    list(
+      y = lav_pt_vnames(lavpartable, "ov.nox", block = g),
+      x = lav_pt_vnames(lavpartable, "ov.x", block = g)
+    )
+  }
+}
+
 # Observed-variable standard deviations (and variances) for block 'g'.
 # Returns the (possibly conditional.x-extended) ov.names together with the
 # vectors of SDs ('ov') and variances ('ov2').
 lav_standardize_ov_sd <- function(lavpartable, g, vy = NULL, ov_var = NULL,
-                                  conditional_x = FALSE, cov_x = NULL) {
+                                  lavmodel = NULL, cov_x = NULL) {
   ov_names <- lav_pt_vnames(lavpartable, "ov", block = g) # not user
 
   if (is.null(ov_var)) {
@@ -123,11 +139,12 @@ lav_standardize_ov_sd <- function(lavpartable, g, vy = NULL, ov_var = NULL,
     ov <- sqrt(ov2)
   }
 
-  if (conditional_x) {
+  if (lavmodel@conditional.x) {
     # extend OV with ov.names.x
-    ov_names_x <- lav_pt_vnames(lavpartable, "ov.x", block = g)
-    ov_names_nox <- lav_pt_vnames(lavpartable, "ov.nox", block = g)
-    ov_names <- c(ov_names_nox, ov_names_x)
+    ov_names <- unlist(
+      lav_standardize_condx_names(lavmodel, lavpartable, g),
+      use.names = FALSE
+    )
     ov2 <- c(ov2, diag(cov_x[[g]]))
     ov <- c(ov, sqrt(diag(cov_x[[g]])))
   }
@@ -819,7 +836,7 @@ lav_standardize_all <- function(lavobject = NULL,
     for (g in 1:lavmodel@nblocks) {
       tmp <- lav_standardize_ov_sd(
         lavpartable = lavpartable, g = g, vy = vy, ov_var = ov_var,
-        conditional_x = lavmodel@conditional.x, cov_x = cov_x
+        lavmodel = lavmodel, cov_x = cov_x
       )
       ov_names_g <- tmp$ov_names
       n_ov <- length(ov_names_g)
@@ -874,7 +891,7 @@ lav_standardize_all <- function(lavobject = NULL,
 
     tmp <- lav_standardize_ov_sd(
       lavpartable = lavpartable, g = g, vy = vy, ov_var = ov_var,
-      conditional_x = lavmodel@conditional.x, cov_x = cov_x
+      lavmodel = lavmodel, cov_x = cov_x
     )
     ov_names <- tmp$ov_names
     ov <- tmp$ov
