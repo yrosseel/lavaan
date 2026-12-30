@@ -601,6 +601,13 @@ lav_lavaan_lavinspect <- function(object,
 
 
     #### NACOV samplestats ####
+  } else if (what == "gamma.stored" || what == "nacov.stored") {
+    # is Gamma stored in the object (no computation needed)?
+    nacov <- object@SampleStats@NACOV
+    length(nacov) > 0L && !is.null(nacov[[1]]) && length(nacov[[1]]) > 0L
+  } else if (what == "gamma.user" || what == "nacov.user") {
+    # was Gamma provided by the user (the NACOV argument, or lavMoments)?
+    isTRUE(object@SampleStats@NACOV.user)
   } else if (what == "gamma" || what == "sampstat.nacov") {
     lav_inspect_sampstat_gamma(object,
       add_labels = add_labels, add_class = add_class,
@@ -676,6 +683,19 @@ lav_lavaan_lavinspect <- function(object,
       augmented = TRUE, inverted = TRUE,
       add_labels = add_labels, add_class = add_class)
 
+  } else if (grepl(paste0("^h1\\.information(\\.expected|\\.observed|",
+    "\\.first\\.order)?\\.(un)?structured$"), what)) {
+    # explicit type of h1 information, whatever the options of the fit
+    h1_type <- sub("^.*\\.", "", what)
+    info_type <- sub("\\.(un)?structured$", "", what)
+    info_type <- sub("^h1\\.information\\.?", "", info_type)
+    if (!nzchar(info_type)) {
+      info_type <- "default"
+    }
+    lav_inspect_h1_info(object, information = info_type,
+      h1_information = h1_type, inverted = FALSE,
+      add_labels = add_labels, add_class = add_class,
+      drop_list_single_group = drop_list_single_group)
   } else if (what == "h1.information") {
     lav_inspect_h1_info(object, information = "default",
       h1_information = "default", inverted = FALSE,

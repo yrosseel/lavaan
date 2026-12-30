@@ -210,10 +210,33 @@ lav_inspect_con_info <- function(object) {
     k_par_labels <- NULL
   }
 
-  # offset vector: only available in the linear-equality-only regime,
-  # where theta = k0 + K %*% theta.reduced
-  if (lavmodel@eq.constraints) {
-    k0 <- lavmodel@eq.constraints.k0
+  # ---------------- flags ----------------
+  # nonlinear equality constraints: the explicit nonlinear "==" rows, and
+  # the rotation constraints of an EFA/ESEM model
+  ceq_nonlinear <- length(lavmodel@ceq.nonlinear.idx) > 0L ||
+    nrow(ceq_jac) > n_ceq_fun
+  cin_nonlinear <- length(lavmodel@cin.nonlinear.idx) > 0L
+  # the first rows of the inequality constraints are the finite bounds
+  n_bounds <- length(upper_pt_idx) + length(lower_pt_idx)
+  if (n_bounds > n_cin) {
+    n_bounds <- n_cin
+  }
+
+  # offset vector: available if all the equality constraints are affine;
+  # every parameter vector that satisfies them can then be written as
+  # theta = k0 + K %*% theta.reduced (in the coordinates of the rows of K)
+  if (ceq_nonlinear) {
+    k0 <- NULL
+  } else if (lavmodel@eq.constraints) {
+    k0 <- as.numeric(lavmodel@eq.constraints.k0)
+  } else if (nrow(ceq_jac) == 0L) {
+    # no equality constraints, or simple equality constraints that are
+    # absorbed in the parameter vector
+    k0 <- numeric(nrow(k))
+  } else if (!anyNA(ceq_rhs) && ncol(ceq_jac) == nrow(k)) {
+    # affine equality constraints together with inequality constraints
+    # or bounds: the minimum norm solution of ceq_jac %*% theta = ceq_rhs
+    k0 <- as.numeric(MASS::ginv(ceq_jac) %*% ceq_rhs)
   } else {
     k0 <- NULL
   }
@@ -226,6 +249,8 @@ lav_inspect_con_info <- function(object) {
     cin_lambda = cin_lambda,
     k = k, k_par_labels = k_par_labels, k0 = k0,
     ceq_simple = absorbed,
+    ceq_nonlinear = ceq_nonlinear, cin_nonlinear = cin_nonlinear,
+    n_bounds = n_bounds,
     labels_free = labels_free, cin_par_labels = cin_par_labels
   )
 }
@@ -255,8 +280,8 @@ lav_inspect_con <- function(object, add_labels = FALSE,
     names(cin_rhs) <- names(cin_slack) <- info$cin_names
     names(cin_active) <- names(cin_lambda) <- info$cin_names
     rownames(k) <- info$k_par_labels
-    if (!is.null(k0)) {
-      names(k0) <- info$labels_free
+    if (!is.null(k0) && length(k0) == length(info$k_par_labels)) {
+      names(k0) <- info$k_par_labels
     }
   }
 
@@ -286,7 +311,10 @@ lav_inspect_con <- function(object, add_labels = FALSE,
     cin.lambda = cin_lambda,
     k = k,
     k0 = k0,
-    ceq.simple = info$ceq_simple
+    ceq.simple = info$ceq_simple,
+    ceq_nonlinear = info$ceq_nonlinear,
+    cin_nonlinear = info$cin_nonlinear,
+    n_bounds = info$n_bounds
   )
 }
 

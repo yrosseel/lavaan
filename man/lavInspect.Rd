@@ -350,7 +350,17 @@ Observed sample statistics:
         that are used in the estimation. In the case of multiple groups:
         a list of vectors.}
     \item{\code{"gamma"}:}{N times the asymptotic variance matrix of the
-        sample statistics. Alias: \code{"sampstat_nacov"}.}
+        sample statistics. Alias: \code{"sampstat_nacov"}. If this matrix
+        is not stored in the fitted object, it is computed (see
+        \code{"gamma_stored"}).}
+    \item{\code{"gamma_stored"}:}{Logical. \code{TRUE} if the
+        \code{"gamma"} matrix is stored in the fitted object, so that
+        requesting it does not need any computation; \code{FALSE} if it
+        would be computed from the data. Alias: \code{"nacov_stored"}.}
+    \item{\code{"gamma_user"}:}{Logical. \code{TRUE} if the
+        \code{"gamma"} matrix was provided by the user (the \code{NACOV}
+        argument, or a \code{lavMoments} object that contains it).
+        Alias: \code{"nacov_user"}.}
     \item{\code{"group_w"}:}{Numeric vector. The observed group weights:
         the logarithm of the (effective) number of observations in each
         group. This is the same metric as the \code{group.w} element
@@ -660,6 +670,17 @@ Gradient, Hessian, observed, expected and first.order information matrices:
     \item{\code{"h1_information_first_order"}:}{Matrix containing the
         first.order information matrix for the unrestricted h1 model.
         Alias: \code{"h1_first_order"}.}
+    \item{\code{"h1_information_observed_unstructured"}:}{Each of the
+        four keywords above can be followed by \code{"_structured"} or
+        \code{"_unstructured"}, to request this type of h1 information
+        explicitly, whatever the value of the \code{h1_information} option
+        that was used to fit the model. The structured version is
+        evaluated at the model-implied moments, the unstructured version
+        at the moments of the unrestricted (h1) model. For example,
+        \code{"h1_information_observed_unstructured"} with
+        \code{missing = "ml"} is the observed information matrix of the
+        saturated model, evaluated at the (EM) estimates of the saturated
+        model; it does not depend on the fitted model.}
 }
 
 Variance covariance matrix of the model parameters:
@@ -729,14 +750,24 @@ columns to free parameters:
         (logical; \code{TRUE} for inequality constraints that were binding
         at the solution), \code{$cin.lambda}, \code{$k} (see
         \code{"constraints_nullspace"} below), \code{$k0} (offset
-        vector; only non-\code{NULL} when the model contains only linear
-        equality constraints, in which case any admissible parameter
-        vector can be written as \code{theta = k0 + K \%*\% theta.reduced}),
-        and \code{$ceq.simple} (logical; \code{TRUE} when simple equality
+        vector, with one element for each row of \code{$k}; if all the
+        equality constraints are linear, every parameter vector that
+        satisfies them can be written as
+        \code{theta = k0 + K \%*\% theta.reduced}; a vector of zeros if
+        there are no equality constraints, or only simple ones that were
+        absorbed; \code{NULL} if there are nonlinear equality
+        constraints), \code{$ceq.simple} (logical; \code{TRUE} when
+        simple equality
         constraints (\code{a == b}) were absorbed into the parameter
         vector (see the \code{ceq_simple} option), so that the free
         parameter vector already satisfies them and \code{$ceq.jac} is
-        empty). The inequality rows appear in this order: finite upper
+        empty), \code{$ceq_nonlinear} (logical; \code{TRUE} if there are
+        nonlinear equality constraints, including the rotation constraints
+        of an EFA or ESEM model; \code{$k} is then the tangent space at
+        the estimates only), \code{$cin_nonlinear} (logical; \code{TRUE}
+        if there are nonlinear inequality constraints), and
+        \code{$n_bounds} (the number of finite lower and upper bounds;
+        these are the first rows of \code{$cin.jac}). The inequality rows appear in this order: finite upper
         bounds, finite lower bounds, explicit \code{"<"}/\code{">"}
         constraints; all are written in slack form (the row value is
         nonnegative at an admissible point). Alias: \code{"con"}.}
