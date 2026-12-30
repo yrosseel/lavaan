@@ -2013,7 +2013,14 @@ lav_model_est_h1_saturated <- function(lavmodel = NULL,
   # mean minus the within-level mean, and pinning it at its h1 value would
   # bias both the intercept and the slope. In that case, we do not pin
   # the between-level means of the shared variables
-  implied_start <- delta_start <- NULL
+  #
+  # the starting values alone can not tell us if a within-level mean is
+  # structurally zero: for an indirect effect of a within-level covariate
+  # (y ~ m and m ~ x, both slopes starting at zero), both the mean of y and
+  # its derivatives are zero at the starting values; therefore, we also
+  # compute the within-level means at a perturbed (generic) parameter
+  # vector
+  implied_start <- delta_start <- implied_pert <- NULL
   if (lavmodel@meanstructure && nlevels > 1L) {
     implied_start <- try(lav_model_implied(lavmodel), silent = TRUE)
     delta_start <- try(lav_model_delta(lavmodel, fold_means = FALSE),
@@ -2021,6 +2028,13 @@ lav_model_est_h1_saturated <- function(lavmodel = NULL,
     if (inherits(implied_start, "try-error") ||
         inherits(delta_start, "try-error")) {
       return(empty)
+    }
+    x_start <- lav_model_get_parameters(lavmodel)
+    x_pert <- x_start + 0.1 + 0.37 * seq_along(x_start) / length(x_start)
+    implied_pert <- try(lav_model_implied(
+      lav_model_set_parameters(lavmodel, x = x_pert)), silent = TRUE)
+    if (inherits(implied_pert, "try-error")) {
+      implied_pert <- NULL
     }
   }
   shared_mean_free <- function(g) {
@@ -2034,6 +2048,14 @@ lav_model_est_h1_saturated <- function(lavmodel = NULL,
     # the first rows of Delta are the within-level means
     d_w <- delta_start[[g]][w_idx, , drop = FALSE]
     nonzero <- abs(mu_w[w_idx]) > 1e-10 | rowSums(abs(d_w) > 0) > 0L
+    if (is.null(implied_pert)) {
+      # we can not tell: do not pin any of them
+      nonzero[] <- TRUE
+    } else {
+      mu_w_pert <- drop(implied_pert$mean[[(g - 1L) * nlevels + 1L]])
+      nonzero <- nonzero | !is.finite(mu_w_pert[w_idx]) |
+        abs(mu_w_pert[w_idx]) > 1e-10
+    }
     shared[nonzero]
   }
 

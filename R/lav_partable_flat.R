@@ -34,7 +34,8 @@ lav_pt_flat <- function(flat = NULL,
                               group_w_free = FALSE,
                               ngroups = 1L,
                               nthresholds = NULL,
-                              ov_names_x_block = NULL) {
+                              ov_names_x_block = NULL,
+                              ov_names_x_endo = NULL) {
   categorical <- FALSE
 
   # auto.cov.x implies auto.cov.lv.x
@@ -779,7 +780,15 @@ lav_pt_flat <- function(flat = NULL,
   }
 
   # 5a-bis. conditional.x = TRUE
+  # (multilevel only: the covariates in ov_names_x_endo are endogenous at
+  #  another level; here, they are treated as endogenous too: they are not
+  #  flagged as exogenous, their variances and intercepts are free, and so
+  #  are their regressions on the regular covariates of this block)
   if (conditional_x && length(ov_names_x) > 0L) {
+    ov_names_x_all <- ov_names_x
+    ov_names_x <- ov_names_x[!ov_names_x %in% ov_names_x_endo]
+    ov_names_nox <- c(ov_names_nox,
+                      ov_names_x_all[ov_names_x_all %in% ov_names_x_endo])
     # 1. variances/covariances
     exo_var_idx <- which(op == "~~" &
       rhs %in% ov_names_x &

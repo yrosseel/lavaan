@@ -428,12 +428,15 @@ lav_model_pt  <- function(
       }
 
       # new in 0.6-8: if multilevel, use 'global' ov.names.x
+      ov_names_x_endo <- NULL
       if (fixed_x && block_lhs == "level") {
         tmp_ov_names_x <- lav_pt_vnames(flat, "ov.x") # global
         ov_names_x_block <- lav_pt_vnames(flat_block, "ov.x")
         if (length(ov_names_x_block) > 0L) {
           idx <- which(!ov_names_x_block %in% tmp_ov_names_x)
           if (length(idx) > 0L) {
+            # (only used if conditional.x = TRUE)
+            ov_names_x_endo <- ov_names_x_block[idx]
             # warn!
             lav_msg_warn(gettextf(
               "the variable(s) [%s] are exogenous at one level, but endogenous
@@ -499,7 +502,8 @@ lav_model_pt  <- function(
         var_table = var_table, group_equal = NULL,
         group_w_free = group_w_free, ngroups = 1L,
         nthresholds = nthresholds,
-        ov_names_x_block = ov_names_x_block
+        ov_names_x_block = ov_names_x_block,
+        ov_names_x_endo = ov_names_x_endo
       )
       list_block <- as.data.frame(list_block, stringsAsFactors = FALSE)
 
@@ -633,6 +637,15 @@ lav_model_pt  <- function(
     if (length(fix_names_idx) > 0L) {
       tmp_list$free[fix_names_idx] <- 0L
       tmp_list$ustart[fix_names_idx] <- 0
+    }
+    # conditional.x = TRUE: a covariate that is part of both levels is
+    # regressed on the within-only covariates (with fixed slopes); its
+    # within-level intercept is not zero, but minus the within-level mean
+    # that is implied by this regression (it is filled in by lav_start())
+    if (conditional_x && fixed_x && length(fix_names_idx) > 0L) {
+      exo_int_idx <- fix_names_idx[tmp_list$exo[fix_names_idx] == 1L &
+                                   tmp_list$user[fix_names_idx] == 0L]
+      tmp_list$ustart[exo_int_idx] <- as.numeric(NA)
     }
   }
   if (multilevel && any(tmp_list$op == "|")) {

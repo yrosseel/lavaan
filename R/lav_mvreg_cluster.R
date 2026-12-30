@@ -988,8 +988,14 @@ lav_mvreg_cl_sc_2l <- function(y1 = NULL,
   int_b[, ov_y_idx1] <- g_beta_b[, beta_b_idx[1L, ]]
 
   # Pi.B
-  pi_b <- matrix(0, nclusters, p_tilde * (nrow(beta_b) - 1L))
-  col_idx <- lav_mat_vecr(beta_b_tilde[-1L, ov_y_idx1, drop = FALSE])
+  # (the columns of pi_b have their own index: the slopes only, without the
+  #  row of the intercepts; using the index of beta_b_tilde resulted in a
+  #  'subscript out of bounds' error, for example with three y variables
+  #  and a single covariate)
+  npi_b <- nrow(beta_b) - 1L
+  pi_b <- matrix(0, nclusters, p_tilde * npi_b)
+  pi_b_tilde <- matrix(seq_len(npi_b * p_tilde), npi_b, p_tilde)
+  col_idx <- lav_mat_vecr(pi_b_tilde[, ov_y_idx1, drop = FALSE])
   pi_b[, col_idx] <- g_beta_b[, lav_mat_vecr(beta_b_idx[-1L, ]),
                                                                 drop = FALSE]
 
@@ -1007,7 +1013,7 @@ lav_mvreg_cl_sc_2l <- function(y1 = NULL,
     int_b[, between_y_idx] <- g_beta_z[, beta_z_idx[1L, ], drop = FALSE]
 
     # Pi.B: add beta_z
-    col_idx <- lav_mat_vecr(beta_b_tilde[-1L, between_y_idx, drop = FALSE])
+    col_idx <- lav_mat_vecr(pi_b_tilde[, between_y_idx, drop = FALSE])
     pi_b[, col_idx] <-
       g_beta_z[, lav_mat_vecr(beta_z_idx[-1L, ]), drop = FALSE]
   }
@@ -1018,7 +1024,7 @@ lav_mvreg_cl_sc_2l <- function(y1 = NULL,
 
   res_int_b <- int_b[, ov_y_idx2, drop = FALSE]
 
-  col_idx <- lav_mat_vecr(beta_b_tilde[-1, ov_y_idx2])
+  col_idx <- lav_mat_vecr(pi_b_tilde[, ov_y_idx2, drop = FALSE])
   res_pi_b <- pi_b[, col_idx, drop = FALSE]
 
   scores <- cbind(

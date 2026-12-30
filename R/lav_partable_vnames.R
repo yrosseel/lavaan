@@ -402,10 +402,16 @@ lav_pt_vnames <- function(partable, type = NULL, ...,
           # 2. dependent ov's
           ov_y <- eqs_y[!eqs_y %in% c(lv_names2, ov_ind, ov_cind)]
           # 3. independent ov's
-          if (lav_pt_nlevels(partable) > 1L && b > 1L) {
+          tmp_nlevels <- lav_pt_nlevels(partable)
+          if (tmp_nlevels > 1L && (b - 1L) %% tmp_nlevels > 0L) {
             # NEW in 0.6-8: if an 'x' was an 'y' in a previous level,
             #               treat it as 'y'
-            tmp_eqs_y <- unique(partable$lhs[partable$op == "~"]) # all blocks
+            # (only the levels of the same group: the blocks are nested
+            #  within the groups)
+            tmp_blocks <- b - ((b - 1L) %% tmp_nlevels) +
+              seq_len(tmp_nlevels) - 1L
+            tmp_eqs_y <- unique(partable$lhs[partable$op == "~" &
+              partable$block %in% tmp_blocks])
             ov_x <- eqs_x[!eqs_x %in% c(lv_names2, ov_ind, ov_cind, tmp_eqs_y)]
           } else {
             ov_x <- eqs_x[!eqs_x %in% c(lv_names2, ov_ind, ov_cind, ov_y)]
@@ -970,10 +976,16 @@ lav_pt_vnames <- function(partable, type = NULL, ...,
         # 2. dependent ov's
         ov_y <- eqs_y[!eqs_y %in% c(lv_names2, ov_ind, ov_cind)]
         # 3. independent ov's
-        if (lav_pt_nlevels(partable) > 1L && b > 1L) {
+        tmp_nlevels <- lav_pt_nlevels(partable)
+        if (tmp_nlevels > 1L && (b - 1L) %% tmp_nlevels > 0L) {
           # NEW in 0.6-8: if an 'x' was an 'y' in a previous level,
           #               treat it as 'y'
-          tmp_eqs_y <- unique(partable$lhs[partable$op == "~"]) # all blocks
+          # (only the levels of the same group: the blocks are nested
+          #  within the groups)
+          tmp_blocks <- b - ((b - 1L) %% tmp_nlevels) +
+            seq_len(tmp_nlevels) - 1L
+          tmp_eqs_y <- unique(partable$lhs[partable$op == "~" &
+            partable$block %in% tmp_blocks])
           ov_x <- eqs_x[!eqs_x %in% c(lv_names2, ov_ind, ov_cind, tmp_eqs_y)]
         } else {
           ov_x <- eqs_x[!eqs_x %in% c(lv_names2, ov_ind, ov_cind, ov_y)]

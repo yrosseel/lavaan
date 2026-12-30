@@ -741,7 +741,10 @@ lav_start <- function(start_method = "default",
         } else {
           start[exo_idx] <- lavsamplestats@cov[[g]][cbind(row_idx, col_idx)]
         }
-      } else {
+      } else if (nlevels == 1L) {
+        # (multilevel: see below, per level; there, ov_names_x may contain
+        #  covariates that are endogenous at another level, and that are
+        #  not part of cov.x)
         # cov.x
         row_idx <- match(lavpartable$lhs[exo_idx], ov_names_x)
         col_idx <- match(lavpartable$rhs[exo_idx], ov_names_x)
@@ -1018,7 +1021,7 @@ lav_start <- function(start_method = "default",
             }
             blocks_within_group <- (g - 1L) * nlevels + seq_len(nlevels)
             other_block_names <- lav_pt_vnames(lavpartable, "ov",
-                                    block = blocks_within_group[-block])
+                                    block = blocks_within_group[blocks_within_group != block])
             ov_names_x_block <- this_block_x
             idx <- which(ov_names_x_block %in% other_block_names)
             if (length(idx) > 0L) {

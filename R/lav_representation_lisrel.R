@@ -101,7 +101,7 @@ lav_lisrel <- function(lavpartable = NULL,
           blocks_within_group <- (this_group - 1L) * nlevels + seq_len(nlevels)
           other_block_names <- lav_pt_vnames(lavpartable,
             "ov",
-            block = blocks_within_group[-g]
+            block = blocks_within_group[blocks_within_group != g]
           )
         }
         if (length(ov_names_x) > 0L) {
@@ -115,6 +115,14 @@ lav_lisrel <- function(lavpartable = NULL,
             nvar <- length(ov_names)
           }
         }
+        # a predictor that is not a covariate in this block (it is
+        # endogenous at another level, and therefore treated as endogenous
+        # here too) needs a dummy latent variable as well
+        tmp_rhs <- lavpartable$rhs[(lavpartable$op == "~" |
+          lavpartable$op == "<~") &
+          lavpartable$block == g]
+        tmp_names <- unique(c(tmp_names,
+                              tmp_rhs[tmp_rhs %in% ov_names_nox]))
       }
     } else {
       if (composites) {

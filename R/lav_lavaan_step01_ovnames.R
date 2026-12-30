@@ -339,6 +339,20 @@ lav_step01_ovnames_group <- function(flat_model = NULL,
               variables; check your syntax."))
   }
 
+  # multilevel: a variable that is a covariate at one level, but endogenous
+  # at another level, is not a covariate for the data (it would be part of
+  # both ov_names_y and ov_names_x)
+  if (any(flat_model$op == ":" & flat_model$lhs == "level")) {
+    if (is.list(ov_names_x)) {
+      for (g in seq_along(ov_names_x)) {
+        ov_names_x[[g]] <-
+          ov_names_x[[g]][!ov_names_x[[g]] %in% ov_names_y[[g]]]
+      }
+    } else {
+      ov_names_x <- ov_names_x[!ov_names_x %in% ov_names_y]
+    }
+  }
+
   list(
     flat_model   = flat_model,
     ov_names     = ov_names,
