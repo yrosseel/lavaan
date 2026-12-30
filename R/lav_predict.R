@@ -383,6 +383,21 @@ lav_predict_internal <- function(lavmodel = NULL,
     mdist_1 <- lapply(mdist_cat, "[[", "d2")
   }
 
+  # two-level + conditional.x: only the factor scores and the (within-level)
+  # predicted values are available
+  if (lavmodel@conditional.x && lavdata@nlevels > 1L) {
+    if (type %in% c("resid", "fy")) {
+      lav_msg_stop(gettextf(
+        "type = %s is not available (yet) for two-level models if
+         conditional.x = TRUE.", dQuote(type, q = FALSE)))
+    }
+    if (mdist) {
+      lav_msg_stop(gettext(
+        "mdist is not available (yet) for two-level models if
+         conditional.x = TRUE."))
+    }
+  }
+
   if (type == "lv") {
     if (!is.null(eta)) {
       lav_msg_warn(gettext("lvs will be predicted here;
@@ -610,9 +625,14 @@ lav_predict_internal <- function(lavmodel = NULL,
         gg <- lav_predict_block_idx(lavdata, g, level)
 
         if (append_data) {
+          ov_names_g <- ov_names[[g]]
+          if (lavmodel@conditional.x && lavdata@nlevels > 1L) {
+            # the data matrix also contains the covariates
+            ov_names_g <- unique(c(ov_names_g, lavdata@ov.names.x[[g]]))
+          }
           colnames(out[[g]]) <- c(
             lavpta$vnames$lv[[gg]],
-            ov_names[[g]]
+            ov_names_g
           ) # !not gg
         } else {
           colnames(out[[g]]) <- lavpta$vnames$lv[[gg]]
@@ -716,7 +736,11 @@ lav_predict_internal <- function(lavmodel = NULL,
     # label?
     if (label) {
       for (g in seq_len(lavdata@ngroups)) {
-        if (ncol(out[[g]]) == length(lavpta$vnames$ov[[g]])) {
+        if (lavmodel@conditional.x && lavdata@nlevels > 1L) {
+          # two-level: the 'y' variables of the within level
+          colnames(out[[g]]) <-
+            lavdata@ov.names.l[[g]][[1]][seq_len(ncol(out[[g]]))]
+        } else if (ncol(out[[g]]) == length(lavpta$vnames$ov[[g]])) {
           colnames(out[[g]]) <- lavpta$vnames$ov[[g]]
         } else {
           # conditional.x: the columns only cover the non-exogenous ov's
@@ -966,6 +990,48 @@ lav_predict_eta <- function(lavobject = NULL, # for convenience
 }
 
 
+# the factor loadings (per block) used to compute factor scores, including
+# the columns of the dummy lv's; the rows of the endogenous observed
+# variables (the ov.y dummies) depend on their role:
+# - a pure outcome (not a predictor of any other variable, and no residual
+#   covariance with a latent variable or with a predictor) is treated as an
+#   additional indicator: its row contains its regression coefficients, and
+#   the column of its dummy lv is empty
+# - in all other cases (e.g., the mediator w in 'f ~ w; w ~ x'), the
+#   variable keeps the unit loading on its own dummy lv, so that
+#   LAMBDA %*% V(ETA) is the covariance matrix of the observed and the latent
+#   variables
+lav_predict_lambda <- function(lavmodel = NULL) {
+  mm_lambda <- lav_model_lambda(
+    lavmodel = lavmodel, remove_dummy_lv = FALSE,
+    handle_dummy_lv = FALSE, use_wmat = TRUE
+  )
+  mm_idx <- lav_model_group_mm_indices(lavmodel@nmat)
+
+  for (b in seq_along(mm_lambda)) {
+    mlist <- lavmodel@GLIST[mm_idx[[b]]]
+    lv_idx <- lavmodel@ov.y.dummy.lv.idx[[b]]
+    ov_idx <- lavmodel@ov.y.dummy.ov.idx[[b]]
+    if (length(lv_idx) == 0L || is.null(mlist$beta)) next
+
+    # pure outcomes?
+    outcome <- colSums(abs(mlist$beta[, lv_idx, drop = FALSE])) == 0
+    # residual covariances with the variables that are not pure outcomes;
+    # removing an outcome may affect the other ones
+    repeat {
+      other_idx <- setdiff(seq_len(ncol(mlist$beta)), lv_idx[outcome])
+      ok <- outcome &
+        rowSums(abs(mlist$psi[lv_idx, other_idx, drop = FALSE])) == 0
+      # (the variances of the non-outcomes are not relevant)
+      if (identical(ok, outcome)) break
+      outcome <- ok
+    }
+    mm_lambda[[b]][ov_idx[outcome], ] <- mlist$beta[lv_idx[outcome], ]
+  }
+
+  mm_lambda
+}
+
 # (pseudo-)inverse used in the factor-score machinery.
 # For a converged model the model-implied Sigma is positive definite, and
 # (lambda' Sigma.inv lambda) is invertible in all but a few "by construction"
@@ -1106,8 +1172,11 @@ lav_predict_eta_normal <- function(lavobject = NULL, # for convenience
     }
   }
 
-  mm_lambda <- lav_model_lambda(lavmodel = lavmodel, remove_dummy_lv = FALSE,
-                                use_wmat = TRUE)
+  # two-level + conditional.x: the covariates differ per level, and are part
+  # of the (joint) data matrix
+  cond_x_2l <- lavmodel@conditional.x && lavdata@nlevels > 1L
+
+  mm_lambda <- lav_predict_lambda(lavmodel = lavmodel)
 
   # conditional.x: the model-implied Sigma/means refer to the residual y|x
   # system, and the exogenous x-part is handled separately (per case). We
@@ -1126,10 +1195,17 @@ lav_predict_eta_normal <- function(lavobject = NULL, # for convenience
     }
     sigma_hat <- lavimplied$res.cov
     veta <- lav_model_vetax(lavmodel = lavmodel, remove_dummy_lv = FALSE)
-    eetax <- lav_model_eetax(
-      lavmodel = lavmodel, lavsamplestats = lavsamplestats,
-      exo = exo, nobs = lapply(data_obs, NROW)
-    )
+    if (cond_x_2l) {
+      # E(ETA|x_i) is computed per group (below), using the covariates of
+      # the requested level only; the E-step needs the unconditional moments
+      implied_2l <- lav_model_implied_cond2uncond(lavimplied)
+      mm_idx_2l <- lav_model_group_mm_indices(lavmodel@nmat)
+    } else {
+      eetax <- lav_model_eetax(
+        lavmodel = lavmodel, lavsamplestats = lavsamplestats,
+        exo = exo, nobs = lapply(data_obs, NROW)
+      )
+    }
     res_int <- lavimplied$res.int
     res_slopes <- lavimplied$res.slopes
   } else {
@@ -1274,7 +1350,8 @@ lav_predict_eta_normal <- function(lavobject = NULL, # for convenience
 
       # implied for this group
       group_idx <- (g - 1) * lavdata@nlevels + seq_len(lavdata@nlevels)
-      implied_group <- lapply(lavimplied, function(x) x[group_idx])
+      implied_group <- lapply(if (cond_x_2l) implied_2l else lavimplied,
+                              function(x) x[group_idx])
 
       # random effects (=random intercepts or cluster means)
       if (lavdata@missing %in% c("ml", "ml.x")) {
@@ -1308,8 +1385,15 @@ lav_predict_eta_normal <- function(lavobject = NULL, # for convenience
 
       ov_idx <- lp$ov.idx
 
+      # the E-step returns the between component + the within-level mean (the
+      # two means are 'folded'); remove the within-level mean, as it is part
+      # of the within component
+      fold_idx <- which(ov_idx[[1]] %in% lp$both.idx[[2]])
+      mb_j[, fold_idx] <- mb_j[, fold_idx, drop = FALSE] -
+        rep(implied_group$mean[[1]][fold_idx], each = nrow(mb_j))
+
       if (level == 1L) {
-        data_w <- data_obs[[g]][, ov_idx[[1]]]
+        data_w <- data_obs[[g]][, ov_idx[[1]], drop = FALSE]
         # with missing = "ml": use the (posterior-mean) completed data
         if (!is.null(attr(mb_j, "y1w.imputed"))) {
           data_w <- attr(mb_j, "y1w.imputed")
@@ -1324,7 +1408,7 @@ lav_predict_eta_normal <- function(lavobject = NULL, # for convenience
           ncol = ncol(data_obs[[g]])
         )
         data_b_1[, ov_idx[[1]]] <- mb_j
-        between_idx <- lp$between.idx[[2 * g]]
+        between_idx <- lp$between.idx[[2]]
         if (length(between_idx) > 0L) {
           data_b_1[, between_idx] <- data_obs[[g]][
             !duplicated(lp$cluster.idx[[2]]),
@@ -1336,9 +1420,21 @@ lav_predict_eta_normal <- function(lavobject = NULL, # for convenience
             data_b_1[, between_idx] <- attr(mb_j, "z.imputed")
           }
         }
-        data_obs_g <- data_b_1[, ov_idx[[2]]]
+        data_obs_g <- data_b_1[, ov_idx[[2]], drop = FALSE]
       } else {
         lav_msg_stop(gettext("only 2 levels are supported"))
+      }
+
+      # conditional.x: the variables of this level are ordered as (y, x);
+      # split them
+      if (cond_x_2l) {
+        ny <- length(res_int[[b]])
+        exo_2l <- data_obs_g[, -seq_len(ny), drop = FALSE]
+        data_obs_g <- data_obs_g[, seq_len(ny), drop = FALSE]
+        # no dummy indices needed: ALPHA is always part of the model
+        eetax_2l <- lav_lisrel_eetax(
+          mlist = lavmodel@GLIST[mm_idx_2l[[b]]], exo = exo_2l
+        )
       }
     } else {
       data_obs_g <- data_obs[[b]]
@@ -1354,7 +1450,7 @@ lav_predict_eta_normal <- function(lavobject = NULL, # for convenience
     # conditional.x both the observed centering means E(Y|x_i) and the latent
     # means E(ETA|x_i) vary per case (as a function of x_i)
     if (cond_x) {
-      exo_g <- exo[[g]]
+      exo_g <- if (cond_x_2l) exo_2l else exo[[g]]
       # E(Y|x_i) = res.int + res.slopes %*% x_i
       eyx_g <- matrix(res_int[[b]], nrow = nrow(data_obs_g),
                       ncol = length(res_int[[b]]), byrow = TRUE)
@@ -1362,7 +1458,7 @@ lav_predict_eta_normal <- function(lavobject = NULL, # for convenience
         eyx_g <- eyx_g + exo_g %*% t(res_slopes[[b]])
       }
       yc <- data_obs_g - eyx_g
-      eeta_case_g <- eetax[[b]] # [nobs x nfac]
+      eeta_case_g <- if (cond_x_2l) eetax_2l else eetax[[b]] # [nobs x nfac]
     } else {
       yc <- t(t(data_obs_g) - ey_g)
       eeta_case_g <- matrix(eeta_g, nrow = nrow(data_obs_g),
@@ -1401,7 +1497,7 @@ lav_predict_eta_normal <- function(lavobject = NULL, # for convenience
 
     # reliability?
     if (rel) {
-      var_f <- fsc %*% sigma_hat[[g]] %*% t(fsc)  # or S?
+      var_f <- fsc %*% sigma_hat[[b]] %*% t(fsc)  # or S?
       cov_f_eta <- fsc %*% lambda_g %*% veta_g
       var_eta <- veta_g
       # FS.determinacy <- diag( diag(1/sqrt(diag(Var.f))) %*%
@@ -1615,13 +1711,13 @@ lav_predict_eta_normal <- function(lavobject = NULL, # for convenience
     }
 
     # replace values in dummy lv's by their observed counterpart
-    if (length(lavmodel@ov.y.dummy.lv.idx[[g]]) > 0L && level == 1L) {
-      fs_g[, lavmodel@ov.y.dummy.lv.idx[[g]]] <-
-        data_obs_g[, lavmodel@ov.y.dummy.ov.idx[[g]], drop = FALSE]
+    if (length(lavmodel@ov.y.dummy.lv.idx[[b]]) > 0L && level == 1L) {
+      fs_g[, lavmodel@ov.y.dummy.lv.idx[[b]]] <-
+        data_obs_g[, lavmodel@ov.y.dummy.ov.idx[[b]], drop = FALSE]
     }
-    if (length(lavmodel@ov.x.dummy.lv.idx[[g]]) > 0L && level == 1L) {
-      fs_g[, lavmodel@ov.x.dummy.lv.idx[[g]]] <-
-        data_obs_g[, lavmodel@ov.x.dummy.ov.idx[[g]], drop = FALSE]
+    if (length(lavmodel@ov.x.dummy.lv.idx[[b]]) > 0L && level == 1L) {
+      fs_g[, lavmodel@ov.x.dummy.lv.idx[[b]]] <-
+        data_obs_g[, lavmodel@ov.x.dummy.ov.idx[[b]], drop = FALSE]
     }
 
     fs[[g]] <- fs_g
@@ -2573,12 +2669,20 @@ lav_predict_yhat <- function(lavobject = NULL, # for convience
     }
   }
 
-  yhat <- lav_model_yhat(
-    lavmodel = lavmodel, glist = NULL,
-    lavsamplestats = lavsamplestats, exo = exo,
-    nobs = lapply(data_obs, NROW),
-    eta = eta, duplicate = duplicate, delta = delta
-  )
+  if (lavmodel@conditional.x && lavdata@nlevels > 1L) {
+    # two-level + conditional.x (within level only)
+    yhat <- lav_predict_yhat_condx_2l(
+      lavmodel = lavmodel, lavdata = lavdata, lavsamplestats = lavsamplestats,
+      lavimplied = lavimplied, data_obs = data_obs, eta = eta, method = method
+    )
+  } else {
+    yhat <- lav_model_yhat(
+      lavmodel = lavmodel, glist = NULL,
+      lavsamplestats = lavsamplestats, exo = exo,
+      nobs = lapply(data_obs, NROW),
+      eta = eta, duplicate = duplicate, delta = delta
+    )
+  }
 
   # if conditional.x, paste exo
   if (lavmodel@categorical && !is.null(exo)) {
@@ -2604,6 +2708,73 @@ lav_predict_yhat <- function(lavobject = NULL, # for convience
   }
 
   res
+}
+
+# two-level models with conditional.x = TRUE: the predicted values of the
+# within-level 'y' variables, given the within-level latent variables (eta)
+# and the within-level covariates:
+# - indicators: NU + LAMBDA eta
+# - endogenous observed variables: ALPHA + BETA eta + GAMMA x
+lav_predict_yhat_condx_2l <- function(lavmodel = NULL, lavdata = NULL,
+                                      lavsamplestats = NULL,
+                                      lavimplied = NULL,
+                                      data_obs = NULL, eta = NULL,
+                                      method = "EBM") {
+  mm_idx <- lav_model_group_mm_indices(lavmodel@nmat)
+
+  # user-specified eta: may not include the dummy lv's; their values are the
+  # within components of the observed variables
+  nlv <- vapply(seq_len(lavdata@ngroups), function(g) {
+    b <- lav_predict_block_idx(lavdata, g, level = 1L)
+    ncol(lavmodel@GLIST[mm_idx[[b]]]$lambda)
+  }, integer(1L))
+  eta_all <- NULL
+  if (any(vapply(eta, ncol, integer(1L)) < nlv)) {
+    eta_all <- lav_predict_eta(
+      lavmodel = lavmodel, lavdata = lavdata,
+      lavsamplestats = lavsamplestats, lavimplied = lavimplied,
+      data_obs = data_obs, method = method, level = 1L
+    )
+  }
+
+  lapply(seq_len(lavdata@ngroups), function(g) {
+    b <- lav_predict_block_idx(lavdata, g, level = 1L)
+    mlist <- lavmodel@GLIST[mm_idx[[b]]]
+    ny <- nrow(mlist$lambda)
+    nfac <- ncol(mlist$lambda)
+    n <- nrow(data_obs[[g]])
+    dummy_idx <- c(lavmodel@ov.y.dummy.lv.idx[[b]],
+                   lavmodel@ov.x.dummy.lv.idx[[b]])
+
+    # the variables of this level are ordered as (y, x)
+    data_w <- data_obs[[g]][, lavdata@Lp[[g]]$ov.idx[[1]], drop = FALSE]
+    exo_g <- data_w[, -seq_len(ny), drop = FALSE]
+
+    # user-specified eta: may be a single row, without the dummy lv's
+    eta_g <- eta[[g]]
+    if (nrow(eta_g) == 1L) {
+      eta_g <- eta_g[rep(1L, n), , drop = FALSE]
+    }
+    if (ncol(eta_g) < nfac) {
+      eta_full <- eta_all[[g]]
+      eta_full[, setdiff(seq_len(nfac), dummy_idx)] <- eta_g
+      eta_g <- eta_full
+    }
+
+    # replace the dummy lv's by their predicted values
+    if (length(dummy_idx) > 0L) {
+      pred <- matrix(mlist$alpha, n, nfac, byrow = TRUE)
+      if (!is.null(mlist$beta)) {
+        pred <- pred + tcrossprod(eta_g, mlist$beta)
+      }
+      if (!is.null(mlist$gamma)) {
+        pred <- pred + tcrossprod(exo_g, mlist$gamma)
+      }
+      eta_g[, dummy_idx] <- pred[, dummy_idx]
+    }
+
+    tcrossprod(eta_g, mlist$lambda) + rep(drop(mlist$nu), each = n)
+  })
 }
 
 # user-specified values for the latent variables (the eta= argument):
@@ -3273,8 +3444,7 @@ lav_predict_tmat_blocks <- function(lavobject = NULL,
   list(
     sigma = sigma,
     veta = veta,
-    lambda = lav_model_lambda(lavmodel, remove_dummy_lv = FALSE,
-                              use_wmat = TRUE),
+    lambda = lav_predict_lambda(lavmodel),
     nblocks = lavmodel@nblocks
   )
 }

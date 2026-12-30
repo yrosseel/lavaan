@@ -99,14 +99,13 @@ lav_predict_mdist_cat <- function(lavobject = NULL, # for convenience
     th_hat <- lavimplied$th
   }
 
-  mm_lambda <- lav_model_lambda(lavmodel = lavmodel,
-    remove_dummy_lv = FALSE, use_wmat = TRUE)
+  mm_lambda <- lav_predict_lambda(lavmodel = lavmodel)
   if (cond_x) {
     # all moments are conditional on the exogenous covariates, so the
     # latent (co)variances must be too: V(eta|x), not V(eta)
     # (this only affects the regression-based factor-score mapping; the
     #  Bartlett mapping does not involve the latent covariance matrix)
-    veta <- lav_model_vetax(lavmodel = lavmodel)
+    veta <- lav_model_vetax(lavmodel = lavmodel, remove_dummy_lv = FALSE)
   } else {
     veta <- lav_model_veta(lavmodel = lavmodel, remove_dummy_lv = FALSE)
   }
