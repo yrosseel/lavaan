@@ -222,7 +222,7 @@ lav_fit_rmsea_lavobject <- function(lavobject = NULL, fit_measures = "rmsea",
                                     cat_nonpd = "na",
                                     n_override = NULL,
                                     h1_model = NULL,
-                                    fiml_cache = NULL) {
+                                    fit_cache = NULL) {
   # check lavobject
   stopifnot(inherits(lavobject, "lavaan"))
 
@@ -287,7 +287,7 @@ lav_fit_rmsea_lavobject <- function(lavobject = NULL, fit_measures = "rmsea",
         baseline_model = NULL,
         version = version,
         h1_model = h1_model,
-        baseline = FALSE, cache = fiml_cache
+        baseline = FALSE, cache = fit_cache
       ),
       silent = TRUE
     )
@@ -398,7 +398,8 @@ lav_fit_rmsea_lavobject <- function(lavobject = NULL, fit_measures = "rmsea",
   n3 <- n
   if (robust_flag) {
     if (categorical_flag) {
-      out <- try(lav_fit_catml_dwls(lavobject, nonpd = cat_nonpd),
+      out <- try(lav_fit_catml_dwls(lavobject, nonpd = cat_nonpd,
+        cache = fit_cache),
         silent = TRUE
       )
       if (inherits(out, "try-error")) {

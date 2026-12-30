@@ -228,7 +228,7 @@ lav_fit_cfi_lavobject <- function(lavobject = NULL, fit_measures = "cfi",
                                   scaled_test = "none",
                                   robust = TRUE,
                                   cat_nonpd = "na",
-                                  fiml_cache = NULL) {
+                                  fit_cache = NULL) {
   # check lavobject
   stopifnot(inherits(lavobject, "lavaan"))
 
@@ -298,7 +298,7 @@ lav_fit_cfi_lavobject <- function(lavobject = NULL, fit_measures = "cfi",
     fiml <- try(
       lav_fit_fiml_corrected(lavobject, baseline_model,
         version = version,
-        h1_model = h1_model, cache = fiml_cache
+        h1_model = h1_model, cache = fit_cache
       ),
       silent = TRUE
     )
@@ -380,7 +380,8 @@ lav_fit_cfi_lavobject <- function(lavobject = NULL, fit_measures = "cfi",
   if (robust_flag) {
     xx3 <- x2
     if (categorical_flag) {
-      out <- try(lav_fit_catml_dwls(lavobject, nonpd = cat_nonpd),
+      out <- try(lav_fit_catml_dwls(lavobject, nonpd = cat_nonpd,
+        cache = fit_cache),
         silent = TRUE
       )
       if (inherits(out, "try-error")) {
