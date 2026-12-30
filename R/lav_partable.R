@@ -471,9 +471,9 @@ lav_model_pt  <- function(
             ov_names_x_block <- ov_names_x_block[-idx]
           }
         }
-      } else {
-        ov_names_x_block <- NULL
       }
+      # note: no 'else' branch here: if conditional.x = FALSE, we must keep
+      # the ov_names_x_block of the fixed.x block above (issue #681)
 
       list_block <- lav_pt_flat(flat_block,
         blocks = tmp_blocks_lhs,
