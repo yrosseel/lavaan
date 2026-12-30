@@ -1014,22 +1014,138 @@ lav_predict_lambda <- function(lavmodel = NULL) {
     ov_idx <- lavmodel@ov.y.dummy.ov.idx[[b]]
     if (length(lv_idx) == 0L || is.null(mlist$beta)) next
 
-    # pure outcomes?
-    outcome <- colSums(abs(mlist$beta[, lv_idx, drop = FALSE])) == 0
-    # residual covariances with the variables that are not pure outcomes;
-    # removing an outcome may affect the other ones
-    repeat {
-      other_idx <- setdiff(seq_len(ncol(mlist$beta)), lv_idx[outcome])
-      ok <- outcome &
-        rowSums(abs(mlist$psi[lv_idx, other_idx, drop = FALSE])) == 0
-      # (the variances of the non-outcomes are not relevant)
-      if (identical(ok, outcome)) break
-      outcome <- ok
-    }
+    outcome <- lav_predict_pure_outcome(mlist = mlist, lv_idx = lv_idx)
     mm_lambda[[b]][ov_idx[outcome], ] <- mlist$beta[lv_idx[outcome], ]
   }
 
   mm_lambda
+}
+
+# which of the endogenous observed variables (lv_idx: their dummy lv's) are
+# pure outcomes? (see lav_predict_lambda())
+lav_predict_pure_outcome <- function(mlist = NULL, lv_idx = integer(0L)) {
+  outcome <- rep(TRUE, length(lv_idx))
+  if (!is.null(mlist$beta)) {
+    outcome <- unname(
+      colSums(abs(mlist$beta[, lv_idx, drop = FALSE])) == 0
+    )
+  }
+  # residual covariances with the variables that are not pure outcomes;
+  # removing an outcome may affect the other ones
+  repeat {
+    other_idx <- setdiff(seq_len(ncol(mlist$psi)), lv_idx[outcome])
+    ok <- outcome & unname(
+      rowSums(abs(mlist$psi[lv_idx, other_idx, drop = FALSE])) == 0
+    )
+    if (identical(ok, outcome)) break
+    outcome <- ok
+  }
+  outcome
+}
+
+# categorical data: the prior of the (regular) latent variables, and the linear
+# predictor of the observed variables, if an endogenous observed variable is
+# not a pure outcome (for example, w in 'f ~ w; w ~ x'); single group
+#
+# given the exogenous covariates, the latent variables (eta), the numeric
+# endogenous variables (d) and the latent responses of the ordered endogenous
+# variables (u) have a joint normal distribution, and the indicators only
+# depend on eta. Therefore:
+# - ml = FALSE: the prior of eta is its distribution given the observed values
+#   of d; the density of u is its distribution given eta and d; the variables
+#   in d are no longer part of the likelihood (they are set to NA in y)
+# - ml = TRUE: the density of each endogenous variable is its distribution
+#   given its predictors: the observed values of the numeric predictors are
+#   added to the linear predictor; if a predictor is not observed (or if it
+#   is ordered), the variable is not used
+#
+# return a list with an element for each pattern of missing values in d (cases
+# with the same pattern have the same loadings and prior covariance matrix)
+lav_predict_cat_specs <- function(mlist = NULL, y = NULL, eta_mean = NULL,
+                                  offset = NULL, lambda = NULL, theta = NULL,
+                                  nfac = 0L, var_type = NULL,
+                                  ov_y_ov_idx = NULL, ov_y_lv_idx = NULL,
+                                  ov_x_ov_idx = NULL, ov_x_lv_idx = NULL,
+                                  local_independence = FALSE, ml = FALSE) {
+  reg_idx <- seq_len(nfac)
+  num <- var_type[ov_y_ov_idx] == "numeric"
+  d_ov <- ov_y_ov_idx[num]
+  d_lv <- ov_y_lv_idx[num]
+  u_ov <- ov_y_ov_idx[!num]
+  u_lv <- ov_y_lv_idx[!num]
+
+  # joint covariance matrix, given the exogenous covariates
+  mlist$psi[ov_x_lv_idx, ] <- 0
+  mlist$psi[, ov_x_lv_idx] <- 0
+  v <- unname(lav_lisrel_vetax(mlist = mlist))
+  eta_mean <- unname(eta_mean)
+  y <- unname(y)
+
+  # patterns
+  obs <- !is.na(y[, d_ov, drop = FALSE])
+  key <- apply(obs, 1L, function(x) paste(+x, collapse = ""))
+
+  lapply(unique(key), function(k) {
+    rows <- which(key == k)
+    n <- length(rows)
+    o <- obs[rows[1L], ]
+    y_k <- y[rows, , drop = FALSE]
+    z <- y_k[, d_ov[o], drop = FALSE]
+    mu <- eta_mean[rows, reg_idx, drop = FALSE]
+    v_k <- v[reg_idx, reg_idx, drop = FALSE]
+    offset_k <- unname(offset[rows, , drop = FALSE])
+    lambda_k <- unname(lambda)
+    theta_k <- unname(theta)
+
+    if (ml) {
+      beta <- unname(mlist$beta)
+      if (!is.null(beta)) {
+        offset_k[, ov_y_ov_idx] <- offset_k[, ov_y_ov_idx, drop = FALSE] +
+          tcrossprod(z, beta[ov_y_lv_idx, d_lv[o], drop = FALSE])
+        unknown <- c(d_lv[!o], u_lv)
+        skip <- rowSums(abs(beta[ov_y_lv_idx, unknown, drop = FALSE])) > 0
+        y_k[, ov_y_ov_idx[skip]] <- NA
+      }
+    } else {
+      o_lv <- d_lv[o]
+      dev <- z - eta_mean[rows, o_lv, drop = FALSE]
+      if (length(o_lv) > 0L) {
+        b <- v[reg_idx, o_lv, drop = FALSE] %*%
+          lav_predict_solve(v[o_lv, o_lv, drop = FALSE])
+        mu <- mu + tcrossprod(dev, b)
+        v_k <- v_k - tcrossprod(b, v[reg_idx, o_lv, drop = FALSE])
+        v_k <- (v_k + t(v_k)) / 2
+      }
+      if (length(u_lv) > 0L) {
+        s_lv <- c(reg_idx, o_lv)
+        a <- v[u_lv, s_lv, drop = FALSE] %*%
+          lav_predict_solve(v[s_lv, s_lv, drop = FALSE])
+        a_reg <- a[, reg_idx, drop = FALSE]
+        lambda_k[u_ov, ] <- a_reg
+        offset_k[, u_ov] <- eta_mean[rows, u_lv, drop = FALSE] -
+          tcrossprod(eta_mean[rows, reg_idx, drop = FALSE], a_reg) +
+          tcrossprod(dev, a[, -reg_idx, drop = FALSE])
+        tmp <- v[u_lv, u_lv, drop = FALSE] -
+          tcrossprod(a, v[u_lv, s_lv, drop = FALSE])
+        theta_k[u_ov, u_ov] <- (tmp + t(tmp)) / 2
+      }
+      # d: not part of the likelihood
+      y_k[, d_ov] <- NA
+      lambda_k[d_ov, ] <- 0
+      theta_k[d_ov, ] <- 0
+      theta_k[, d_ov] <- 0
+      theta_k[cbind(d_ov, d_ov)] <- 1
+    }
+
+    list(
+      rows = rows, y = y_k, mu = mu, offset = offset_k, lambda = lambda_k,
+      v = v_k, v_inv = solve(v_k), theta_sd = sqrt(diag(theta_k)),
+      blocks = if (!local_independence) {
+        lav_predict_theta_blocks(theta = theta_k, var_type = var_type,
+                                 exclude = ov_x_ov_idx)
+      }
+    )
+  })
 }
 
 # (pseudo-)inverse used in the factor-score machinery.
@@ -2132,7 +2248,9 @@ lav_predict_eta_ebm_ml <- function(lavobject = NULL, # for convenience
   # passed in (rather than read via a case index 'i') so the objective does not
   # depend on the enclosing loop variable -- this lets us evaluate cases via
   # lapply()/mclapply() instead of a for() loop.
-  f_eta_i <- function(x, y_i, x_i, mu_i, dummy_y) {
+  # spec_i: only if an endogenous observed variable is not a pure outcome (see
+  # lav_predict_cat_specs())
+  f_eta_i <- function(x, y_i, x_i, mu_i, dummy_y, spec_i = NULL) {
     # the full latent score 'x' is passed to the conditional density
     # (evaluated against the RAW thresholds; see th_1 above); only the
     # prior term below uses the deviation from the conditional mean mu_i
@@ -2163,7 +2281,8 @@ lav_predict_eta_ebm_ml <- function(lavobject = NULL, # for convenience
       g = g,
       log = TRUE,
       mlist = fy_mlist_g[[g]],
-      theta_blocks = theta_blocks_g[[g]]
+      theta_blocks = theta_blocks_g[[g]],
+      spec_i = spec_i, x = x
     )
 
     if (ml) {
@@ -2179,7 +2298,7 @@ lav_predict_eta_ebm_ml <- function(lavobject = NULL, # for convenience
       out <- 1 + tmp - sum(log_fy, na.rm = TRUE)
     } else {
       diff <- t(x) - mu_i
-      v <- vetax_inv[[g]]
+      v <- if (is.null(spec_i)) vetax_inv[[g]] else spec_i$v_inv
       tmp <- as.numeric(0.5 * diff %*% v %*% t(diff))
       out <- tmp - sum(log_fy, na.rm = TRUE)
     }
@@ -2247,6 +2366,74 @@ lav_predict_eta_ebm_ml <- function(lavobject = NULL, # for convenience
     rep_idx <- which(!duplicated(case_key)) # one representative case / pattern
     case_map <- rep_idx[match(case_key, case_key[rep_idx])] # case -> rep row
 
+    # an endogenous observed variable that is not a pure outcome (for example,
+    # w in 'f ~ w; w ~ x')? Then its observed values are part of the prior
+    y_dummy_idx <- lavmodel@ov.y.dummy.lv.idx[[g]]
+    spec_flag <- length(y_dummy_idx) > 0L && !all(lav_predict_pure_outcome(
+      mlist = fy_mlist_g[[g]], lv_idx = y_dummy_idx
+    ))
+    var_type <- lavdata@ov$type[match(lavdata@ov.names[[g]],
+                                      lavdata@ov$name)]
+    specs <- NULL
+    if (spec_flag || optim_method == "newton") {
+      y_u <- unname(data_obs[[g]][rep_idx, , drop = FALSE])
+      x_u <- NULL
+      if (!is.null(exo[[g]])) {
+        x_u <- exo[[g]][rep_idx, , drop = FALSE]
+      }
+      # the linear predictor is a linear function of the (regular) latent
+      # scores x: yhat_i = offset_i + Lambda x_i
+      eta_0 <- matrix(0, nrow(y_u), max(nfac2,
+        if (x_dummy_flag[g]) ncol(fy_mlist_g[[g]]$lambda) else 0L))
+      if (length(y_dummy_idx) > 0L) {
+        eta_0[, y_dummy_idx] <- y_u[, lavmodel@ov.y.dummy.ov.idx[[g]]]
+      }
+      if (x_dummy_flag[g]) {
+        eta_0[, lavmodel@ov.x.dummy.lv.idx[[g]]] <- x_u
+      }
+      offset <- unname(lav_lisrel_eyetax(
+        mlist = fy_mlist_g[[g]], exo = x_u, eta = eta_0,
+        n = nrow(y_u), sample_mean = lavsamplestats@mean[[g]],
+        ov_y_dummy_ov_idx = lavmodel@ov.y.dummy.ov.idx[[g]],
+        ov_x_dummy_ov_idx = lavmodel@ov.x.dummy.ov.idx[[g]],
+        ov_y_dummy_lv_idx = y_dummy_idx,
+        ov_x_dummy_lv_idx = lavmodel@ov.x.dummy.lv.idx[[g]],
+        delta = FALSE
+      ))
+      # Lambda: directly from the model matrices, as in lav_lisrel_eyetax() (a
+      # difference of two linear predictors is not accurate if an intercept is
+      # large). The latent variables also have an effect through the observed
+      # dependent variables
+      lambda_g <- unname(fy_mlist_g[[g]]$lambda)
+      lambda_u <- lambda_g[, seq_len(nfac), drop = FALSE]
+      if (length(y_dummy_idx) > 0L && !is.null(fy_mlist_g[[g]]$beta)) {
+        lambda_u <- lambda_u + lambda_g[, y_dummy_idx, drop = FALSE] %*%
+          unname(fy_mlist_g[[g]]$beta)[y_dummy_idx, seq_len(nfac), drop = FALSE]
+      }
+    }
+    if (spec_flag) {
+      eta_mean <- lav_model_eetax(
+        lavmodel = lavmodel, lavsamplestats = lavsamplestats,
+        exo = exo, nobs = lapply(data_obs, NROW)
+      )[[g]]
+      specs <- lav_predict_cat_specs(
+        mlist = fy_mlist_g[[g]], y = y_u,
+        eta_mean = eta_mean[rep_idx, , drop = FALSE],
+        offset = offset, lambda = lambda_u, theta = mm_theta[[g]],
+        nfac = nfac, var_type = var_type,
+        ov_y_ov_idx = lavmodel@ov.y.dummy.ov.idx[[g]],
+        ov_y_lv_idx = y_dummy_idx,
+        ov_x_ov_idx = lavmodel@ov.x.dummy.ov.idx[[g]],
+        ov_x_lv_idx = lavmodel@ov.x.dummy.lv.idx[[g]],
+        local_independence = local_independence, ml = ml
+      )
+      # unique case -> pattern
+      spec_nr <- integer(length(rep_idx))
+      for (k in seq_along(specs)) {
+        spec_nr[specs[[k]]$rows] <- k
+      }
+    }
+
     # optimise the latent scores for a single (representative) case 'i'.
     # Returns a list with the score 'eta' (incl. any dummy ov.y values) and,
     # when requested, the standard errors 'se' and sampling covariance 'acov'
@@ -2271,6 +2458,22 @@ lav_predict_eta_ebm_ml <- function(lavobject = NULL, # for convenience
         dummy_y <- NULL
       }
 
+      # an endogenous observed variable that is not a pure outcome?
+      spec_i <- NULL
+      y_obj <- y_i # the values that are used in the likelihood
+      prior_cov <- vetax[[g]]
+      if (!is.null(specs)) {
+        sp <- specs[[spec_nr[match(i, rep_idx)]]]
+        u <- match(match(i, rep_idx), sp$rows)
+        spec_i <- list(
+          offset = sp$offset[u, ], lambda = sp$lambda, v_inv = sp$v_inv,
+          theta_sd = sp$theta_sd, blocks = sp$blocks
+        )
+        y_obj <- sp$y[u, , drop = FALSE]
+        mu_i <- sp$mu[u, , drop = FALSE]
+        prior_cov <- sp$v
+      }
+
       start_1 <- numeric(nfac) # initial values for eta
       se_i <- rep(as.numeric(NA), nfac)
       acov_i <- matrix(as.numeric(NA), nfac, nfac)
@@ -2282,7 +2485,8 @@ lav_predict_eta_ebm_ml <- function(lavobject = NULL, # for convenience
             start = start_1, objective = f_eta_i,
             gradient = NULL, # for now
             control = list(rel.tol = 1e-8),
-            y_i = y_i, x_i = x_i, mu_i = mu_i, dummy_y = dummy_y
+            y_i = y_obj, x_i = x_i, mu_i = mu_i, dummy_y = dummy_y,
+            spec_i = spec_i
           )
         } else { # "bfgs", or fallback for "newton"
           out <- optim(
@@ -2290,7 +2494,8 @@ lav_predict_eta_ebm_ml <- function(lavobject = NULL, # for convenience
             gr = NULL,
             control = list(reltol = 1e-8, fnscale = 1.1),
             method = "BFGS",
-            y_i = y_i, x_i = x_i, mu_i = mu_i, dummy_y = dummy_y
+            y_i = y_obj, x_i = x_i, mu_i = mu_i, dummy_y = dummy_y,
+            spec_i = spec_i
           )
         }
         if (out$convergence == 0L) {
@@ -2302,7 +2507,8 @@ lav_predict_eta_ebm_ml <- function(lavobject = NULL, # for convenience
           # the (Laplace) sampling covariance of the latent scores.
           if (se_flag || eap) {
             hess <- try(stats::optimHess(eta_reg, f_eta_i,
-              y_i = y_i, x_i = x_i, mu_i = mu_i, dummy_y = dummy_y
+              y_i = y_obj, x_i = x_i, mu_i = mu_i, dummy_y = dummy_y,
+            spec_i = spec_i
             ), silent = TRUE)
             if (!inherits(hess, "try-error")) {
               tmp_acov <- try(solve(hess), silent = TRUE)
@@ -2323,8 +2529,9 @@ lav_predict_eta_ebm_ml <- function(lavobject = NULL, # for convenience
             post <- lav_predict_eap_i(
               f_obj = f_eta_i, mode = eta_reg,
               scale_cov = if (all(is.finite(acov_i))) acov_i else NULL,
-              prior_cov = vetax[[g]], eap_args = eap_args,
-              y_i = y_i, x_i = x_i, mu_i = mu_i, dummy_y = dummy_y
+              prior_cov = prior_cov, eap_args = eap_args,
+              y_i = y_obj, x_i = x_i, mu_i = mu_i, dummy_y = dummy_y,
+            spec_i = spec_i
             )
             eta_reg <- post$eta
             if (se_flag) {
@@ -2353,70 +2560,44 @@ lav_predict_eta_ebm_ml <- function(lavobject = NULL, # for convenience
     todo_idx <- seq_along(rep_idx)
     batch_list <- vector("list", length(rep_idx))
     if (optim_method == "newton") {
-      y_u <- unname(data_obs[[g]][rep_idx, , drop = FALSE])
-      x_u <- NULL
-      if (!is.null(exo[[g]])) {
-        x_u <- exo[[g]][rep_idx, , drop = FALSE]
+      # one element, unless there are patterns (see lav_predict_cat_specs())
+      batch_specs <- specs
+      if (is.null(specs)) {
+        batch_specs <- list(list(
+          rows = seq_along(rep_idx), y = y_u, offset = offset,
+          mu = unname(eetax[[g]][rep_idx, , drop = FALSE]),
+          lambda = lambda_u, v = unname(vetax[[g]]),
+          v_inv = unname(vetax_inv[[g]]), theta_sd = unname(theta_sd),
+          blocks = theta_blocks_g[[g]]
+        ))
       }
-      # the linear predictor is a linear function of the (regular) latent
-      # scores x: yhat_i = offset_i + Lambda x_i
-      eta_0 <- matrix(0, nrow(y_u), max(nfac2,
-        if (x_dummy_flag[g]) ncol(fy_mlist_g[[g]]$lambda) else 0L))
-      y_dummy_idx <- lavmodel@ov.y.dummy.lv.idx[[g]]
-      if (length(y_dummy_idx) > 0L) {
-        eta_0[, y_dummy_idx] <- y_u[, lavmodel@ov.y.dummy.ov.idx[[g]]]
-      }
-      if (x_dummy_flag[g]) {
-        eta_0[, lavmodel@ov.x.dummy.lv.idx[[g]]] <- x_u
-      }
-      offset <- unname(lav_lisrel_eyetax(
-        mlist = fy_mlist_g[[g]], exo = x_u, eta = eta_0,
-        n = nrow(y_u), sample_mean = lavsamplestats@mean[[g]],
-        ov_y_dummy_ov_idx = lavmodel@ov.y.dummy.ov.idx[[g]],
-        ov_x_dummy_ov_idx = lavmodel@ov.x.dummy.ov.idx[[g]],
-        ov_y_dummy_lv_idx = y_dummy_idx,
-        ov_x_dummy_lv_idx = lavmodel@ov.x.dummy.lv.idx[[g]],
-        delta = FALSE
-      ))
-      # Lambda: directly from the model matrices, as in lav_lisrel_eyetax() (a
-      # difference of two linear predictors is not accurate if an intercept is
-      # large). The latent variables also have an effect through the observed
-      # dependent variables
-      lambda_g <- unname(fy_mlist_g[[g]]$lambda)
-      lambda_u <- lambda_g[, seq_len(nfac), drop = FALSE]
-      if (length(y_dummy_idx) > 0L && !is.null(fy_mlist_g[[g]]$beta)) {
-        lambda_u <- lambda_u + lambda_g[, y_dummy_idx, drop = FALSE] %*%
-          unname(fy_mlist_g[[g]]$beta)[y_dummy_idx, seq_len(nfac), drop = FALSE]
-      }
-      # the scale of the latent variables (ML scores do not need a positive
-      # variance)
-      var_eta <- diag(unname(vetax[[g]]))
-      var_eta[!(var_eta > 0)] <- 1
-      var_type <- lavdata@ov$type[match(lavdata@ov.names[[g]],
-                                        lavdata@ov$name)]
       ord_idx <- which(var_type == "ordered")
-      bounds <- lav_predict_batch_bounds(
-        y = y_u, ord_idx = ord_idx, th = th, th_idx = th_idx
-      )
-      dat <- list(
-        y = y_u, offset = offset, lower = bounds$lower, upper = bounds$upper,
-        mu = unname(eetax[[g]][rep_idx, , drop = FALSE]),
-        lambda = lambda_u,
-        lambda2 = lambda_u[, rep(seq_len(nfac), nfac), drop = FALSE] *
-          lambda_u[, rep(seq_len(nfac), each = nfac), drop = FALSE],
-        v_inv = if (ml) diag(nfac) * 1e-05 else unname(vetax_inv[[g]]),
-        scale = sqrt(var_eta),
-        theta_sd = unname(theta_sd), ord_idx = ord_idx,
-        num_idx = which(var_type == "numeric"), na_idx = which(is.na(y_u)),
-        blocks = theta_blocks_g[[g]], cache = new.env(parent = emptyenv())
-      )
+      dat_list <- lapply(batch_specs, function(sp) {
+        # the scale of the latent variables (ML scores do not need a positive
+        # variance)
+        var_eta <- diag(sp$v)
+        var_eta[!(var_eta > 0)] <- 1
+        bounds <- lav_predict_batch_bounds(
+          y = sp$y, ord_idx = ord_idx, th = th, th_idx = th_idx
+        )
+        list(
+          y = sp$y, offset = sp$offset, lower = bounds$lower,
+          upper = bounds$upper, mu = sp$mu, lambda = sp$lambda,
+          lambda2 = sp$lambda[, rep(seq_len(nfac), nfac), drop = FALSE] *
+            sp$lambda[, rep(seq_len(nfac), each = nfac), drop = FALSE],
+          v_inv = if (ml) diag(nfac) * 1e-05 else sp$v_inv,
+          scale = sqrt(var_eta),
+          theta_sd = sp$theta_sd, ord_idx = ord_idx,
+          num_idx = which(var_type == "numeric"), na_idx = which(is.na(sp$y)),
+          blocks = sp$blocks, cache = new.env(parent = emptyenv())
+        )
+      })
       # "auto": only if the computations are expensive (EAP scores, or
       # simulated block probabilities)
       batch_mode <- lav_predict_parallel_mode(parallel, ncpus, length(rep_idx))
       if (parallel == "auto" && !eap &&
-            !any(vapply(theta_blocks_g[[g]], function(b) {
-              length(b$o_idx) > 2L
-            }, logical(1L)))) {
+            !any(vapply(do.call(c, lapply(batch_specs, "[[", "blocks")),
+                        function(b) length(b$o_idx) > 2L, logical(1L)))) {
         batch_mode <- "no"
       }
       if (batch_mode == "snow" && is.null(cl)) {
@@ -2424,14 +2605,28 @@ lav_predict_eta_ebm_ml <- function(lavobject = NULL, # for convenience
         cl <- lav_predict_make_cluster(ncpus)
         on.exit(parallel::stopCluster(cl), add = TRUE)
       }
-      nr <- lav_predict_batch_parallel(dat,
-        run_mode = batch_mode, ncpus = ncpus, cl = cl,
-        acov = se_flag, eap = eap, eap_args = eap_args
+      nr <- list(
+        eta = matrix(0, nrow(y_u), nfac), done = logical(nrow(y_u)),
+        acov = if (se_flag) matrix(0, nrow(y_u), nfac * nfac)
       )
+      y_obs <- logical(nrow(y_u))
+      for (k in seq_along(dat_list)) {
+        tmp <- lav_predict_batch_parallel(dat_list[[k]],
+          run_mode = batch_mode, ncpus = ncpus, cl = cl,
+          acov = se_flag, eap = eap, eap_args = eap_args
+        )
+        rows <- batch_specs[[k]]$rows
+        nr$eta[rows, ] <- tmp$eta
+        nr$done[rows] <- tmp$done
+        if (se_flag) {
+          nr$acov[rows, ] <- tmp$acov
+        }
+        y_obs[rows] <- rowSums(!is.na(dat_list[[k]]$y)) > 0L
+      }
       ok <- which(nr$done)
       # do not hide that BFGS is used: it may stop at the starting values if
       # the response pattern is extremely improbable
-      n_bfgs <- sum(!nr$done & rowSums(!is.na(y_u)) > 0L)
+      n_bfgs <- sum(!nr$done & y_obs)
       if (n_bfgs > 0L) {
         lav_msg_warn(sprintf(
           ngettext(
@@ -3018,7 +3213,11 @@ lav_predict_fy_eta_i <- function(lavmodel = NULL, lavdata = NULL,
                                  y_i = NULL, x_i = NULL,
                                  eta_i = NULL, theta_sd = NULL, g = 1L,
                                  th = NULL, th_idx = NULL, log = TRUE,
-                                 mlist = NULL, theta_blocks = NULL) {
+                                 mlist = NULL, theta_blocks = NULL,
+                                 spec_i = NULL, x = NULL) {
+  # spec_i: if not NULL, the linear predictor is spec_i$offset + spec_i$lambda
+  # x, where x contains the values of the regular latent variables only (see
+  # lav_predict_cat_specs())
   # theta_blocks: if not NULL, the blocks of indicators with residual
   # covariances (see lav_predict_theta_blocks()); the joint density of each
   # block replaces the univariate densities of its items
@@ -3030,7 +3229,11 @@ lav_predict_fy_eta_i <- function(lavmodel = NULL, lavdata = NULL,
   }
 
   # linear predictor for all items
-  yhat <-
+  yhat <- if (!is.null(spec_i)) {
+    theta_sd <- spec_i$theta_sd
+    theta_blocks <- spec_i$blocks
+    spec_i$offset + as.numeric(spec_i$lambda %*% x)
+  } else {
     lav_lisrel_eyetax(
       mlist = mlist,
       exo = x_i,
@@ -3042,6 +3245,7 @@ lav_predict_fy_eta_i <- function(lavmodel = NULL, lavdata = NULL,
       ov_x_dummy_lv_idx = lavmodel@ov.x.dummy.lv.idx[[g]],
       delta = FALSE
     )
+  }
 
   # P(y_i | eta_i, x_i) for all items
   if (all(lavdata@ov$type == "numeric")) {
