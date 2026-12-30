@@ -37,7 +37,11 @@ Model features:
 \describe{
     \item{\code{meanstructure}:}{If \code{TRUE}, the means of the observed
       variables enter the model. If \code{"default"}, the value is set based
-      on the user-specified model, and/or the values of other arguments.}
+      on the user-specified model, and/or the values of other arguments;
+      for example, the means enter the model if the model syntax contains
+      intercepts, if there are multiple groups, if \code{missing = "ml"},
+      or if sampling weights are used (and \code{int_ov_free = TRUE}, as
+      in \code{cfa()} and \code{sem()}).}
     \item{\code{int_ov_free}:}{If \code{FALSE}, the intercepts of the 
       observed variables are fixed to zero.}
     \item{\code{int_lv_free}:}{If \code{FALSE}, the intercepts of the latent 

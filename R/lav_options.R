@@ -1230,6 +1230,16 @@ lav_options_set <- function(opt = NULL) {
     # by default: no meanstructure!
     if (opt$estimator == "pml") {
       opt$meanstructure <- TRUE
+    } else if (isTRUE(opt$.sampling.weights) && isTRUE(opt$int.ov.free) &&
+      !any(opt$estimator == c("iv", "js", "jsa", "mgm"))) {
+      # sampling weights: the robust (sandwich) results depend on the mean
+      # structure (the weighted crossproducts of the centered data are no
+      # longer the sample covariance matrix); with a mean structure, the
+      # results are the same as with missing = "ml", conditional.x = TRUE
+      # or cluster=, where it is always switched on
+      # (not if int.ov.free = FALSE, the default of lavaan(): the intercepts
+      #  would be fixed to zero; and not for the noniterative estimators)
+      opt$meanstructure <- TRUE
     } else {
       opt$meanstructure <- FALSE
     }
