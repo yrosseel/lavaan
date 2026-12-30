@@ -75,6 +75,21 @@ attempt to reproduce the output of \code{Mplus}:
     statistics) that enters the robust (sandwich) standard errors.}
   \item{\code{gamma_wls_mplus = TRUE}:}{use the Mplus way of computing the
     \eqn{\Gamma} matrix used as the weight matrix in (D)WLS estimation.}
+  \item{\code{information_bread}:}{for categorical data and the estimators
+    \code{WLSMV}, \code{ULSMV} (and other (D)WLS and ULS estimators with
+    robust standard errors), the bread of the sandwich is based on the
+    expected information; the lavaan default is to use the observed
+    information.}
+  \item{sample size (categorical data):}{for the (D)WLS and ULS estimators
+    (including \code{WLSMV} and \code{ULSMV}) and single-level categorical
+    data, the (total) sample size \eqn{N} is used for the test statistic and
+    the standard errors, and the group sizes \eqn{n_g} are used as the
+    weights of the groups. The lavaan default is to use \eqn{n_g - 1} for
+    each group (and \eqn{N - G} for the standard errors, where \eqn{G} is
+    the number of groups). In addition, for the ULS estimators (including
+    \code{ULSMV}), all groups have the same weight in the fit function,
+    regardless of their size. There is no difference for continuous data:
+    for GLS, Mplus also uses \eqn{n_g - 1}.}
   \item{\code{gls_v11_mplus = TRUE}:}{use the Mplus variant of the weight
     matrix used in GLS estimation (when there is a meanstructure and
     \code{conditional_x = FALSE}).}

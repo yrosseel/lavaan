@@ -1669,7 +1669,8 @@ lav_sam_step1_local_jac <- function(step1 = NULL, fit = NULL, p_only = FALSE,
         mm_inv_observed <- lavTech(lav_sam_block_unbound(fit_mm_block),
                                    "inverted.information.observed")
       }
-      mm_jac <- t(mm_h1_expected[[g]] %*% mm_delta[[g]] %*% mm_inv_observed)
+      mm_jac <- t(lav_sam_wls_delta(mm_h1_expected[[g]], mm_delta[[g]]) %*%
+          mm_inv_observed)
     }
     # full (unfiltered) influence: needed for the psi channel below
     mm_jac_full <- mm_jac
@@ -2148,7 +2149,8 @@ lav_sam_gamma_eta_2l <- function(step1 = NULL, fit = NULL) {
     mm_delta <- lavTech(fit_mm_block, "Delta")
     mm_inv_observed <- lavTech(lav_sam_block_unbound(fit_mm_block),
                                "inverted.information.observed")
-    mm_jac <- t(mm_h1_expected[[g]] %*% mm_delta[[g]] %*% mm_inv_observed)
+    mm_jac <- t(lav_sam_wls_delta(mm_h1_expected[[g]], mm_delta[[g]]) %*%
+          mm_inv_observed)
 
     # keep only rows that are also in FIT@ParTable
     mm_keep_idx <- fit_mm_block@ParTable$free[step1$block.ptm.idx[[mm]]]
@@ -2467,7 +2469,8 @@ lav_sam_step1_local_jac_mg <- function(step1 = NULL, fit = NULL,
           (mm_stat_offset[g] + 1L):mm_stat_offset[g + 1L], drop = FALSE]
       } else {
         mm_jac <- w_g *
-          t(mm_h1_expected[[g]] %*% mm_delta[[g]] %*% mm_inv_observed)
+          t(lav_sam_wls_delta(mm_h1_expected[[g]], mm_delta[[g]]) %*%
+          mm_inv_observed)
       }
       # full (unfiltered) influence: needed for the psi channel below
       mm_jac_full <- mm_jac

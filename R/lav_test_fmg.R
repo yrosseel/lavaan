@@ -323,7 +323,8 @@ lav_test_fmg_browne_nt_model <- function(lavobject = NULL,
 
   if (!is.logical(lavoptions$gamma.n.minus.one)) {
     n_minus_one <- !(lavoptions$estimator == "ML" &&
-      lavoptions$likelihood == "normal")
+      lavoptions$likelihood == "normal") &&
+      !lav_samp_mplus_cat(lavsamplestats)
   } else {
     n_minus_one <- lavoptions$gamma.n.minus.one
   }

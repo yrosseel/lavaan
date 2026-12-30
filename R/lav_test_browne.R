@@ -106,6 +106,8 @@ lav_test_browne <- function(lavobject = NULL,
     if (lavoptions$estimator == "ML" &&
       lavoptions$likelihood == "normal") {
       n_minus_one <- FALSE
+    } else if (lav_samp_mplus_cat(lavsamplestats)) {
+      n_minus_one <- FALSE
     } else {
       n_minus_one <- TRUE
     }

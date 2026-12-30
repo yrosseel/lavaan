@@ -166,7 +166,8 @@ lav_test_score_info <- function(object, information = "expected",
 #   least-squares estimators), see lav_inspect_ntotal()
 # - for the least-squares estimators, the factor (n_g - 1)/N is already part
 #   of the gradient (see group_w in lav_model_grad()), while the information
-#   uses n_g/N; the factor N/(N - G) avoids that it is counted twice
+#   uses (n_g - 1)/(N - G); the factor N/(N - G) corrects for this
+# - categorical data and mimic = "Mplus": always N
 lav_test_score_n <- function(object) {
   ntotal <- object@SampleStats@ntotal
   n <- lav_inspect_ntotal(object)
@@ -177,7 +178,8 @@ lav_test_score_n <- function(object) {
     (estimator == "DLS" &&
       isTRUE(object@Model@estimator.args$dls_ftimes_nminus1))
   # (no group weights in the gradient if missing.flag, see lav_inspect_grad())
-  if (nminus1_flag && !object@SampleStats@missing.flag) {
+  if (nminus1_flag && !object@SampleStats@missing.flag &&
+      !lav_samp_mplus_cat(object@SampleStats)) {
     score_scale <- ntotal / n
   }
 

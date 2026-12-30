@@ -594,8 +594,9 @@ lav_hc_nvcov_robust_sem <- function(nvar_cov = NULL, e_inv = NULL,
   nobs <- unlist(lavsamplestats@nobs)
   den <- if (isTRUE(recipe$n.minus.one)) nobs - 1L else nobs
   fg1 <- NULL
-  if (isTRUE(lavoptions$gamma.vcov.mplus)) {
-    fg1 <- (nobs - 1) / lavsamplestats@ntotal
+  if (isTRUE(lavoptions$gamma.vcov.mplus) &&
+      !lav_samp_mplus_cat(lavsamplestats)) {
+    fg1 <- lav_samp_group_w(lavsamplestats) * (nobs - 1) / nobs
   }
   adj <- lav_hc_sem_adjust(
     e_inv = e_inv, delta = delta, wls_v = wls_v, rows = rows, w = w,

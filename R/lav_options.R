@@ -2140,7 +2140,9 @@ lav_options_set <- function(opt = NULL) {
   # the classic bread for a perfectly fitting model. The classic behavior
   # remains available via information.bread = "expected". Also applies to
   # the two-level case (since 0.7-2); the test statistics are not affected.
+  # (not if mimic = "Mplus": Mplus uses the expected information)
   if (opt$information.bread == "default" && opt$.categorical &&
+    opt$mimic != "Mplus" &&
       opt$se == "robust.sem" &&
       opt$estimator %in% c("DWLS", "ULS")) {
     opt$information.bread <- "observed"

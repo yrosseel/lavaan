@@ -262,6 +262,8 @@ lav_optim_gn <- function(lavmodel = NULL, lavsamplestats = NULL,
   for (g in seq_len(ngroups)) {
     if (lavmodel@estimator == "DLS" &&
       !isTRUE(lavmodel@estimator.args$dls_ftimes_nminus1)) {
+      group_w[g] <- lav_samp_group_w(lavsamplestats)[g]
+    } else if (lav_samp_mplus_cat(lavsamplestats)) {
       group_w[g] <- lavsamplestats@nobs[[g]] / lavsamplestats@ntotal
     } else {
       group_w[g] <- (lavsamplestats@nobs[[g]] - 1) / lavsamplestats@ntotal

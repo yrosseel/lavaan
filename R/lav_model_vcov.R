@@ -17,10 +17,14 @@ lav_model_vcov_boot_outlier_idx <- function(boot_draws, crit_ratio = 5) {
 # the denominator that turns the 'unit' NVCOV into VCOV = NVCOV / n:
 # - normal likelihood: N, or the total number of clusters (two-level)
 # - otherwise (wishart likelihood, least-squares estimators): N - G
+#   (but N for categorical data if mimic = "Mplus")
 lav_model_vcov_n <- function(lavmodel = NULL, lavsamplestats = NULL,
                              lavdata = NULL, lavoptions = NULL) {
   if (!(lavmodel@estimator %in% c("ML", "PML", "FML") &&
     isTRUE(lavoptions$likelihood == "normal"))) {
+    if (lav_samp_mplus_cat(lavsamplestats)) {
+      return(lavsamplestats@ntotal)
+    }
     return(lavsamplestats@ntotal - lavsamplestats@ngroups)
   }
 
@@ -385,8 +389,9 @@ lav_model_meat_robust_sem <- function(lavmodel = NULL,
   }
   for (g in 1:lavsamplestats@ngroups) {
     fg <- lav_samp_group_w(lavsamplestats)[g]
-    if (lavoptions$gamma.vcov.mplus) {
-      fg1 <- (lavsamplestats@nobs[[g]] - 1) / lavsamplestats@ntotal
+    if (lavoptions$gamma.vcov.mplus && !lav_samp_mplus_cat(lavsamplestats)) {
+      # (= (n_g - 1)/N if fg = n_g/N)
+      fg1 <- fg * (lavsamplestats@nobs[[g]] - 1) / lavsamplestats@nobs[[g]]
     } else {
       # from 0.6 onwards, we use fg1 == fg, to be more consistent with
       # lav_test()

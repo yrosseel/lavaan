@@ -61,10 +61,16 @@ lav_sam_wls_delta <- function(wls_v_g, delta_g, cols = NULL) {
 }
 
 # the denominator of the step 2 vcov: n, or N - G if the (single-level) model
-# is fitted with the wishart likelihood (see also lav_model_vcov_n())
+# is fitted with the wishart likelihood, or with a least-squares estimator (but
+# n for categorical data if mimic = "Mplus"); see also lav_model_vcov_n()
 lav_sam_step2_se_n <- function(fit = NULL, n = NULL) {
-  if (isTRUE(fit@Options$likelihood == "wishart") &&
-      fit@Model@estimator == "ML" && fit@Data@nlevels == 1L) {
+  if (fit@Data@nlevels > 1L || lav_samp_mplus_cat(fit@SampleStats)) {
+    return(n)
+  }
+  estimator <- fit@Model@estimator
+  if (estimator %in% c("GLS", "WLS", "DWLS", "ULS", "DLS") ||
+      (estimator == "ML" &&
+       isTRUE(fit@Options$likelihood %in% c("wishart", "default")))) {
     n <- fit@SampleStats@ntotal - fit@SampleStats@ngroups
   }
   n
@@ -583,8 +589,8 @@ lav_sam_step2_se <- function(fit = NULL, joint = NULL,
   } else {
     n <- nobs(fit)
   }
-  # the denominator of the vcov: n, but N - G for the wishart likelihood (as
-  # for the step 1 vcov, and the vcov of FIT.PA)
+  # the denominator of the vcov: n, but N - G for the wishart likelihood and
+  # the least-squares estimators (as for the step 1 vcov, and the vcov of FIT.PA)
   n_vcov <- lav_sam_step2_se_n(fit = fit, n = n)
 
   # total number of free parameters STRUC

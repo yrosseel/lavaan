@@ -579,6 +579,13 @@ lav_sc_wls <- function(ntab = 0L,
     score_matrix[wi, ] <- t(t(delta[[g]]) %*% m_w %*% t(e))
   } # g
 
+  # the weight of a group is n_g - 1 (see lav_samp_group_w_ratio())
+  w_ratio <- lav_samp_group_w_ratio(lavsamplestats)
+  for (g in seq_along(w_ratio)) {
+    wi <- lavdata@case.idx[[g]]
+    score_matrix[wi, ] <- w_ratio[g] * score_matrix[wi, ]
+  }
+
   score_matrix
 }
 
@@ -670,6 +677,12 @@ lav_sc_ls <- function(ntab = 0L,
     } else {
       m_w <- lavsamplestats@WLS.V[[g]]
       score_matrix[wi, ] <- zc %*% m_w %*% delta[[g]]
+    }
+
+    # the weight of a group is n_g - 1 (see lav_samp_group_w_ratio())
+    w_ratio <- lav_samp_group_w_ratio(lavsamplestats)
+    if (!is.null(w_ratio)) {
+      score_matrix[wi, ] <- w_ratio[g] * score_matrix[wi, ]
     }
   } # g
 

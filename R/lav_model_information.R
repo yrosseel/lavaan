@@ -113,7 +113,8 @@ lav_model_info_cols <- function(information = NULL, col_idx = NULL) {
 #
 # - single-level (and two-level least-squares): the unit is the observation,
 #   and the weight of a group is N_g / N
-#   (wishart likelihood: (N_g - 1) / (N - G), see lav_samp_group_nobs())
+#   (wishart likelihood, and the least-squares estimators:
+#   (N_g - 1) / (N - G), see lav_samp_group_nobs())
 # - two-level ML: the unit information of a group is expressed per CLUSTER
 #   (total information of the group divided by its number of clusters J_g),
 #   and the combined information is later scaled by the total number of
@@ -672,6 +673,18 @@ lav_model_info_observed <- function(lavmodel = NULL,
         nc <- nc + lavdata@Lp[[g]]$nclusters[[2]]
       }
       information <- information * lavsamplestats@ntotal / nc
+    }
+
+    # least-squares estimators: the factor (n_g - 1)/N is part of the
+    # gradient (see group_w in lav_model_grad()); the weight of a group must
+    # be (n_g - 1)/(N - G), as for the expected information: the vcov is
+    # already divided by N - G, and (n_g - 1)/n_g would be counted twice
+    ls_flag <- lavmodel@estimator %in% c("GLS", "WLS", "DWLS", "ULS") ||
+      (lavmodel@estimator == "DLS" &&
+        isTRUE(lavmodel@estimator.args$dls_ftimes_nminus1))
+    if (ls_flag && group_weight && !lav_samp_mplus_cat(lavsamplestats)) {
+      information <- information * lavsamplestats@ntotal /
+        (lavsamplestats@ntotal - lavsamplestats@ngroups)
     }
   }
 

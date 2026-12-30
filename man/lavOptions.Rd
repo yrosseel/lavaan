@@ -1051,7 +1051,8 @@ Estimation options:
       consistent when the model does not fit perfectly. When the model
       fits well, both versions are virtually identical; the classic
       standard errors remain available with
-      \code{information_bread = "expected"}. The point estimates and all
+      \code{information_bread = "expected"} (this is the default if
+      \code{mimic = "Mplus"}). The point estimates and all
       test statistics are not affected. Second, for the structural part
       of a \code{\link{sam}} model with \code{se = "local"},
       \code{"default"} resolves to \code{"observed"} as well; see the

@@ -105,8 +105,10 @@ lav_model_grad <- function(lavmodel = NULL,
       if (estimator_args$dls_ftimes_nminus1) {
         group_w <- ((unlist(lavsamplestats@nobs) - 1) / lavsamplestats@ntotal)
       } else {
-        group_w <- (unlist(lavsamplestats@nobs) / lavsamplestats@ntotal)
+        group_w <- lav_samp_group_w(lavsamplestats)
       }
+    } else if (lav_samp_mplus_cat(lavsamplestats)) {
+      group_w <- (unlist(lavsamplestats@nobs) / lavsamplestats@ntotal)
     } else {
       # FIXME: double check!
       group_w <- ((unlist(lavsamplestats@nobs) - 1) / lavsamplestats@ntotal)

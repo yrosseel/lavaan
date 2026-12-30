@@ -448,6 +448,9 @@ lav_model_objective <- function(lavmodel = NULL,
       } else {
         group_fx <- 0.5 * group_fx
       }
+    } else if (lav_samp_mplus_cat(lavsamplestats)) {
+      # Mplus + categorical: n_g, not n_g - 1
+      group_fx <- 0.5 * group_fx
     } else {
       group_fx <- 0.5 * (lavsamplestats@nobs[[g]] - 1) /
           lavsamplestats@nobs[[g]] * group_fx
@@ -473,8 +476,14 @@ lav_model_objective <- function(lavmodel = NULL,
     # no weighting needed! (implicit in obj, which is based on loglik)
     fx <- sum(fx_group)
     } else {
-      # (wishart likelihood: n_g - 1)
-      nobs <- lav_samp_group_nobs(lavsamplestats)
+      if (estimator %in% c("GLS", "WLS", "DWLS", "ULS") ||
+          (estimator == "DLS" && estimator_args$dls_ftimes_nminus1)) {
+        # the factor (n_g - 1)/n_g is already part of fx_group
+        nobs <- unlist(lavsamplestats@nobs)
+      } else {
+        # (wishart likelihood: n_g - 1)
+        nobs <- lav_samp_group_nobs(lavsamplestats)
+      }
       # }
       fx <- weighted.mean(fx_group, w = nobs)
     }

@@ -192,7 +192,9 @@ lav_test_sb <- function(lavobject = NULL,
     }
   }
 
-  if (lavoptions$information.expected.mplus && lavmodel@categorical) {
+  # (not needed if n_g is used everywhere)
+  if (lavoptions$information.expected.mplus && lavmodel@categorical &&
+      !lav_samp_mplus_cat(lavsamplestats)) {
     for (g in 1:lavsamplestats@ngroups) {
       ng <- lavsamplestats@nobs[[g]]
       m_gamma[[g]] <- m_gamma[[g]] / ng * (ng - 1L)
@@ -201,7 +203,7 @@ lav_test_sb <- function(lavobject = NULL,
 
   # ngroups
   ngroups <- lavsamplestats@ngroups
-  # (wishart likelihood: n_g - 1)
+  # (wishart likelihood, least-squares estimators: n_g - 1)
   group_nobs <- lav_samp_group_nobs(lavsamplestats)
 
   # mean and variance adjusted?

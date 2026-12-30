@@ -3934,6 +3934,9 @@ lav_inspect_ntotal <- function(object) {
   if (object@Options$estimator %in% c("ML", "PML", "FML", "catML") &&
     object@Options$likelihood %in% c("default", "normal")) {
     n <- object@SampleStats@ntotal
+  } else if (lav_samp_mplus_cat(object@SampleStats)) {
+    # Mplus + categorical data: always N
+    n <- object@SampleStats@ntotal
   } else {
     n <- object@SampleStats@ntotal - object@SampleStats@ngroups
   }
