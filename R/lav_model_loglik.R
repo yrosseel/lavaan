@@ -59,6 +59,11 @@ lav_model_loglik <- function(lavdata = NULL,
 
 
   if (logl_ok) {
+    # (n_g - 1)/n_g if the sample covariance matrix has divisor n_g - 1
+    cov_factor <- lav_samp_logl_factor(
+      lavdata = lavdata, lavsamplestats = lavsamplestats,
+      lavoptions = lavoptions
+    )
     for (g in seq_len(ngroups)) {
       if (lavdata@nlevels > 1L &&
           lav_model_rs_flag(lavmodel)) {
@@ -178,9 +183,9 @@ lav_model_loglik <- function(lavdata = NULL,
           logl_group[g] <- lav_mvreg_loglik_samp(
             sample_res_int    = lavsamplestats@res.int[[g]],
             sample_res_slopes = lavsamplestats@res.slopes[[g]],
-            sample_res_cov    = lavsamplestats@res.cov[[g]],
+            sample_res_cov    = lavsamplestats@res.cov[[g]] * cov_factor[g],
             sample_mean_x     = lavsamplestats@mean.x[[g]],
-            sample_cov_x      = lavsamplestats@cov.x[[g]],
+            sample_cov_x      = lavsamplestats@cov.x[[g]] * cov_factor[g],
             sample_nobs       = lavsamplestats@nobs[[g]],
             res_int           = lavimplied$res.int[[g]],
             res_slopes        = lavimplied$res.slopes[[g]],
@@ -195,7 +200,7 @@ lav_model_loglik <- function(lavdata = NULL,
           }
           logl_group[g] <- lav_mvn_loglik_samp(
             sample_mean = lavsamplestats@mean[[g]],
-            sample_cov  = lavsamplestats@cov[[g]],
+            sample_cov  = lavsamplestats@cov[[g]] * cov_factor[g],
             sample_nobs = lavsamplestats@nobs[[g]],
             mu          = mu,
             sigma_1     = lavimplied$cov[[g]],

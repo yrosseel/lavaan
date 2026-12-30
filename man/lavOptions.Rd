@@ -925,7 +925,9 @@ Estimation options:
       rescaled to match the N-1 version of the covariance matrix, unless
       \code{mimic = "EQS"}: EQS (and LISREL) do not rescale Gamma. If there are
       multiple groups, the weight of a group is based on n_g - 1 (instead of
-      n_g), where n_g is the sample size of the group.}
+      n_g), where n_g is the sample size of the group. The loglikelihood, AIC
+      and BIC are always based on the normal likelihood of the data, evaluated
+      at the estimates.}
     \item{\code{link}:}{Not used yet. This is just a placeholder until
       the MML estimator is back.}
     \item{\code{information}:}{If \code{"expected"}, the expected 

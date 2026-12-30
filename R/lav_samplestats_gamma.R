@@ -174,6 +174,37 @@ lav_samp_group_w_ratio <- function(lavsamplestats = NULL) {
     (unlist(lavsamplestats@nobs) / lavsamplestats@ntotal)
 }
 
+# the loglikelihood of the data needs the sample covariance matrix with
+# divisor n_g; if the sample statistics use divisor n_g - 1 (the wishart
+# likelihood, or raw data and sample.cov.rescale = FALSE), the sample
+# covariance matrix must be multiplied by the factor (n_g - 1)/n_g
+#
+# returns one factor per group; this is 1 if the divisor is already n_g, and
+# if the divisor is not known (sample moments provided by the user, together
+# with the normal likelihood and sample.cov.rescale = FALSE)
+lav_samp_logl_factor <- function(lavdata = NULL, lavsamplestats = NULL,
+                                 lavoptions = NULL) {
+  nobs <- unlist(lavsamplestats@nobs)
+  nminus1_flag <- isTRUE(lavoptions$estimator == "ML") &&
+    isFALSE(lavoptions$sample.cov.rescale) &&
+    (isTRUE(lavoptions$likelihood == "wishart") ||
+      isTRUE(lavdata@data.type == "full")) &&
+    # no (n_g - 1) version: two-level data, moments based on EM, the robust
+    # covariance matrix, and correlation matrices (but with .correlation.ml,
+    # the covariance matrix is analyzed)
+    lavdata@nlevels == 1L &&
+    !lavsamplestats@missing.flag &&
+    !any(lavdata@missing == c("two.stage", "robust.two.stage")) &&
+    !isTRUE(lavoptions$sample.cov.robust) &&
+    (is.null(lavoptions$correlation) || isFALSE(lavoptions$correlation) ||
+      isTRUE(lavoptions$.correlation.ml))
+  if (nminus1_flag) {
+    (nobs - 1) / nobs
+  } else {
+    rep(1, length(nobs))
+  }
+}
+
 # do we need the wishart version of the group weights?
 lav_samp_wishart_flag <- function(lavoptions = NULL, ngroups = 1L) {
   ngroups > 1L && isTRUE(lavoptions$estimator == "ML") &&

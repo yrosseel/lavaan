@@ -42,6 +42,11 @@ lav_h1_logl <- function(lavdata = NULL,
   }
 
   if (logl_ok) {
+    # (n_g - 1)/n_g if the sample covariance matrix has divisor n_g - 1
+    cov_factor <- lav_samp_logl_factor(
+      lavdata = lavdata, lavsamplestats = lavsamplestats,
+      lavoptions = lavoptions
+    )
     for (g in seq_len(ngroups)) {
       if (lavdata@nlevels > 1L) {
         current_verbose <- lav_verbose()
@@ -120,6 +125,17 @@ lav_h1_logl <- function(lavdata = NULL,
               x_idx             = lavsamplestats@x.idx[[g]],
               x_cov             = lavsamplestats@cov.x[[g]]
             )
+        }
+        # the sample covariance matrix has divisor n_g - 1: the trace term
+        # is p * (n_g - 1)/n_g instead of p (not counting fixed.x covariates)
+        if (cov_factor[g] != 1) {
+          p <- if (lavoptions$conditional.x) {
+            NCOL(lavsamplestats@res.cov[[g]])
+          } else {
+            NCOL(lavsamplestats@cov[[g]]) - length(lavsamplestats@x.idx[[g]])
+          }
+          logl_group[g] <- logl_group[g] +
+            lavsamplestats@nobs[[g]] / 2 * (1 - cov_factor[g]) * p
         }
       } # complete
     } # g
