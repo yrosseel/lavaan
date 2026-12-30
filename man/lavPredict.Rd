@@ -138,7 +138,12 @@ a list with one (nfactor x nfactor) matrix per observation.}
 \item{mdist}{Logical. If TRUE, the (squared)
 Mahalanobis distances of the factor scores (if \code{type = "lv"}) or
 the casewise residuals (if \code{type = "resid"}) are returned as an
-attribute. If (some of) the data is ordered categorical, the distances
+attribute. For two-level models, the distances are based on the estimated
+within (or, if \code{level = 2}, between) component of the data, and take into
+account the uncertainty about this component (which depends on the cluster
+size, and the missing values); the between component is not part of the
+distances of the residuals.
+If (some of) the data is ordered categorical, the distances
 are generalized as in Mansolf and Reise (2017): the continuous distance is
 replaced by its expected value over the region of the (multivariate
 normally distributed) latent response vector that is consistent with the

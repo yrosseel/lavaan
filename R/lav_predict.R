@@ -543,7 +543,14 @@ lav_predict_internal <- function(lavmodel = NULL,
 #     }
 
     # new in 0.6-17
-    if (mdist && !mdist_cat_flag) {
+    if (mdist && !mdist_cat_flag && lavdata@nlevels > 1L) {
+      mdist_1 <- lav_predict_mdist_2l(
+        lavmodel = lavmodel, lavdata = lavdata,
+        lavsamplestats = lavsamplestats, lavimplied = lavimplied,
+        lavpta = lavpta, data_obs = data_obs, type = type, method = method,
+        transform = transform, level = level
+      )
+    } else if (mdist && !mdist_cat_flag) {
       veta <- lav_model_veta(lavmodel = lavmodel, remove_dummy_lv = TRUE)
       eeta <- lav_model_eeta(
         lavmodel = lavmodel,
@@ -743,7 +750,19 @@ lav_predict_internal <- function(lavmodel = NULL,
     }
 
     # mdist
-    if (mdist && !mdist_cat_flag) {
+    if (mdist && !mdist_cat_flag && lavdata@nlevels > 1L) {
+      if (!is.null(eta)) {
+        lav_msg_stop(gettext(
+          "mdist is not available for two-level models if eta is provided."))
+      }
+      # type = "yhat"/"resid": always the within level
+      mdist_1 <- lav_predict_mdist_2l(
+        lavmodel = lavmodel, lavdata = lavdata,
+        lavsamplestats = lavsamplestats, lavimplied = lavimplied,
+        lavpta = lavpta, data_obs = data_obs, type = type, method = method,
+        level = 1L
+      )
+    } else if (mdist && !mdist_cat_flag) {
       mm_lambda <- lav_model_lambda(
         lavmodel = lavmodel,
         remove_dummy_lv = FALSE,
@@ -1194,7 +1213,10 @@ lav_predict_eta_normal <- function(lavobject = NULL, # for convenience
                                    se = "none", acov = "none", level = 1L,
                                    fsm = FALSE, rel = FALSE,
                                    transform = FALSE,
-                                   method = "regression") {
+                                   method = "regression",
+                                   # only return (per group) the centered data
+                                   # and the matrices to compute the scores?
+                                   yc_only = FALSE) {
   # full object?
   if (inherits(lavobject, "lavaan")) {
     lavmodel <- lav_model_delta_absorb(lavobject@Model)
@@ -1389,6 +1411,7 @@ lav_predict_eta_normal <- function(lavobject = NULL, # for convenience
   }
 
   fs <- vector("list", length = lavdata@ngroups)
+  yc_1 <- vector("list", length = lavdata@ngroups)
   if (fsm) {
     fsm_1 <- vector("list", length = lavdata@ngroups)
   }
@@ -1597,6 +1620,12 @@ lav_predict_eta_normal <- function(lavobject = NULL, # for convenience
       } else {
         fsc <- tmat[[b]] %*% fsc
       }
+    }
+
+    # only the centered data?
+    if (yc_only) {
+      yc_1[[g]] <- list(yc = yc, fsm = fsc, lambda = lambda_g)
+      next
     }
 
     # store fsm?
@@ -1875,6 +1904,10 @@ lav_predict_eta_normal <- function(lavobject = NULL, # for convenience
       means given these (transformed) factor scores, and have a smaller
       variance than the model-implied one.",
       lav_msg_view(empty_names, "none"), lav_msg_view(empty_names, "none")))
+  }
+
+  if (yc_only) {
+    return(yc_1)
   }
 
   if (fsm) {
@@ -2920,6 +2953,178 @@ lav_predict_yhat <- function(lavobject = NULL, # for convience
   }
 
   res
+}
+
+# two-level models (continuous data, conditional.x = FALSE): the squared
+# M-distances of the factor scores (type = "lv", level 1 or 2), and of the
+# predicted values (type = "yhat") or the residuals (type = "resid") of the
+# within level
+#
+# all these quantities are a linear function of the estimated within component
+# (level 1) or the estimated between component (level 2) of the data, i.e. the
+# posterior means given all the data Y; for a posterior mean:
+#
+#   Var( E(w | Y) ) = Var(w) - Var(w | Y)
+#
+# so we need Sigma.w - Var(w_ij | Y) and Sigma.b - Var(b_j | Y), and not
+# Sigma.w and Sigma.b; they depend on the cluster size, and on the pattern of
+# missing values
+#
+# type = "resid": the between component is not part of the distance; we use
+# the projection of the within component on the space that is orthogonal to the
+# columns of LAMBDA; for Bartlett scores, this is the same as the distance of
+# the within residuals y_w - LAMBDA fs
+lav_predict_mdist_2l <- function(lavmodel = NULL, lavdata = NULL,
+                                 lavsamplestats = NULL, lavimplied = NULL,
+                                 lavpta = NULL, data_obs = NULL, type = "lv",
+                                 method = "ML", transform = FALSE,
+                                 level = 1L) {
+  tmp <- lav_predict_eta_normal(
+    lavmodel = lavmodel, lavdata = lavdata, lavsamplestats = lavsamplestats,
+    lavimplied = lavimplied, lavpta = lavpta, data_obs = data_obs,
+    level = level, transform = transform, method = method, yc_only = TRUE
+  )
+
+  # squared distances, if the covariance matrix may be singular
+  dist2 <- function(z, v) {
+    eig <- eigen(v, symmetric = TRUE)
+    idx <- which(eig$values > max(eig$values, 0) * 1e-08)
+    zq <- z %*% eig$vectors[, idx, drop = FALSE]
+    drop(zq^2 %*% (1 / eig$values[idx]))
+  }
+
+  lapply(seq_len(lavdata@ngroups), function(g) {
+    lp <- lavdata@Lp[[g]]
+    cluster_idx <- lp$cluster.idx[[2]]
+    b <- lav_predict_block_idx(lavdata, g, level)
+    if (is.null(tmp[[g]])) { # no latent variables
+      n <- if (level == 1L) length(cluster_idx) else max(cluster_idx)
+      return(rep(as.numeric(NA), n))
+    }
+    yc <- unname(tmp[[g]]$yc)
+    la <- unname(tmp[[g]]$lambda)
+
+    # the linear transformation (as t(a))
+    if (type == "resid") {
+      qr_la <- qr(la)
+      ta <- qr.Q(qr_la, complete = TRUE)
+      ta <- ta[, seq_len(nrow(la)) > qr_la$rank, drop = FALSE]
+    } else {
+      a <- unname(tmp[[g]]$fsm)
+      if (type == "yhat") {
+        a <- la %*% a
+      } else {
+        dummy_idx <- c(lavmodel@ov.y.dummy.lv.idx[[b]],
+                       lavmodel@ov.x.dummy.lv.idx[[b]])
+        a <- a[setdiff(seq_len(nrow(a)), dummy_idx), , drop = FALSE]
+      }
+      ta <- t(a)
+    }
+    if (ncol(ta) == 0L) {
+      return(numeric(nrow(yc)))
+    }
+    z <- yc %*% ta
+
+    # model-implied moments; b_j contains all the variables of level 2
+    w_idx <- lp$ov.idx[[1]]
+    b_idx <- lp$ov.idx[[2]]
+    b_in_w <- match(b_idx, w_idx) # NA if between-only
+    both <- which(!is.na(b_in_w))
+    zed <- which(is.na(b_in_w))
+    b_w <- lav_predict_block_idx(lavdata, g, 1L)
+    sigma_w <- unname(lavimplied$cov[[b_w]])
+    sigma_b <- unname(lavimplied$cov[[b_w + 1L]])
+    nw <- length(w_idx)
+    nb <- length(b_idx)
+
+    # patterns of missing values
+    y_na <- unname(is.na(data_obs[[g]][, w_idx, drop = FALSE]))
+    z_na <- unname(is.na(data_obs[[g]][!duplicated(cluster_idx), b_idx[zed],
+                                       drop = FALSE]))
+    pat_label <- function(x) {
+      apply(x, 1L, function(y) paste(+y, collapse = ""))
+    }
+    y_key <- pat_label(y_na)
+    y_pat <- !y_na[!duplicated(y_key), , drop = FALSE] # observed
+    y_nr <- match(y_key, unique(y_key))
+    z_key <- if (length(zed) > 0L) pat_label(z_na) else rep("", nrow(z_na))
+
+    # for each pattern: the information about b_j of a single case, and the
+    # regression of the within component on the observed variables
+    npat <- nrow(y_pat)
+    info_p <- jmat_p <- rcov_p <- vector("list", npat)
+    for (p in seq_len(npat)) {
+      o <- which(y_pat[p, ])
+      info_p[[p]] <- matrix(0, nw, nw)
+      jmat_p[[p]] <- matrix(0, nw, nw)
+      if (length(o) > 0L) {
+        s_inv <- lav_predict_solve(sigma_w[o, o, drop = FALSE])
+        info_p[[p]][o, o] <- s_inv
+        jmat_p[[p]][, o] <- sigma_w[, o, drop = FALSE] %*% s_inv
+      }
+      # Var(w_ij | observed part of w_ij)
+      rcov_p[[p]] <- sigma_w - jmat_p[[p]] %*% sigma_w
+    }
+
+    # number of cases for each pattern, per cluster; if there are sampling
+    # weights (level 1): effective cluster sizes, as in the E-step
+    ncase <- matrix(0, nrow(z_na), npat)
+    if (npat == 1L) {
+      size <- if (is.null(lp$unit_weights)) {
+        lp$cluster.size[[2]]
+      } else {
+        lp$cluster_size_eff
+      }
+      ncase[, 1L] <- size
+    } else {
+      ncase[] <- table(factor(cluster_idx, levels = seq_len(nrow(z_na))),
+                       factor(y_nr, levels = seq_len(npat)))
+    }
+
+    # clusters with the same configuration have the same Var(b_j | Y)
+    c_key <- paste(z_key, apply(ncase, 1L, paste, collapse = "_"))
+    c_nr <- match(c_key, unique(c_key))
+    out <- numeric(nrow(z))
+    for (k in unique(c_nr)) {
+      j <- match(k, c_nr)
+      # Var(b_j | observed between-only variables)
+      v <- sigma_b
+      zo <- zed[!z_na[j, ]]
+      if (length(zo) > 0L) {
+        v <- v - v[, zo, drop = FALSE] %*%
+          lav_predict_solve(v[zo, zo, drop = FALSE]) %*% v[zo, , drop = FALSE]
+      }
+      # Var(b_j | Y)
+      if (length(both) > 0L) {
+        info <- matrix(0, nw, nw)
+        for (p in which(ncase[j, ] > 0)) {
+          info <- info + ncase[j, p] * info_p[[p]]
+        }
+        info_b <- matrix(0, nb, nb)
+        info_b[both, both] <- info[b_in_w[both], b_in_w[both]]
+        v <- v %*% solve(diag(nb) + info_b %*% v)
+        v <- (v + t(v)) / 2
+      }
+
+      if (level == 2L) {
+        rows <- which(c_nr == k)
+        out[rows] <- dist2(z[rows, , drop = FALSE],
+                           t(ta) %*% (sigma_b - v) %*% ta)
+      } else {
+        v_w <- matrix(0, nw, nw)
+        v_w[b_in_w[both], b_in_w[both]] <- v[both, both]
+        rows_k <- which(c_nr[cluster_idx] == k)
+        for (p in unique(y_nr[rows_k])) {
+          rows <- rows_k[y_nr[rows_k] == p]
+          # Var(w_ij | Y)
+          post <- rcov_p[[p]] + jmat_p[[p]] %*% v_w %*% t(jmat_p[[p]])
+          out[rows] <- dist2(z[rows, , drop = FALSE],
+                             t(ta) %*% (sigma_w - post) %*% ta)
+        }
+      }
+    }
+    out
+  })
 }
 
 # the names of the columns of yhat (and of the residuals) for group g
