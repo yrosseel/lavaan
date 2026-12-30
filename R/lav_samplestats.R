@@ -692,15 +692,28 @@ lav_samp_from_data <- function(lavdata = NULL,        # nolint start
         #  EM-based statistics are computed below)
 
         y <- cbind(x[[g]], exo[[g]])
-    cov_1 <- unname(stats::cov(y, use = "pairwise.complete.obs"))
-        # if we have missing values (missing by design?), replace them by 0
-        cov_1[is.na(cov_1)] <- 0
-        mean_1 <- unname(colMeans(y, na.rm = TRUE))
-        # rescale cov by (N-1)/N? (only COV!)
-        if (rescale) {
-          # we 'transform' the sample cov (divided by n-1)
-          # to a sample cov divided by 'n'
-          cov_1 <- ((nobs[[g]] - 1) / nobs[[g]]) * cov_1
+        if (!is.null(wt[[g]])) {
+          # sampling weights: weighted joint moments (issue #679), with the
+          # same normalization as in the unconditional case (see below)
+          out <- lav_samp_cov_wt_pairwise(y,
+            wt = wt[[g]],
+            unbiased = !rescale
+          )
+          cov_1 <- unname(out$cov)
+          # if we have missing values (missing by design?), replace them by 0
+          cov_1[is.na(cov_1)] <- 0
+          mean_1 <- unname(out$center)
+        } else {
+          cov_1 <- unname(stats::cov(y, use = "pairwise.complete.obs"))
+          # if we have missing values (missing by design?), replace them by 0
+          cov_1[is.na(cov_1)] <- 0
+          mean_1 <- unname(colMeans(y, na.rm = TRUE))
+          # rescale cov by (N-1)/N? (only COV!)
+          if (rescale) {
+            # we 'transform' the sample cov (divided by n-1)
+            # to a sample cov divided by 'n'
+            cov_1 <- ((nobs[[g]] - 1) / nobs[[g]]) * cov_1
+          }
         }
         cov[[g]] <- cov_1
         var[[g]] <- diag(cov_1)

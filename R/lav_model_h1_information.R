@@ -815,11 +815,12 @@ lav_model_h1_info_firstorder <- function(lavobject = NULL,
           b1[[g]] <- lav_mvreg_info_firstorder(
             y              = y_g,
             exo            = lav_samp_wishart_y(lavdata@eXo[[g]],
-                                                lavoptions = lavoptions),
+                                                lavoptions = lavoptions,
+                                                wt = wt),
+            wt             = wt,
+            cluster_idx    = cluster_idx,
             res_int        = res_int,
             res_slopes     = res_slopes,
-            # wt            = WT,
-            # meanstructure = lavmodel@meanstructure,
             res_cov        = implied$res.cov[[g]]
           )
         } else {

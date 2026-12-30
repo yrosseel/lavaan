@@ -332,10 +332,12 @@ lav_sc_ml <- function(ntab = 0L,
       if (!lavsamplestats@missing.flag) { # complete data
         sc <- lav_mvreg_sc_beta_sigma(
           y = lav_samp_wishart_y(lavdata@X[[g]],
-            lavoptions = lavoptions, gradient = TRUE
+            lavoptions = lavoptions, wt = lavdata@weights[[g]],
+            gradient = TRUE
           ),
           exo = lav_samp_wishart_y(lavdata@eXo[[g]],
-            lavoptions = lavoptions, gradient = TRUE
+            lavoptions = lavoptions, wt = lavdata@weights[[g]],
+            gradient = TRUE
           ),
           res_int = moments$res.int, res_slopes = moments$res.slopes,
           res_cov = moments$res.cov

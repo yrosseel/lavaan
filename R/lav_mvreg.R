@@ -305,6 +305,7 @@ lav_mvreg_sc_sigma <- function(y = NULL,
 # 3c: casewise scores with respect to beta + vech(res.cov)
 lav_mvreg_sc_beta_sigma <- function(y = NULL,
                                              exo = NULL,
+                                             wt = NULL,
                                              beta_1 = NULL,
                                              res_int = NULL,
                                              res_slopes = NULL,
@@ -334,7 +335,14 @@ lav_mvreg_sc_beta_sigma <- function(y = NULL,
   sc_beta <- x[, rep(1:p, times = q_1), drop = FALSE] *
     sc2$mu[, rep(1:q_1, each = p), drop = FALSE]
 
-  cbind(sc_beta, sc2$sigma)
+  out <- cbind(sc_beta, sc2$sigma)
+
+  # sampling weights
+  if (!is.null(wt)) {
+    out <- out * wt
+  }
+
+  out
 }
 
 # 4. hessian of logl
@@ -524,20 +532,33 @@ lav_mvreg_information_observed_samplestats <-               # nolint
 # 5c: unit first-order information h0
 lav_mvreg_info_firstorder <- function(y = NULL,
                                              exo = NULL, # no int
+                                             wt = NULL,
+                                             cluster_idx = NULL,
                                              beta_1 = NULL, # int+slopes
                                              res_int = NULL,
                                              res_slopes = NULL,
                                              res_cov = NULL,
                                              res_cov_inv = NULL,
                                              sinv_method = "eigen") {
-  n <- NROW(y)
+  n <- lav_mvn_nobs(y = y, wt = wt)
 
   # scores
   sc <- lav_mvreg_sc_beta_sigma(
-    y = y, exo = exo, beta_1 = beta_1,
+    y = y, exo = exo, wt = wt, beta_1 = beta_1,
     res_int = res_int, res_slopes = res_slopes, res_cov = res_cov,
     sinv_method = sinv_method, res_cov_inv = res_cov_inv
   )
+
+  # handle clustering (see lav_mvn_info_firstorder())
+  if (!is.null(cluster_idx)) {
+    # take the sum within each cluster
+    sc <- rowsum(sc, group = cluster_idx, reorder = FALSE, na.rm = TRUE)
+
+    # lower bias if number of clusters is not very high
+    n_c <- nrow(sc)
+    correction_factor <- n_c / (n_c - 1)
+    sc <- sc * sqrt(correction_factor)
+  }
 
   crossprod(sc) / n
 }
