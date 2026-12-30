@@ -473,7 +473,8 @@ lav_model_objective <- function(lavmodel = NULL,
     # no weighting needed! (implicit in obj, which is based on loglik)
     fx <- sum(fx_group)
     } else {
-      nobs <- unlist(lavsamplestats@nobs)
+      # (wishart likelihood: n_g - 1)
+      nobs <- lav_samp_group_nobs(lavsamplestats)
       # }
       fx <- weighted.mean(fx_group, w = nobs)
     }

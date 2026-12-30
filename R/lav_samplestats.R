@@ -1566,6 +1566,11 @@ lav_samp_from_data <- function(lavdata = NULL,        # nolint start
     cat_1 <- list()
   }
 
+  # wishart likelihood: the group weights are based on n_g - 1
+  if (lav_samp_wishart_flag(lavoptions, ngroups = ngroups)) {
+    attr(group_w, "wishart") <- TRUE
+  }
+
   # construct SampleStats object
   lav_sample_stats <- new("lavSampleStats",
     # sample moments
@@ -2498,6 +2503,11 @@ lav_samp_from_moments <- function(sample_cov = NULL,
       }
     }
   } # ngroups
+
+  # wishart likelihood: the group weights are based on n_g - 1
+  if (lav_samp_wishart_flag(lavoptions, ngroups = ngroups)) {
+    attr(group_w, "wishart") <- TRUE
+  }
 
   # construct SampleStats object
   lav_sample_stats <- new("lavSampleStats",

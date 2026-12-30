@@ -1295,8 +1295,8 @@ lav_sam_struc_fit_object <- function(fit_pa = NULL, step1 = NULL) {
     {
       fp <- fit_pa
       ng <- fp@Data@ngroups
-      ntot <- fp@SampleStats@ntotal
-      fg <- unlist(fp@SampleStats@nobs) / ntot
+      ntot <- sum(lav_samp_group_nobs(fp@SampleStats))
+      fg <- lav_samp_group_w(fp@SampleStats)
       meanstr <- fp@Model@meanstructure
 
       # full Gamma of the stacked structural statistics (cross-group blocks
@@ -1497,8 +1497,7 @@ lav_sam_global_test <- function(joint = NULL, step1 = NULL, step2 = NULL,
   out <- try(
     {
       ngroups <- joint@Data@ngroups
-      ntot    <- joint@SampleStats@ntotal
-      fg      <- unlist(joint@SampleStats@nobs) / ntot
+      fg      <- lav_samp_group_w(joint@SampleStats)
       step1_free_idx <- step1$step1.free.idx
       step2_free_idx <- step2$step2.free.idx
 
@@ -1678,7 +1677,7 @@ lav_sam_trunc_bias <- function(step1 = NULL, fit_pa = NULL) {
     if (!is.list(delta)) delta <- list(delta)
     if (!is.list(wls_v)) wls_v <- list(wls_v)
     ng <- length(delta)
-    fg <- unlist(fit_pa@SampleStats@nobs) / fit_pa@SampleStats@ntotal
+    fg <- lav_samp_group_w(fit_pa@SampleStats)
     a_mat <- 0
     rhs <- 0
     for (g in seq_len(ng)) {

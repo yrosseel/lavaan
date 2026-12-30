@@ -85,8 +85,9 @@ lav_sam_step2_se_n <- function(fit = NULL, n = NULL) {
 # exactly to lavaan's E.inv %*% (sum_g (n_g/N) WD_g' Gamma_g WD_g) %*% E.inv / N.
 lav_sam_step2_se_local_caseB <- function(fit_pa, step1) {
   ngroups <- fit_pa@Data@ngroups
-  ntotal  <- fit_pa@SampleStats@ntotal
-  nobs_g  <- unlist(fit_pa@SampleStats@nobs)
+  # (wishart likelihood: n_g - 1 and N - G instead of n_g and N)
+  nobs_g  <- lav_samp_group_nobs(fit_pa@SampleStats)
+  ntotal  <- sum(nobs_g)
 
   # structural model Delta, WLS.V (weight) and augmented E.inv
   tmp <- lav_model_nvcov_robust_sem(
@@ -120,9 +121,7 @@ lav_sam_step2_se_local_caseB <- function(fit_pa, step1) {
   # M = WD' (Dn Cov.full Dn) WD  ;  (Dn Cov.full Dn)[i,j] = n_i cov[i,j] n_j
   dcd <- cov_full * outer(dn, dn)
   m_cov <- crossprod(wd_all, dcd %*% wd_all)
-  # (wishart likelihood: N - G instead of N for one of the two factors)
-  n_vcov <- lav_sam_step2_se_n(fit = fit_pa, n = ntotal)
-  vcov_1 <- (1 / (ntotal * n_vcov)) * (e_inv %*% m_cov %*% e_inv)
+  vcov_1 <- (1 / (ntotal * ntotal)) * (e_inv %*% m_cov %*% e_inv)
   vcov_1
 }
 
@@ -207,6 +206,16 @@ lav_sam_step2_se_hw_v <- function(joint = NULL, step1 = NULL,
   # center (see note above) and build the V pieces
   g2c <- t(t(g2) - colMeans(g2))
   h1c <- t(t(h_full) - colMeans(h_full))
+  # wishart likelihood, multiple groups: the scores (and the information)
+  # contain the group weights (n_g - 1)/(N - G); see lav_samp_group_w_ratio()
+  w_ratio <- lav_samp_group_w_ratio(joint@SampleStats)
+  if (!is.null(w_ratio)) {
+    for (g in seq_along(w_ratio)) {
+      wi <- joint@Data@case.idx[[g]]
+      g2c[wi, ] <- g2c[wi, ] / sqrt(w_ratio[g])
+      h1c[wi, ] <- h1c[wi, ] / sqrt(w_ratio[g])
+    }
+  }
   list(
     g2c = g2c, # the centered casewise rows (information.meat.hc)
     h1c = h1c, # idem, cols = FULL joint numbering
@@ -964,11 +973,11 @@ lav_sam_step2_se <- function(fit = NULL, joint = NULL,
         gamma <- lavTech(joint, "gamma")
       }
       ngroups <- joint@Data@ngroups
-      ntot <- joint@SampleStats@ntotal
+      group_w <- lav_samp_group_w(joint@SampleStats)
       v11 <- matrix(0, nrow(p), nrow(p))
       v21 <- matrix(0, length(step2_free_idx), nrow(p))
       for (g in seq_len(ngroups)) {
-        fg <- joint@SampleStats@nobs[[g]] / ntot
+        fg <- group_w[g]
         gamma_g <- gamma[[g]]
         if (is.null(stat_offset)) {
           p_g <- p

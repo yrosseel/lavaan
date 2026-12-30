@@ -139,7 +139,7 @@ lav_test_diff_satorra2000 <- function(m1, m0, h1 = TRUE, a_method = "delta",
                                p_inv %*% t(m_a)) %*% m_a %*% p_inv
 
   # compute scaling factor
-  fg <- unlist(m1@SampleStats@nobs) / m1@SampleStats@ntotal
+  fg <- lav_samp_group_w(m1@SampleStats)
 
   # both traces live in the npar x npar space: with M = paapaap
   # (symmetric) and K_g = Pi_g' V_g Gamma_g V_g Pi_g, we have

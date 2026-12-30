@@ -294,7 +294,7 @@ lav_test_yb_trace <- function(lavsamplestats = lavsamplestats,
   ngroups <- lavsamplestats@ngroups
   # group weights (two-level ML: J_g / J, see lav_model_info_group_w())
   if (is.null(group_w)) {
-    fg <- unlist(lavsamplestats@nobs) / lavsamplestats@ntotal
+    fg <- lav_samp_group_w(lavsamplestats)
   } else {
     fg <- group_w
   }
@@ -358,7 +358,7 @@ lav_test_yb_mplus_trace <- function(lavsamplestats = NULL,
   for (g in 1:lavsamplestats@ngroups) {
     # group weight (two-level ML: J_g / J, see lav_model_info_group_w())
     if (is.null(group_w)) {
-      fg <- lavsamplestats@nobs[[g]] / lavsamplestats@ntotal
+      fg <- lav_samp_group_w(lavsamplestats)[g]
     } else {
       fg <- group_w[g]
     }

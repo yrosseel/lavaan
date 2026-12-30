@@ -384,7 +384,7 @@ lav_model_meat_robust_sem <- function(lavmodel = NULL,
     t_dvgvd <- numeric(length(schur$extra_idx))
   }
   for (g in 1:lavsamplestats@ngroups) {
-    fg <- lavsamplestats@nobs[[g]] / lavsamplestats@ntotal
+    fg <- lav_samp_group_w(lavsamplestats)[g]
     if (lavoptions$gamma.vcov.mplus) {
       fg1 <- (lavsamplestats@nobs[[g]] - 1) / lavsamplestats@ntotal
     } else {
@@ -640,7 +640,7 @@ lav_model_nvcov_two_stage <- function(lavmodel = NULL,
   # handle multiple groups
   t_dvgvd <- matrix(0, ncol = ncol(e_inv), nrow = nrow(e_inv))
   for (g in 1:lavsamplestats@ngroups) {
-    fg <- lavsamplestats@nobs[[g]] / lavsamplestats@ntotal
+    fg <- lav_samp_group_w(lavsamplestats)[g]
     # fg1 <- (lavsamplestats@nobs[[g]]-1)/lavsamplestats@ntotal
     fg1 <- fg
     # fg twice for WLS.V, 1/fg1 once for GaMMA

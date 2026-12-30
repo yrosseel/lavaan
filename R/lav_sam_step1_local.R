@@ -2443,11 +2443,11 @@ lav_sam_step1_local_jac_mg <- function(step1 = NULL, fit = NULL,
     # its inverse is therefore (N/n_g) times the inverse one would obtain from
     # group g alone, while Delta[[g]] and h1.information.expected[[g]] are
     # unweighted. To recover the per-group influence d(theta.mm_g)/d(s_g) we
-    # undo this normalization with the group proportion w_g = n_g / N.
-    mm_ntotal <- fit_mm_block@SampleStats@ntotal
+    # undo this normalization with the group proportion w_g = n_g / N
+    # (wishart likelihood: (n_g - 1) / (N - G)).
 
     for (g in seq_len(ngroups)) {
-      w_g <- fit_mm_block@SampleStats@nobs[[g]] / mm_ntotal
+      w_g <- lav_samp_group_w(fit_mm_block@SampleStats)[g]
       # influence of group g's sample statistics on ALL block parameters
       # (in the no-across-group-constraint case, only group g's parameters
       #  have nonzero rows; with across-group constraints, other groups'

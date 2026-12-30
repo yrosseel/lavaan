@@ -668,7 +668,7 @@ lav_test_fmg_ugamma <- function(lavobject = NULL,
     }
 
     # Rescale gamma by group weights
-    fg <- unlist(lavsamplestats@nobs) / lavsamplestats@ntotal
+    fg <- lav_samp_group_w(lavsamplestats)
     Gamma_scaled <- vector("list", length(gamma))
     for (g in seq_along(gamma)) {
       Gamma_scaled[[g]] <- gamma[[g]] / fg[g]
@@ -1095,7 +1095,7 @@ lav_test_fmg_ugamma_nested <- function(m0, m1, unbiased = FALSE) {
     A %*% p_inv
 
   # Build global matrices
-  fg <- unlist(m1@SampleStats@nobs) / m1@SampleStats@ntotal
+  fg <- lav_samp_group_w(m1@SampleStats)
   Gamma_f <- vector("list", length(gamma))
   for (g in seq_along(gamma)) {
     Gamma_f[[g]] <- gamma[[g]] / fg[g]

@@ -418,6 +418,13 @@ lav_hc_model_scores <- function(lavmodel = NULL, lavdata = NULL,
     lavmodel = lavmodel, lavoptions = lavoptions, scaling = FALSE
   )
   sc[is.na(sc)] <- 0 # empty cases
+  # the crossproduct of the scores must be the first-order information: use
+  # the square root of the weights (see lav_samp_group_w_ratio())
+  w_ratio <- lav_samp_group_w_ratio(lavsamplestats)
+  for (g in seq_along(w_ratio)) {
+    wi <- lavdata@case.idx[[g]]
+    sc[wi, ] <- sc[wi, ] / sqrt(w_ratio[g])
+  }
   sc
 }
 
@@ -467,7 +474,7 @@ lav_hc_gamma_rows <- function(lavdata = NULL, lavoptions = NULL,
 lav_hc_sem_adjust <- function(e_inv = NULL, delta = NULL, wls_v = NULL,
                               rows = NULL, w = NULL, nobs = NULL,
                               ntotal = NULL, diag_wls_v = FALSE,
-                              den = NULL, fg1 = NULL) {
+                              den = NULL, fg1 = NULL, group_w = NULL) {
   npar <- ncol(e_inv)
   adj <- matrix(0, npar, npar)
   nobs <- unlist(nobs)
@@ -481,7 +488,7 @@ lav_hc_sem_adjust <- function(e_inv = NULL, delta = NULL, wls_v = NULL,
       wd <- wls_v[[g]] %*% delta[[g]]
     }
     if_rows <- rows[[g]] %*% (wd %*% e_inv)
-    fg <- nobs[g] / ntotal
+    fg <- if (is.null(group_w)) nobs[g] / ntotal else group_w[g]
     fg1_g <- if (is.null(fg1)) fg else fg1[g]
     den_g <- if (is.null(den)) nobs[g] else den[g]
     adj <- adj + (fg * fg / fg1_g) / den_g *
@@ -594,7 +601,7 @@ lav_hc_nvcov_robust_sem <- function(nvar_cov = NULL, e_inv = NULL,
     e_inv = e_inv, delta = delta, wls_v = wls_v, rows = rows, w = w,
     nobs = nobs, ntotal = lavsamplestats@ntotal,
     diag_wls_v = lavmodel@estimator %in% c("DWLS", "ULS"),
-    den = den, fg1 = fg1
+    den = den, fg1 = fg1, group_w = lav_samp_group_w(lavsamplestats)
   )
   nvar_cov + adj
 }
@@ -738,7 +745,8 @@ lav_sam_hc_local <- function(fit_pa = NULL, step1 = NULL, fit = NULL,
   adj <- lav_hc_sem_adjust(
     e_inv = e_inv, delta = delta, wls_v = wls_v, rows = rows, w = w,
     nobs = nobs, ntotal = ntotal,
-    diag_wls_v = fit_pa@Model@estimator %in% c("DWLS", "ULS")
+    diag_wls_v = fit_pa@Model@estimator %in% c("DWLS", "ULS"),
+    group_w = lav_samp_group_w(fit_pa@SampleStats)
   )
   vcov_pa <- fit_pa@vcov$vcov
   if (is.null(vcov_pa)) {

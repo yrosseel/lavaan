@@ -757,7 +757,8 @@ sam <- function(model = NULL,
         # rare path needs the explicit per-group observed Gamma.
         if (isTRUE(attr(jac, "caseB"))) {
           jac_full <- attr(jac, "jac.full")
-          nobs_g <- unlist(fit@SampleStats@nobs)
+          # (wishart likelihood: n_g - 1)
+          nobs_g <- lav_samp_group_nobs(fit@SampleStats)
           if (is.null(gamma)) {
             gamma <- fit@SampleStats@NACOV
             if (is.null(gamma) || is.null(gamma[[1]])) {

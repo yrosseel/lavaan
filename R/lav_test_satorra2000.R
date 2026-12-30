@@ -253,7 +253,7 @@ lav_test_meat_schur <- function(object, model_idx = integer(0L),
       out <- numeric(length(extra_idx))
       for (g in seq_len(lavsamplestats@ngroups)) {
         wt <- lavdata@weights[[g]]
-        if (is.null(wt)) {
+        if (is.null(wt) || !is.null(lav_samp_group_w_ratio(lavsamplestats))) {
           fg <- lav_model_info_group_w(
             lavsamplestats = lavsamplestats, lavdata = lavdata,
             lavmodel = lavmodel

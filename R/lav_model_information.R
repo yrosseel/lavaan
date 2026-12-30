@@ -113,6 +113,7 @@ lav_model_info_cols <- function(information = NULL, col_idx = NULL) {
 #
 # - single-level (and two-level least-squares): the unit is the observation,
 #   and the weight of a group is N_g / N
+#   (wishart likelihood: (N_g - 1) / (N - G), see lav_samp_group_nobs())
 # - two-level ML: the unit information of a group is expressed per CLUSTER
 #   (total information of the group divided by its number of clusters J_g),
 #   and the combined information is later scaled by the total number of
@@ -128,7 +129,7 @@ lav_model_info_group_w <- function(lavsamplestats = NULL, lavdata = NULL,
     }, numeric(1L))
     return(nclusters / sum(nclusters))
   }
-  unlist(lavsamplestats@nobs) / lavsamplestats@ntotal
+  lav_samp_group_w(lavsamplestats)
 }
 
 # sum a list of per-group information blocks
@@ -400,8 +401,9 @@ lav_model_info_expected <- function(lavmodel = NULL,
     }
     info_group <- vector("list", length = lavsamplestats@ngroups)
     diag_group <- vector("list", length = lavsamplestats@ngroups)
+    group_w <- lav_samp_group_w(lavsamplestats)
     for (g in 1:lavsamplestats@ngroups) {
-      fg <- lavsamplestats@nobs[[g]] / lavsamplestats@ntotal
+      fg <- group_w[g]
       v11_scale <- 1.0
       if (gls_stream) {
         w_inv <- lavsamplestats@icov[[g]]
@@ -840,7 +842,7 @@ lav_model_info_firstorder <- function(lavmodel = NULL,
     # >>>>>>>> HJ/MK PML CODE >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
 
     wt <- lavdata@weights[[g]]
-    if (is.null(wt)) {
+    if (is.null(wt) || !is.null(lav_samp_group_w_ratio(lavsamplestats))) {
       # (two-level ML: J_g / J, see lav_model_info_group_w())
       fg <- lav_model_info_group_w(
         lavsamplestats = lavsamplestats, lavdata = lavdata,

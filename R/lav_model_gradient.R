@@ -99,7 +99,8 @@ lav_model_grad <- function(lavmodel = NULL,
   # FIXME --> block.weight
   if (group_weight) {
     if (estimator %in% c("ML", "PML", "FML", "MML", "REML", "NTRLS", "catML")) {
-      group_w <- (unlist(lavsamplestats@nobs) / lavsamplestats@ntotal)
+      # (wishart likelihood: (n_g - 1)/(N - G))
+      group_w <- lav_samp_group_w(lavsamplestats)
     } else if (estimator == "DLS") {
       if (estimator_args$dls_ftimes_nminus1) {
         group_w <- ((unlist(lavsamplestats@nobs) - 1) / lavsamplestats@ntotal)

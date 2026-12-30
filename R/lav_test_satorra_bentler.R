@@ -201,6 +201,8 @@ lav_test_sb <- function(lavobject = NULL,
 
   # ngroups
   ngroups <- lavsamplestats@ngroups
+  # (wishart likelihood: n_g - 1)
+  group_nobs <- lav_samp_group_nobs(lavsamplestats)
 
   # mean and variance adjusted?
   satterthwaite <- FALSE
@@ -217,7 +219,7 @@ lav_test_sb <- function(lavobject = NULL,
     # Gamma_g / fg: the Cov(sqrt(ntotal) s_g) stacking convention (see the
     # SCALING CONVENTIONS note in lav_samplestats_gamma.R)
     gamma_f <- lav_gamma_rescale_ntotal(m_gamma,
-      nobs = lavsamplestats@nobs, ntotal = lavsamplestats@ntotal
+      nobs = group_nobs
     )
     gamma_all <- lav_mat_bdiag(gamma_f)
     ug <- gamma_all
@@ -231,8 +233,8 @@ lav_test_sb <- function(lavobject = NULL,
     out <- lav_test_sb_trace_original(
       m_gamma = m_gamma,
       delta = delta, wls_v = wls_v, e_inv = e_inv,
-      ngroups = ngroups, nobs = lavsamplestats@nobs,
-      ntotal = lavsamplestats@ntotal, return_u = return_u || corrected_trace,
+      ngroups = ngroups, nobs = group_nobs,
+      ntotal = sum(group_nobs), return_u = return_u || corrected_trace,
       return_ugamma = return_ugamma,
       ug2_old_approach = ug2_old_approach,
       satterthwaite = satterthwaite,
@@ -242,8 +244,8 @@ lav_test_sb <- function(lavobject = NULL,
     out <- lav_test_sb_trace_complement(
       m_gamma = m_gamma,
       delta = delta, wls_v = wls_v, lavmodel = lavmodel,
-      ngroups = ngroups, nobs = lavsamplestats@nobs,
-      ntotal = lavsamplestats@ntotal,
+      ngroups = ngroups, nobs = group_nobs,
+      ntotal = sum(group_nobs),
       return_ugamma = return_ugamma,
       ug2_old_approach = ug2_old_approach,
       satterthwaite = satterthwaite
@@ -252,8 +254,8 @@ lav_test_sb <- function(lavobject = NULL,
     out <- lav_test_sb_trace_aba(
       m_gamma = m_gamma,
       m_delta = delta, wls_v = wls_v, e_inv = e_inv,
-      ngroups = ngroups, nobs = lavsamplestats@nobs,
-      ntotal = lavsamplestats@ntotal,
+      ngroups = ngroups, nobs = group_nobs,
+      ntotal = sum(group_nobs),
       return_ugamma = return_ugamma,
       ug2_old_approach = ug2_old_approach,
       satterthwaite = satterthwaite
@@ -375,7 +377,7 @@ lav_test_sb <- function(lavobject = NULL,
     df_scaled <- test_1$standard$df
 
     # scaling factor
-    fg <- unlist(lavsamplestats@nobs) / lavsamplestats@ntotal
+    fg <- lav_samp_group_w(lavsamplestats)
     a <- sqrt(df_scaled / trace_ugamma2)
     if (isTRUE(a < 0) || is.nan(a)) a <- as.numeric(NA)
     scaling_factor <- 1 / a
@@ -450,7 +452,7 @@ lav_test_sb <- function(lavobject = NULL,
     # (not in Hayakawa 2018, but the same substitution)
     df_scaled <- test_1$standard$df
 
-    fg <- unlist(lavsamplestats@nobs) / lavsamplestats@ntotal
+    fg <- lav_samp_group_w(lavsamplestats)
     a <- sqrt(df_scaled / trace_ugamma2_c)
     if (isTRUE(a < 0) || is.nan(a)) a <- as.numeric(NA)
     scaling_factor <- 1 / a

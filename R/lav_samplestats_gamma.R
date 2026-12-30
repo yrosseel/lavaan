@@ -109,6 +109,7 @@ lav_gamma_used <- function(lavobject = NULL,
 # scores (gradient = TRUE) are always rescaled, as they must sum to zero
 #
 # the data are returned unchanged for all other settings
+# (see lav_samp_group_nobs() below for the weights of the groups)
 lav_samp_wishart_y <- function(y = NULL, lavoptions = NULL, wt = NULL,
                                gradient = FALSE) {
   if (!gradient && any(lavoptions$mimic == c("EQS", "LISREL"))) {
@@ -131,6 +132,53 @@ lav_samp_wishart_y <- function(y = NULL, lavoptions = NULL, wt = NULL,
   }
   center <- rep(center, each = nrow(y))
   center + sqrt(n / (n - 1)) * (y - center)
+}
+
+# the (effective) sample size per group, as used for the group weights
+#
+# wishart likelihood (estimator = "ML", single-level): the chi-square test
+# statistic is sum_g (n_g - 1) F_g, and the weight of a group is therefore
+# (n_g - 1)/(N - G) and not n_g/N; the two are identical for a single group,
+# and if all the groups have the same size (EQS also uses n_g - 1)
+#
+# many functions only have access to lavsamplestats; the 'wishart' flag is
+# therefore an attribute of the group.w slot (see lav_samp_wishart_flag())
+#
+# the least-squares estimators do not use this: the factor (n_g - 1)/N is
+# part of the objective function, but the information matrix uses n_g/N
+lav_samp_group_nobs <- function(lavsamplestats = NULL) {
+  nobs <- unlist(lavsamplestats@nobs)
+  if (isTRUE(attr(lavsamplestats@group.w, "wishart"))) {
+    nobs <- nobs - 1
+  }
+  nobs
+}
+
+# the group weights: n_g/N, or (n_g - 1)/(N - G) for the wishart likelihood
+lav_samp_group_w <- function(lavsamplestats = NULL) {
+  if (isTRUE(attr(lavsamplestats@group.w, "wishart"))) {
+    nobs <- lav_samp_group_nobs(lavsamplestats)
+    return(nobs / sum(nobs))
+  }
+  unlist(lavsamplestats@nobs) / lavsamplestats@ntotal
+}
+
+# the ratio of the two versions of the group weights, or NULL if they are the
+# same; casewise contributions to the gradient must be multiplied by this
+# ratio, casewise contributions to the 'meat' of a sandwich by its square root
+lav_samp_group_w_ratio <- function(lavsamplestats = NULL) {
+  if (!isTRUE(attr(lavsamplestats@group.w, "wishart"))) {
+    return(NULL)
+  }
+  lav_samp_group_w(lavsamplestats) /
+    (unlist(lavsamplestats@nobs) / lavsamplestats@ntotal)
+}
+
+# do we need the wishart version of the group weights?
+lav_samp_wishart_flag <- function(lavoptions = NULL, ngroups = 1L) {
+  ngroups > 1L && isTRUE(lavoptions$estimator == "ML") &&
+    isTRUE(lavoptions$likelihood == "wishart") &&
+    !isTRUE(lavoptions$group.w.free)
 }
 
 # the ADF 'meat': crossproduct of the (centered) casewise moment

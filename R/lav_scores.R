@@ -414,6 +414,15 @@ lav_sc_ml <- function(ntab = 0L,
     }
   } # g
 
+  # wishart likelihood, multiple groups: the weight of a group is n_g - 1 (and
+  # not n_g), otherwise the scores do not sum to zero if there are equality
+  # constraints across groups
+  w_ratio <- lav_samp_group_w_ratio(lavsamplestats)
+  for (g in seq_along(w_ratio)) {
+    wi <- lavdata@case.idx[[g]]
+    score_matrix[wi, ] <- w_ratio[g] * score_matrix[wi, ]
+  }
+
   score_matrix
 }
 
