@@ -117,25 +117,117 @@ lav_syntax_reorder_levels <- function(flat, between = NULL) {
   flat[] <- lapply(flat, function(x) x[row_order])
   attributes(flat) <- flat_attr
 
-  # renumber the blocks; a block identifier carries the block number of
-  # the block that it opens
-  if (!is.null(flat$block)) {
-    header_flag <- header_flag[row_order]
-    block <- flat$block
-    block[!header_flag] <- match(block[!header_flag],
-                                 unique(block[!header_flag]))
-    next_block <- max(c(block[!header_flag], 0L)) + 1L
-    for (i in rev(seq_len(nrows))) {
-      if (header_flag[i]) {
-        block[i] <- next_block
-      } else {
-        next_block <- block[i]
-      }
+  # renumber the blocks
+  lav_syntax_renumber_blocks(flat)
+}
+
+# renumber the blocks of a flat model after its rows have been permuted; a
+# block identifier carries the block number of the block that it opens
+lav_syntax_renumber_blocks <- function(flat) {
+  if (is.null(flat$block)) {
+    return(flat)
+  }
+  nrows <- length(flat$op)
+  header_flag <- flat$op == ":"
+  block <- flat$block
+  block[!header_flag] <- match(block[!header_flag],
+                               unique(block[!header_flag]))
+  next_block <- max(c(block[!header_flag], 0L)) + 1L
+  for (i in rev(seq_len(nrows))) {
+    if (header_flag[i]) {
+      block[i] <- next_block
+    } else {
+      next_block <- block[i]
     }
-    flat$block <- as.integer(block)
+  }
+  flat$block <- as.integer(block)
+  flat
+}
+
+# the "group:" blocks in the model syntax are matched with the groups in
+# the data by their labels (issue #678); before, the first block was always
+# used for the first group in the data, whatever its label
+# - all the labels are group labels in the data: the blocks are reordered
+#   (if needed), so that they follow the order of the groups in the data
+# - none of the labels is a group label in the data: the order of
+#   appearance is used, with a warning (no warning if the labels are simply
+#   1, 2, ...)
+# - only some of the labels are group labels in the data: error
+# if the number of blocks is not equal to the number of groups, nothing is
+# done here (this is handled elsewhere)
+lav_syntax_reorder_groups <- function(flat, group_label = NULL) {
+  if (is.null(flat$op) || length(flat$op) == 0L || is.null(flat$lhs) ||
+      is.null(flat$rhs) || length(group_label) < 2L) {
+    return(flat)
+  }
+  nrows <- length(flat$op)
+  group_flag <- flat$op == ":" & tolower(flat$lhs) == "group"
+  if (!any(group_flag)) {
+    return(flat)
+  }
+  group_label <- as.character(group_label)
+  # the 'old' parser keeps the quotes
+  block_label <- gsub("^[\"']|[\"']$", "", flat$rhs)
+  block_values <- unique(block_label[group_flag])
+  nblocks <- length(block_values)
+  if (nblocks != length(group_label) || anyDuplicated(group_label)) {
+    return(flat)
   }
 
-  flat
+  group_rank <- match(block_values, group_label)
+  if (all(is.na(group_rank))) {
+    # no label is a group label: order of appearance
+    block_num <- suppressWarnings(as.numeric(block_values))
+    if (!anyNA(block_num) && all(block_num == seq_len(nblocks))) {
+      return(flat)
+    }
+    lav_msg_warn(gettextf(
+      "The labels of the group blocks in the model syntax (%1$s) do not
+       correspond to the group labels in the data (%2$s); the blocks are
+       assigned to the groups in the order in which they appear in the model
+       syntax: %3$s. Use the group labels of the data in the model syntax to
+       avoid this warning.",
+      lav_msg_view(block_values, log_sep = "none"),
+      lav_msg_view(group_label, log_sep = "none"),
+      paste(sprintf("%s -> %s", dQuote(block_values), dQuote(group_label)),
+            collapse = ", ")))
+    return(flat)
+  }
+  if (anyNA(group_rank)) {
+    lav_msg_stop(gettextf(
+      "Some labels of the group blocks in the model syntax are not group
+       labels in the data: %1$s; the group labels in the data are: %2$s.",
+      lav_msg_view(block_values[is.na(group_rank)], log_sep = "none"),
+      lav_msg_view(group_label, log_sep = "none")))
+  }
+  if (!is.unsorted(group_rank)) {
+    # the blocks appear in the order of the groups: nothing to do
+    return(flat)
+  }
+
+  # sort key per row: the rank of the current group (zero for the rows that
+  # precede the first group block)
+  group_key <- numeric(nrows)
+  current <- 0
+  for (i in seq_len(nrows)) {
+    if (group_flag[i]) {
+      current <- group_rank[match(block_label[i], block_values)]
+    }
+    group_key[i] <- current
+  }
+  row_order <- order(group_key, seq_len(nrows))
+
+  # permute the rows (keeping the attributes of flat)
+  flat_attr <- attributes(flat)
+  same_length <- vapply(flat, length, 1L) == nrows
+  if (!all(same_length)) {
+    return(flat)
+  }
+  flat[] <- lapply(flat, function(x) x[row_order])
+  attributes(flat) <- flat_attr
+
+  # renumber the blocks
+  lav_syntax_renumber_blocks(flat)
 }
 
 # if the same block (eg "level: 1") appears more than once in the model

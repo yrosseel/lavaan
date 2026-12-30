@@ -477,6 +477,25 @@ value 0.5 for both groups. However, the factor loadings of the `x3' indicator
 are fixed to 0.6 and 0.8 for group 1 and group 2 respectively. The same
 logic is used for all modifiers. Note that character vectors can contain
 unquoted strings.
+
+Alternatively, a separate block can be written for each group. A block
+starts with the \code{group:} block identifier, followed by a number or a
+label (a label that is not a valid name must be quoted):
+\preformatted{
+group: Pasteur
+  visual =~ x1 + 0.5*x2 + 0.6*x3
+group: "Grant-White"
+  visual =~ x1 + 0.5*x2 + 0.8*x3
+}
+If the labels of the blocks are the group labels of the data (the values of
+the grouping variable, or the names of the list of sample covariance
+matrices), each block is used for the group with the same label, and the
+blocks may be given in any order. If none of the labels is a group label of
+the data, the first block is used for the first group in the data (see the
+\code{group_label} option in \code{\link{lavOptions}}), the second block for
+the second group, and so on; a warning is given, unless the labels are
+simply 1, 2, .... If only some of the labels are group labels of the data,
+an error is produced.
 }
 
 \section{Multiple modifiers}{

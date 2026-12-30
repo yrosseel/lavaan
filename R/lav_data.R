@@ -1821,3 +1821,38 @@ lav_data_cl_unit_weights <- function(wt = NULL, lp = NULL, name = "",
 
   lp
 }
+
+# the group labels, in the order of the groups, as they will be used by
+# lav_lavdata(); this is needed before the lavdata object is created, to
+# match the "group:" blocks in the model syntax with the groups (see
+# lav_syntax_reorder_groups()); returns NULL if there are no (real) group
+# labels (eg a list of sample covariance matrices without names)
+lav_data_group_label <- function(data = NULL, group = NULL,
+                                 group_label = NULL, sample_cov = NULL,
+                                 slot_data = NULL) {
+  if (!is.null(slot_data)) {
+    return(slot_data@group.label)
+  }
+  if (!is.null(group_label)) {
+    group_label <- unique(as.character(group_label))
+  }
+  if (is.data.frame(data)) {
+    if (!is.character(group) || length(group) != 1L ||
+        !(group %in% names(data))) {
+      return(NULL)
+    }
+    label <- unique(as.character(data[[group]]))
+    label <- label[!is.na(label)]
+    if (length(group_label) > 0L) {
+      label <- group_label[group_label %in% label]
+    }
+    return(label)
+  }
+  if (is.list(sample_cov) && !is.matrix(sample_cov)) {
+    if (length(group_label) > 0L) {
+      return(group_label)
+    }
+    return(names(sample_cov))
+  }
+  NULL
+}

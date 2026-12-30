@@ -341,11 +341,16 @@ lav_sam_step1 <- function(cmd = "sem", mm_list = NULL, mm_args = list(),
     # (under conditional.x, lavData keeps the exogenous covariates OUT of
     # ov.names/X -- they live in ov.names.x/eXo -- so the block ov.names
     # must be the indicators only)
+    # (the group column contains the labels of the "group:" blocks, if
+    # they were used in the model syntax)
+    group_values <- lav_pt_group_values(ptm)
     ov_names_block <- lapply(1:ngroups, function(g) {
       if (slot_options_mm$conditional.x) {
-        unique(unlist(lav_pt_vnames(ptm, type = "ov.nox", group = g)))
+        unique(unlist(lav_pt_vnames(ptm, type = "ov.nox",
+                                    group = group_values[g])))
       } else {
-        unique(unlist(lav_pt_vnames(ptm, type = "ov", group = g)))
+        unique(unlist(lav_pt_vnames(ptm, type = "ov",
+                                    group = group_values[g])))
       }
     })
     slot_data_block <- lav_data_update_subset(fit@Data,
@@ -396,7 +401,8 @@ lav_sam_step1 <- function(cmd = "sem", mm_list = NULL, mm_args = list(),
     n_ind_block <- length(unlist(ov_names_block))
     if (slot_options_mm$conditional.x) {
       n_ind_block <- length(unlist(lapply(1:ngroups, function(g) {
-        unique(unlist(lav_pt_vnames(ptm, type = "ov.nox", group = g)))
+        unique(unlist(lav_pt_vnames(ptm, type = "ov.nox",
+                                    group = group_values[g])))
       })))
     }
     if (n_ind_block == 2L && ngroups == 1L) {

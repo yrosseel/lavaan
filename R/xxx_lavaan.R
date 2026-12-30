@@ -195,6 +195,26 @@ lavaan <- function(
     aux <- temp$aux
   }
 
+  # ------------ group blocks: match the labels with the data -------------
+  # the "group:" blocks in the model syntax are matched with the groups in
+  # the data by their labels (issue #678); this must come after the panel
+  # data are reshaped (the order of the groups is the order in the data);
+  # only a flat model (model syntax, or parsed model syntax, as in sam())
+  # contains block identifiers
+  if (is.null(slot_par_table) &&
+      any(flat_model$op == ":" & tolower(flat_model$lhs) == "group")) {
+    flat_model <- lav_syntax_reorder_groups(
+      flat_model,
+      group_label = lav_data_group_label(
+        data        = data,
+        group       = group,
+        group_label = dotdotdot[["group.label", exact = TRUE]],
+        sample_cov  = sample_cov,
+        slot_data   = slot_data
+      )
+    )
+  }
+
   # ------------ ov.names 1b ----- handle 'old way' for composites -------
   if (!is.null(dotdotdot[["composites", exact = TRUE]]) &&
      !dotdotdot[["composites", exact = TRUE]] &&
