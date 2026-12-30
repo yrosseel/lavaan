@@ -502,6 +502,26 @@ lav_moments_canonical <- function(x) {
   lav_args_canonical(x, lav_moments_names())
 }
 
+# is the h1 covariance matrix already the divided-by-(N-1) version?
+# (sample.cov.rescale = FALSE is the default for the least-squares estimators
+# and the wishart likelihood)
+lav_h1_cov_unbiased <- function(lavobject) {
+  lavoptions <- lavobject@Options
+  if (!isFALSE(lavoptions$sample.cov.rescale)) {
+    return(FALSE)
+  }
+  # moments based on EM: always the divided-by-N version
+  if (lavobject@SampleStats@missing.flag ||
+      any(lavobject@Data@missing == c("two.stage", "robust.two.stage"))) {
+    return(FALSE)
+  }
+  # sample moments provided by the user + ML with the normal likelihood:
+  # sample.cov.rescale = FALSE says that they are the divided-by-N version
+  !(lavobject@Data@data.type == "moment" &&
+    isTRUE(lavoptions$estimator == "ML") &&
+    isTRUE(lavoptions$likelihood == "normal"))
+}
+
 # build a 'lavMoments' object: a list of summary statistics -- structured
 # exactly as the sample_cov/sample_mean/sample_th/sample_nobs (and,
 # optionally, wls_v/nacov) arguments of lavaan() -- that can be passed
@@ -560,17 +580,23 @@ lav_h1_moments <- function(lavobject,
     meanx_list <- pick("mean.x")
   }
 
-  # continuous data: the h1 covariance is the (biased) divided-by-N
-  # maximum-likelihood version. ML (and the robust MLM/MLMV/... variants)
-  # use that version internally, but the least-squares estimators (GLS,
-  # WLS, ...) use the (unbiased) divided-by-(N-1) version. So for
-  # continuous data, provide the unbiased covariance and let each
+  # continuous data: usually, the h1 covariance is the (biased)
+  # divided-by-N maximum-likelihood version. ML (and the robust
+  # MLM/MLMV/... variants) use that version internally, but the
+  # least-squares estimators (GLS, WLS, ...) and the wishart likelihood use
+  # the (unbiased) divided-by-(N-1) version; if lavobject was fitted with one
+  # of those, the h1 covariance is already the divided-by-(N-1) version. So
+  # for continuous data, always provide the unbiased covariance and let each
   # estimator apply its own sample.cov.rescale default (below); this makes
   # the refit reproduce the raw-data fit for BOTH conventions. Categorical
   # (correlation-based) and two-stage (EM) moments keep the divided-by-N
   # version (see the sample.cov.rescale = FALSE option below).
   rescale_unbiased <- !categorical && is.null(two_stage_se)
-  if (rescale_unbiased) {
+  # conditional.x: the residual moments are never rescaled when they are read
+  # (see lav_samp_from_moments()): provide the version that was used by
+  # lavobject
+  if (rescale_unbiased && !conditional_x &&
+      !lav_h1_cov_unbiased(lavobject)) {
     nobs_g <- unlist(lavobject@SampleStats@nobs)
     resc <- function(lst) {
       if (is.null(lst)) return(NULL)
@@ -582,9 +608,6 @@ lav_h1_moments <- function(lavobject,
       }, lst, nobs_g)
     }
     cov_list <- resc(cov_list)
-    if (conditional_x) {
-      covx_list <- resc(covx_list)
-    }
   }
 
   # single group: unwrap the per-group lists; multiple groups: keep them.

@@ -98,7 +98,11 @@ lavH1(model = NULL, data = NULL, ordered = NULL, sampling_weights = NULL,
     ordered; including the \code{th.idx} attribute), \code{$wls_v} and
     \code{$nacov} (if requested, see below), and \code{$lav_options}
     (the options a refit from these summary statistics must use, such as
-    \code{conditional_x}). For \code{conditional_x = TRUE}, the residual
+    \code{conditional_x}). For complete continuous data, the covariance
+    matrix has been divided by N-1, whatever the estimator (the fitting
+    functions rescale it if needed). For \code{conditional_x = TRUE}, the
+    residual covariance matrix is provided as it was used by the
+    estimator (it is not rescaled by the fitting functions), and the residual
     slopes and the exogenous-covariate moments travel as attributes of
     \code{$sample_cov} (following the \code{sample_cov} argument
     convention of \code{\link{lavaan}}). The object is structured so that
