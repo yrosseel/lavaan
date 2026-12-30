@@ -384,9 +384,9 @@ lav_predict_internal <- function(lavmodel = NULL,
   }
 
   # two-level + conditional.x: only the factor scores and the (within-level)
-  # predicted values are available
+  # predicted values and residuals are available
   if (lavmodel@conditional.x && lavdata@nlevels > 1L) {
-    if (type %in% c("resid", "fy")) {
+    if (type == "fy") {
       lav_msg_stop(gettextf(
         "type = %s is not available (yet) for two-level models if
          conditional.x = TRUE.", dQuote(type, q = FALSE)))
@@ -736,17 +736,9 @@ lav_predict_internal <- function(lavmodel = NULL,
     # label?
     if (label) {
       for (g in seq_len(lavdata@ngroups)) {
-        if (lavdata@nlevels > 1L) {
-          # two-level: the variables of the within level (if conditional.x:
-          # without the covariates)
-          colnames(out[[g]]) <-
-            lavdata@ov.names.l[[g]][[1]][seq_len(ncol(out[[g]]))]
-        } else if (ncol(out[[g]]) == length(lavpta$vnames$ov[[g]])) {
-          colnames(out[[g]]) <- lavpta$vnames$ov[[g]]
-        } else {
-          # conditional.x: the columns only cover the non-exogenous ov's
-          colnames(out[[g]]) <- lavpta$vnames$ov.nox[[g]]
-        }
+        colnames(out[[g]]) <- lav_predict_yhat_names(
+          lavdata = lavdata, lavpta = lavpta, g = g, nvar = ncol(out[[g]])
+        )
       }
     }
 
@@ -2908,7 +2900,14 @@ lav_predict_yhat <- function(lavobject = NULL, # for convience
   # residuals? compute y - yhat
   if (resid_flag) {
     res <- lapply(seq_len(lavdata@ngroups), function(g) {
-      ret <- data_obs[[g]] - yhat[[g]]
+      obs <- data_obs[[g]]
+      if (lavdata@nlevels > 1L) {
+        # two-level: only the variables of the within level (if conditional.x:
+        # without the covariates)
+        w_idx <- lavdata@Lp[[g]]$ov.idx[[1]][seq_len(ncol(yhat[[g]]))]
+        obs <- obs[, w_idx, drop = FALSE]
+      }
+      ret <- obs - yhat[[g]]
       ret
     })
   } else {
@@ -2921,6 +2920,21 @@ lav_predict_yhat <- function(lavobject = NULL, # for convience
   }
 
   res
+}
+
+# the names of the columns of yhat (and of the residuals) for group g
+lav_predict_yhat_names <- function(lavdata = NULL, lavpta = NULL, g = 1L,
+                                   nvar = 0L) {
+  if (lavdata@nlevels > 1L) {
+    # two-level: the variables of the within level (if conditional.x:
+    # without the covariates)
+    lavdata@ov.names.l[[g]][[1]][seq_len(nvar)]
+  } else if (nvar == length(lavpta$vnames$ov[[g]])) {
+    lavpta$vnames$ov[[g]]
+  } else {
+    # conditional.x: the columns only cover the non-exogenous ov's
+    lavpta$vnames$ov.nox[[g]]
+  }
 }
 
 # the predicted values of the endogenous observed variables (single group/block):

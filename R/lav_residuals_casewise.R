@@ -18,28 +18,21 @@ lav_residuals_casewise <- function(object, labels = labels) {
 
   g_1 <- object@Data@ngroups
 
-  x_1 <- object@Data@X
-  if (object@Model@categorical) {
-    # add 'eXo' columns to X
-    x_1 <- lapply(seq_len(object@Data@ngroups), function(g) {
-      ret <- cbind(x_1[[g]], object@Data@eXo[[g]])
-      ret
-    })
-  }
-  m <- lav_predict_yhat(object)
+  # observed minus predicted values; if conditional.x = TRUE, the exogenous
+  # covariates are not included
+  res <- lav_predict_yhat(object, resid_flag = TRUE)
   # Note: if M has already class lavaan.matrix, print goes crazy
   # with Error: C stack usage is too close to the limit
-  out_1 <- lapply(seq_len(g_1), function(x) {
-    out <- x_1[[x]] - m[[x]]
+  out_1 <- lapply(seq_len(g_1), function(g) {
+    out <- res[[g]]
+    if (labels) {
+      colnames(out) <- lav_predict_yhat_names(
+        lavdata = object@Data, lavpta = object@pta, g = g, nvar = ncol(out)
+      )
+    }
     class(out) <- c("lavaan.matrix", "matrix")
     out
   })
-
-  if (labels) {
-    for (g in 1:g_1) {
-      colnames(out_1[[g]]) <- object@pta$vnames$ov[[g]]
-    }
-  }
 
   if (g_1 == 1) {
     out_1 <- out_1[[1]]
