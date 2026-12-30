@@ -33,7 +33,11 @@ variables in the model are computed. If \code{"ov"}, model predicted values for
 the indicators of the latent variables in the model are computed. If
 \code{"yhat"}, the estimated values for the observed indicators are computed,
 given the user-specified values for the latent variables provided by the
-\code{eta} argument. If \code{"resid"}, the casewise residuals (the observed
+\code{eta} argument. For an endogenous observed variable that is not an
+indicator (for example \code{y} in \code{y ~ f + w}), the predicted value is
+based on the values of the latent variables and the observed values of its
+other predictors (or their predicted values, if they are missing or ordered).
+If \code{"resid"}, the casewise residuals (the observed
 values minus the predicted values of the indicators) are computed. If
 \code{"fy"}, densities (or probabilities) are computed for each observed
 indicator, given the user-specified values for the latent variables provided
@@ -252,8 +256,8 @@ with its default options.
 If there are no latent variables in the model, \code{type = "ov"} will
 simply return the values of the observed variables. Note that this function
 can not be used to `predict' values of dependent variables, given the
-values of independent variables (in the regression sense). In other words,
-the structural component is completely ignored (for now).
+values of independent variables (in the regression sense); see
+\code{\link{lavPredictY}} instead.
 }
 \references{
 For an overview (and evaluation) of the various factor score methods, see:

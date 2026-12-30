@@ -736,8 +736,9 @@ lav_predict_internal <- function(lavmodel = NULL,
     # label?
     if (label) {
       for (g in seq_len(lavdata@ngroups)) {
-        if (lavmodel@conditional.x && lavdata@nlevels > 1L) {
-          # two-level: the 'y' variables of the within level
+        if (lavdata@nlevels > 1L) {
+          # two-level: the variables of the within level (if conditional.x:
+          # without the covariates)
           colnames(out[[g]]) <-
             lavdata@ov.names.l[[g]][[1]][seq_len(ncol(out[[g]]))]
         } else if (ncol(out[[g]]) == length(lavpta$vnames$ov[[g]])) {
@@ -2849,24 +2850,33 @@ lav_predict_yhat <- function(lavobject = NULL, # for convience
   }
 
   # ov.x dummies (conditional.x = FALSE): the factor scores do not contain
-  # the dummy lv's of the exogenous covariates; add the observed values
+  # the dummy lv's of the exogenous covariates; add the observed values;
+  # user-specified values (eta) do not contain the dummy lv's of the
+  # endogenous observed variables either (see lav_predict_yhat_endo())
+  # (two-level models: see lav_predict_yhat_2l())
+  nobs <- vapply(data_obs, NROW, integer(1L))
+  yhat_2l_flag <- lavdata@nlevels > 1L &&
+    (lavmodel@conditional.x || all(vapply(eta, NROW, integer(1L)) == nobs))
   for (g in seq_len(lavdata@ngroups)) {
     x_lv_idx <- lavmodel@ov.x.dummy.lv.idx[[g]]
-    if (length(x_lv_idx) == 0L || !is.matrix(eta[[g]])) next
+    if (length(c(x_lv_idx, lavmodel@ov.y.dummy.lv.idx[[g]])) == 0L ||
+          !is.matrix(eta[[g]]) || yhat_2l_flag) next
     mm_idx_g <- 1:lavmodel@nmat[g] + cumsum(c(0, lavmodel@nmat))[g]
     nlv <- ncol(lavmodel@GLIST[mm_idx_g]$lambda)
     if (ncol(eta[[g]]) < nlv) {
       eta_full <- matrix(0, nrow(eta[[g]]), nlv)
       eta_full[, seq_len(ncol(eta[[g]]))] <- eta[[g]]
-      eta_full[, x_lv_idx] <-
-        data_obs[[g]][, lavmodel@ov.x.dummy.ov.idx[[g]], drop = FALSE]
+      if (length(x_lv_idx) > 0L) {
+        eta_full[, x_lv_idx] <-
+          data_obs[[g]][, lavmodel@ov.x.dummy.ov.idx[[g]], drop = FALSE]
+      }
       eta[[g]] <- eta_full
     }
   }
 
-  if (lavmodel@conditional.x && lavdata@nlevels > 1L) {
-    # two-level + conditional.x (within level only)
-    yhat <- lav_predict_yhat_condx_2l(
+  if (yhat_2l_flag) {
+    # two-level (within level only)
+    yhat <- lav_predict_yhat_2l(
       lavmodel = lavmodel, lavdata = lavdata, lavsamplestats = lavsamplestats,
       lavimplied = lavimplied, data_obs = data_obs, eta = eta, method = method
     )
@@ -2877,6 +2887,14 @@ lav_predict_yhat <- function(lavobject = NULL, # for convience
       nobs = lapply(data_obs, NROW),
       eta = eta, duplicate = duplicate, delta = delta
     )
+    # endogenous observed variables
+    if (lavdata@nlevels == 1L) {
+      yhat <- lav_predict_yhat_endo(
+        yhat = yhat, lavmodel = lavmodel, lavdata = lavdata,
+        lavsamplestats = lavsamplestats, data_obs = data_obs, exo = exo,
+        eta = eta, delta = delta
+      )
+    }
   }
 
   # if conditional.x, paste exo
@@ -2905,16 +2923,110 @@ lav_predict_yhat <- function(lavobject = NULL, # for convience
   res
 }
 
-# two-level models with conditional.x = TRUE: the predicted values of the
-# within-level 'y' variables, given the within-level latent variables (eta)
-# and the within-level covariates:
+# the predicted values of the endogenous observed variables (single group/block):
+# ALPHA + BETA eta + GAMMA x, where eta contains the values of the (regular)
+# latent variables, and the observed values of the other observed variables
+#
+# - eta: a matrix with a column for each latent variable, including the dummy
+#   lv's; NA if the value of an endogenous observed variable is unknown; it is
+#   then replaced by its own predicted value
+# - y_lv_idx: the dummy lv's of the endogenous observed variables
+lav_predict_endo_values <- function(mlist = NULL, alpha = NULL, eta = NULL,
+                                    exo = NULL, y_lv_idx = integer(0L)) {
+  eta <- unname(eta)
+  pred <- matrix(alpha, nrow(eta), ncol(eta), byrow = TRUE)
+  if (!is.null(mlist$gamma) && !is.null(exo)) {
+    pred <- pred + tcrossprod(unname(exo), unname(mlist$gamma))
+  }
+  if (!is.null(mlist$beta)) {
+    beta <- unname(mlist$beta)
+    na_mat <- is.na(eta[, y_lv_idx, drop = FALSE])
+    key <- apply(na_mat, 1L, function(x) paste(+x, collapse = ""))
+    for (k in unique(key)) {
+      rows <- which(key == k)
+      m_idx <- y_lv_idx[na_mat[rows[1L], ]]
+      eta_k <- eta[rows, , drop = FALSE]
+      if (length(m_idx) > 0L) {
+        eta_k[, m_idx] <- 0
+        tmp <- pred[rows, m_idx, drop = FALSE] +
+          tcrossprod(eta_k, beta[m_idx, , drop = FALSE])
+        ib <- diag(length(m_idx)) - beta[m_idx, m_idx, drop = FALSE]
+        eta_k[, m_idx] <- tmp %*% t(solve(ib))
+      }
+      pred[rows, ] <- pred[rows, , drop = FALSE] + tcrossprod(eta_k, beta)
+    }
+  }
+  pred[, y_lv_idx, drop = FALSE]
+}
+
+# single-level models: replace the columns of the endogenous observed variables
+# in yhat (a list with a matrix per group) by their predicted values, given the
+# latent variables (eta) AND the observed values of their predictors (for
+# example, w and x in 'y ~ f + w + x'); an ordered predictor is unknown (we need
+# its latent response)
+#
+# if there are no (regular) latent variables, yhat contains the observed values
+lav_predict_yhat_endo <- function(yhat = NULL, lavmodel = NULL, lavdata = NULL,
+                                  lavsamplestats = NULL, data_obs = NULL,
+                                  exo = NULL, eta = NULL, delta = TRUE) {
+  mm_idx <- lav_model_group_mm_indices(lavmodel@nmat)
+
+  for (g in seq_len(lavdata@ngroups)) {
+    y_lv_idx <- lavmodel@ov.y.dummy.lv.idx[[g]]
+    y_ov_idx <- lavmodel@ov.y.dummy.ov.idx[[g]]
+    x_lv_idx <- lavmodel@ov.x.dummy.lv.idx[[g]]
+    x_ov_idx <- lavmodel@ov.x.dummy.ov.idx[[g]]
+    n <- nrow(data_obs[[g]])
+    # the rows do not correspond to the cases (eta is a grid of values)?
+    if (length(y_lv_idx) == 0L || nrow(yhat[[g]]) != n) next
+
+    mlist <- lavmodel@GLIST[mm_idx[[g]]]
+    nlv <- ncol(mlist$lambda)
+    reg_idx <- setdiff(seq_len(nlv), c(y_lv_idx, x_lv_idx))
+    y_obs <- unname(data_obs[[g]][, y_ov_idx, drop = FALSE])
+    if (length(reg_idx) == 0L) {
+      yhat[[g]][, y_ov_idx] <- y_obs
+      next
+    }
+
+    eta_g <- matrix(0, n, nlv)
+    eta_reg <- eta[[g]][, reg_idx, drop = FALSE]
+    if (nrow(eta_reg) == 1L) {
+      eta_reg <- eta_reg[rep(1L, n), , drop = FALSE]
+    }
+    eta_g[, reg_idx] <- eta_reg
+    eta_g[, x_lv_idx] <- data_obs[[g]][, x_ov_idx]
+    var_type <- lavdata@ov$type[match(lavdata@ov.names[[g]],
+                                      lavdata@ov$name)]
+    y_obs[, var_type[y_ov_idx] == "ordered"] <- NA
+    eta_g[, y_lv_idx] <- y_obs
+
+    alpha <- lav_lisrel_alpha0(
+      mlist = mlist, sample_mean = lavsamplestats@mean[[g]],
+      ov_y_dummy_ov_idx = y_ov_idx, ov_x_dummy_ov_idx = x_ov_idx,
+      ov_y_dummy_lv_idx = y_lv_idx, ov_x_dummy_lv_idx = x_lv_idx
+    )
+    pred <- lav_predict_endo_values(
+      mlist = mlist, alpha = alpha, eta = eta_g, exo = exo[[g]],
+      y_lv_idx = y_lv_idx
+    )
+    if (delta && !is.null(mlist$delta)) {
+      pred <- pred * rep(mlist$delta[y_ov_idx, 1L], each = n)
+    }
+    yhat[[g]][, y_ov_idx] <- pred
+  }
+
+  yhat
+}
+
+# two-level models: the predicted values of the within-level variables, given
+# the within-level latent variables (eta) and the within-level covariates:
 # - indicators: NU + LAMBDA eta
-# - endogenous observed variables: ALPHA + BETA eta + GAMMA x
-lav_predict_yhat_condx_2l <- function(lavmodel = NULL, lavdata = NULL,
-                                      lavsamplestats = NULL,
-                                      lavimplied = NULL,
-                                      data_obs = NULL, eta = NULL,
-                                      method = "EBM") {
+# - endogenous observed variables: see lav_predict_endo_values(); the within
+#   components of their predictors are used
+lav_predict_yhat_2l <- function(lavmodel = NULL, lavdata = NULL,
+                                lavsamplestats = NULL, lavimplied = NULL,
+                                data_obs = NULL, eta = NULL, method = "EBM") {
   mm_idx <- lav_model_group_mm_indices(lavmodel@nmat)
 
   # user-specified eta: may not include the dummy lv's; their values are the
@@ -2938,34 +3050,37 @@ lav_predict_yhat_condx_2l <- function(lavmodel = NULL, lavdata = NULL,
     ny <- nrow(mlist$lambda)
     nfac <- ncol(mlist$lambda)
     n <- nrow(data_obs[[g]])
-    dummy_idx <- c(lavmodel@ov.y.dummy.lv.idx[[b]],
-                   lavmodel@ov.x.dummy.lv.idx[[b]])
-
-    # the variables of this level are ordered as (y, x)
-    data_w <- data_obs[[g]][, lavdata@Lp[[g]]$ov.idx[[1]], drop = FALSE]
-    exo_g <- data_w[, -seq_len(ny), drop = FALSE]
+    y_lv_idx <- lavmodel@ov.y.dummy.lv.idx[[b]]
+    dummy_idx <- c(y_lv_idx, lavmodel@ov.x.dummy.lv.idx[[b]])
+    reg_idx <- setdiff(seq_len(nfac), dummy_idx)
 
     # user-specified eta: may be a single row, without the dummy lv's
     eta_g <- eta[[g]]
     if (nrow(eta_g) == 1L) {
       eta_g <- eta_g[rep(1L, n), , drop = FALSE]
     }
+    if (nrow(eta_g) != n) {
+      lav_msg_stop(gettextf(
+        "eta has %1$s rows, but the number of cases is %2$s.",
+        nrow(eta_g), n))
+    }
     if (ncol(eta_g) < nfac) {
       eta_full <- eta_all[[g]]
-      eta_full[, setdiff(seq_len(nfac), dummy_idx)] <- eta_g
+      eta_full[, reg_idx] <- eta_g
       eta_g <- eta_full
     }
 
     # replace the dummy lv's by their predicted values
-    if (length(dummy_idx) > 0L) {
-      pred <- matrix(mlist$alpha, n, nfac, byrow = TRUE)
-      if (!is.null(mlist$beta)) {
-        pred <- pred + tcrossprod(eta_g, mlist$beta)
-      }
-      if (!is.null(mlist$gamma)) {
-        pred <- pred + tcrossprod(exo_g, mlist$gamma)
-      }
-      eta_g[, dummy_idx] <- pred[, dummy_idx]
+    if (length(y_lv_idx) > 0L && length(reg_idx) > 0L) {
+      # the variables of this level are ordered as (y, x)
+      data_w <- data_obs[[g]][, lavdata@Lp[[g]]$ov.idx[[1]], drop = FALSE]
+      eta_g[, y_lv_idx] <- lav_predict_endo_values(
+        mlist = mlist, alpha = mlist$alpha, eta = eta_g,
+        exo = if (!is.null(mlist$gamma)) {
+          data_w[, -seq_len(ny), drop = FALSE]
+        },
+        y_lv_idx = y_lv_idx
+      )
     }
 
     tcrossprod(eta_g, mlist$lambda) + rep(drop(mlist$nu), each = n)
