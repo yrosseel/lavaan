@@ -836,6 +836,15 @@ lav_predict_batch_parallel <- function(dat = NULL, run_mode = "no",
     res <- parallel::mclapply(dat_list, lav_predict_batch_scores,
       acov = acov, eap = eap, eap_args = eap_args, mc.cores = nchunk
     )
+    # a child process that failed (or was killed) returns an error object, or
+    # NULL: run these chunks again in this process, so that the results are
+    # complete (or the error is shown as it is)
+    failed <- which(!vapply(res, is.list, logical(1L)))
+    if (length(failed) > 0L) {
+      res[failed] <- lapply(dat_list[failed], lav_predict_batch_scores,
+        acov = acov, eap = eap, eap_args = eap_args
+      )
+    }
   }
 
   # back in the original order

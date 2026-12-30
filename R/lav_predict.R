@@ -2337,9 +2337,14 @@ lav_predict_eta_ebm_ml <- function(lavobject = NULL, # for convenience
       # the response pattern is extremely improbable
       n_bfgs <- sum(!nr$done & rowSums(!is.na(y_u)) > 0L)
       if (n_bfgs > 0L) {
-        lav_msg_warn(gettextf(
-          "%1$s did not find the factor scores of %2$s response pattern(s).
-          These scores are computed with %3$s, and may be inaccurate.",
+        lav_msg_warn(sprintf(
+          ngettext(
+            n_bfgs,
+            "%1$s did not find the factor scores of %2$s response pattern.
+            These scores are computed with %3$s, and may be inaccurate.",
+            "%1$s did not find the factor scores of %2$s response patterns.
+            These scores are computed with %3$s, and may be inaccurate."
+          ),
           "optim_method = \"newton\"", n_bfgs, "\"bfgs\""))
       }
       if (length(ok) > 0L) {
