@@ -225,8 +225,15 @@ lav_test_sb <- function(lavobject = NULL,
       nobs = group_nobs
     )
     gamma_all <- lav_mat_bdiag(gamma_f)
-    ug <- gamma_all
-    trace_ugamma <- sum(diag(gamma_all))
+    # no free parameters: U is the weight matrix itself, which is taken
+    # to be the identity matrix in every group, weighted by fg:
+    # U = bdiag(fg * I); as gamma_all contains Gamma_g / fg, the group
+    # weights cancel in U %*% Gamma (new in 0.7-4; before, U was taken to be
+    # the (unweighted) identity matrix, which is only correct if there is a
+    # single group)
+    fg <- unlist(group_nobs) / sum(unlist(group_nobs))
+    ug <- rep(fg, times = sapply(gamma_f, nrow)) * gamma_all
+    trace_ugamma <- sum(diag(ug))
     trace_ugamma2 <- sum(ug * t(ug))
     out <- list(
       trace.UGamma = trace_ugamma, trace.UGamma2 = trace_ugamma2,

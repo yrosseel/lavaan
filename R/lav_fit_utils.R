@@ -219,6 +219,10 @@ lav_fit_catml_dwls <- function(lavobject, nonpd = "na") {
   v_all <- lav_mat_bdiag(v_g)
   gamma_all <- lav_mat_bdiag(gamma_f)
   delta_all <- do.call("rbind", delta_g)
+  # ML weight matrix of the independence model (fg-weighted identity)
+  v_indep_all <- diag(rep(fg, times = sapply(gamma_f, nrow)),
+    nrow = nrow(gamma_all)
+  )
 
   # compute trace
   wi_u_all <- diag(nrow(w_dwls_all)) -
@@ -238,7 +242,13 @@ lav_fit_catml_dwls <- function(lavobject, nonpd = "na") {
     c_hat3_null <- as.numeric(NA)
   } else {
     df3_null <- fit_catml@baseline$test[[1]]$df
-    kbs <- sum(diag(gamma_all))
+    # independence model: no free (correlation) parameters, and the ML
+    # weight matrix is the identity matrix in every group, so that
+    # V_all = bdiag(fg * I) and k = tr(V_all %*% gamma_all); as gamma_all
+    # contains Gamma_g / fg, the group weights cancel: k = sum_g tr(Gamma_g)
+    # (new in 0.7-4; before, we used tr(gamma_all) = sum_g tr(Gamma_g) / fg,
+    #  which is only correct if there is a single group)
+    kbs <- sum(diag(v_indep_all %*% gamma_all))
     c_hat3_null <- kbs / df3_null
   }
 
