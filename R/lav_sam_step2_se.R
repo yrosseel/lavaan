@@ -246,6 +246,20 @@ lav_sam_step2_se_vcov_pa <- function(fit_pa, step2_rm_idx = integer(0L)) {
   vcov_pa
 }
 
+# local SAM + mean structure: some of the intercepts of the joint model are a
+# function of the parameters of FIT.PA (see lav_sam_step2_int_adjust()): use the
+# delta method, before the 'extra' parameters of FIT.PA are removed
+lav_sam_step2_se_vcov_int <- function(vcov_pa, int_jac = NULL,
+                                      step2_rm_idx = integer(0L)) {
+  if (!is.null(int_jac) && nrow(int_jac) == nrow(vcov_pa)) {
+    vcov_pa <- int_jac %*% vcov_pa %*% t(int_jac)
+  }
+  if (length(step2_rm_idx) > 0L) {
+    vcov_pa <- vcov_pa[-step2_rm_idx, -step2_rm_idx, drop = FALSE]
+  }
+  vcov_pa
+}
+
 # the robust (sandwich) vcov of FIT.PA, using the NACOV (= Gamma.eta) it was
 # fitted with -- FIT.PA itself was fitted with se = "standard" (so that the
 # naive vcov is available for the alpha blending), so recompute here
@@ -654,7 +668,14 @@ lav_sam_step2_se <- function(fit = NULL, joint = NULL,
     # partial them out first, and add them again below
     s2_idx <- seq_len(length(step2_free_idx) - n_int)
     if (n_int > 0L) {
-      i_nn_inv <- solve(i_22[-s2_idx, -s2_idx, drop = FALSE])
+      i_nn <- i_22[-s2_idx, -s2_idx, drop = FALSE]
+      if (is.null(step2$int.con)) {
+        i_nn_inv <- solve(i_nn)
+      } else {
+        # equality constraints (eg equal intercepts across groups)
+        n_mat <- lav_mat_ortho_complement(t(step2$int.con))
+        i_nn_inv <- n_mat %*% solve(t(n_mat) %*% i_nn %*% n_mat, t(n_mat))
+      }
       a_n <- i_22[s2_idx, -s2_idx, drop = FALSE] %*% i_nn_inv
       i_22 <- i_22[s2_idx, s2_idx, drop = FALSE] -
         a_n %*% i_22[-s2_idx, s2_idx, drop = FALSE]
@@ -727,13 +748,10 @@ lav_sam_step2_se <- function(fit = NULL, joint = NULL,
       # across-group constraints in the measurement model: build the
       # cross-group sandwich (the per-group FIT.PA vcov is incomplete)
       vcov_1 <- lav_sam_step2_se_local_caseB(fit_pa = fit_pa, step1 = step1)
-      if (length(step2_rm_idx) > 0L) {
-        vcov_1 <- vcov_1[-step2_rm_idx, -step2_rm_idx, drop = FALSE]
-      }
     } else if (tsrobust_condx_flag) {
-      vcov_1 <- lav_sam_step2_se_vcov_pa_robust(fit_pa, step2_rm_idx)
+      vcov_1 <- lav_sam_step2_se_vcov_pa_robust(fit_pa)
     } else {
-      vcov_1 <- lav_sam_step2_se_vcov_pa(fit_pa, step2_rm_idx)
+      vcov_1 <- lav_sam_step2_se_vcov_pa(fit_pa)
     }
     # information.meat.hc (new in 0.7-3): small-sample correction of the
     # local sandwich (see lav_vcov_hc.R); HC2/HC3 leverage-adjust the
@@ -772,14 +790,15 @@ lav_sam_step2_se <- function(fit = NULL, joint = NULL,
             dQuote(hc, q = FALSE)))
         }
         vcov_1 <- lav_sam_hc_local(
-          fit_pa = fit_pa, step1 = step1, fit = fit, hc = hc,
-          step2_rm_idx = step2_rm_idx
+          fit_pa = fit_pa, step1 = step1, fit = fit, hc = hc
         )
       } else {
         vcov_1 <- vcov_1 * lav_hc1_factor(
           n = n, npar = lav_hc_npar_struc(fit_pa@ParTable))
       }
     }
+    vcov_1 <- lav_sam_step2_se_vcov_int(vcov_1, int_jac = step2$int.jac,
+                                        step2_rm_idx = step2_rm_idx)
     # order rows/cols of VCOV, so that they correspond with the (step 2)
     # parameters of the JOINT model, but remove := parameters first
     pt_idx <- step2$pt.idx
@@ -1049,7 +1068,10 @@ lav_sam_step2_se <- function(fit = NULL, joint = NULL,
     if (!is.null(local_options$alpha_correction) &&
       local_options$alpha_correction > 0) {
       alpha_n1 <- lav_sam_alpha_n1(local_options$alpha_correction, n)
-      vcov_naive <- lav_sam_step2_se_vcov_pa(fit_pa, step2_rm_idx)
+      vcov_naive <- lav_sam_step2_se_vcov_int(
+        lav_sam_step2_se_vcov_pa(fit_pa), int_jac = step2$int.jac,
+        step2_rm_idx = step2_rm_idx
+      )
       vcov_corrected <- v2 + v1
       if (!is.null(hc_adj)) {
         vcov_corrected <- vcov_corrected + hc_adj

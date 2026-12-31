@@ -497,6 +497,12 @@ sam(model = NULL, data = NULL, aux = NULL, cmd = "sem", se = "default",
     are the intercepts given that the observed predictors are zero. They are
     therefore part of step 2 (not step 1), so that the results do not depend
     on the location of the covariates.
+    With multiple groups and equal intercepts (and loadings) across groups,
+    the same holds for the intercepts of the latent variables. If the
+    constraints depend on the origin of the latent variables (for example,
+    equal intercepts but free loadings), this is not possible for
+    \code{sam_method = "local"}: a warning is given, and
+    \code{sam_method = "global"} should be used instead.
 
     For multilevel models, \code{conditional_x = TRUE} is replaced by
     \code{conditional_x = FALSE} (with a warning).

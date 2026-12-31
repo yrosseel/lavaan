@@ -46,67 +46,291 @@ lav_sam_step2_int_idx <- function(pt_1 = NULL, reg_idx = integer(0L),
   setdiff(int_idx, reg_idx)
 }
 
-# local SAM (single level, continuous data): the intercepts of the indicators
-# in the joint model must agree with the structural model: the intercepts of
-# the endogenous latent variables are free in FIT.PA, but (often) fixed to zero
-# in the joint model, and their effect is absorbed by the intercepts of the
-# indicators; returns the adjusted parameter table, and the rows of these
-# intercepts (none if they are subject to equality constraints)
+# local SAM (single level, continuous data): the intercepts of the joint model
+# must agree with the structural model: the intercepts of the endogenous latent
+# variables are free in FIT.PA, but (often) fixed to zero in the joint model,
+# for identification; their effect is absorbed by the other (free) intercepts:
+# those of the indicators, of the observed outcomes, and -- if the intercepts of
+# the indicators are equal across groups -- by the latent intercepts of the
+# other groups; the means of the observed variables do not change
+#
+# returns the adjusted parameter table, the rows of the intercepts of the
+# indicators that are estimated in step 2 (none if we can not find a solution),
+# the equality constraints for these intercepts (if any), and the jacobian of
+# the structural parameters of the joint model with respect to the free
+# parameters of FIT.PA (NULL if they are identical)
 lav_sam_step2_int_adjust <- function(fit = NULL, fit_pa = NULL, pt_1 = NULL,
                                      reg_idx = integer(0L),
-                                     lv_names = character(0L)) {
-  out <- list(PT = pt_1, int.idx = integer(0L))
+                                     lv_names = character(0L),
+                                     pts_idx = integer(0L),
+                                     pt_idx = integer(0L)) {
+  out <- list(PT = pt_1, int.idx = integer(0L), int.con = NULL, jac = NULL)
   if (!fit@Model@meanstructure || fit@Model@categorical ||
       fit@pta$nlevels > 1L ||
+      length(unlist(fit@pta$vnames$lv.composite)) > 0L ||
       length(unlist(fit@pta$vnames$lv.interaction)) > 0L) {
     return(out)
   }
   int_idx <- lav_sam_step2_int_idx(pt_1 = pt_1, reg_idx = reg_idx,
                                    lv_names = lv_names)
-  con_idx <- which(pt_1$op %in% c("==", "<", ">"))
-  if (length(int_idx) == 0L ||
-      any(pt_1$free[int_idx] %in% pt_1$free[-int_idx]) ||
-      anyDuplicated(pt_1$free[int_idx]) > 0L ||
-      any(pt_1$plabel[int_idx] %in% c(pt_1$lhs[con_idx],
-                                      pt_1$rhs[con_idx])) ||
-      any(nchar(pt_1$label[int_idx]) > 0L)) {
+  pt_pa <- fit_pa@ParTable
+  # the latent intercepts, as estimated in FIT.PA, and their rows in PT
+  pa_idx <- which(pt_pa$op == "~1" & pt_pa$lhs %in% lv_names)
+  pa_row <- vapply(pa_idx, function(i) {
+    match(TRUE, pt_1$op == "~1" & pt_1$lhs == pt_pa$lhs[i] &
+      pt_1$group == pt_pa$group[i])
+  }, integer(1L))
+  pa_idx <- pa_idx[!is.na(pa_row)]
+  pa_row <- pa_row[!is.na(pa_row)]
+  # which latent intercepts are free in FIT.PA, but fixed in the joint model?
+  extra <- pt_1$free[pa_row] == 0L & pt_pa$free[pa_idx] > 0L
+  # only needed if a latent variable is regressed on an observed variable
+  reg <- reg_idx[pt_1$op[reg_idx] == "~"]
+  if (!any(pt_1$lhs[reg] %in% lv_names & !pt_1$rhs[reg] %in% lv_names) ||
+      (length(int_idx) == 0L && !any(extra))) {
     return(out)
   }
 
-  # the latent intercepts, as estimated in FIT.PA
-  pt_pa <- fit_pa@ParTable
-  pa_idx <- which(pt_pa$op == "~1" & pt_pa$lhs %in% lv_names)
-  pt_adj <- pt_1
-  for (i in pa_idx) {
-    j <- which(pt_1$op == "~1" & pt_1$lhs == pt_pa$lhs[i] &
-      pt_1$group == pt_pa$group[i])
-    pt_adj$est[j] <- pt_adj$ustart[j] <- pt_pa$est[i]
-  }
-  mean_y <- function(pt) {
-    joint <- lav_sam_step3_joint(fit = fit, pt_1 = pt, sam_method = "local")
-    if (joint@Model@conditional.x) {
-      joint@implied$res.int
-    } else {
-      joint@implied$mean
-    }
-  }
-  mean_1 <- try(mean_y(pt_1), silent = TRUE)
-  mean_2 <- try(mean_y(pt_adj), silent = TRUE)
-  if (inherits(mean_1, "try-error") || inherits(mean_2, "try-error")) {
+  # the free intercepts that may change: indicators, latent variables, and
+  # observed outcomes
+  eqs_y <- unique(pt_1$lhs[pt_1$op == "~"])
+  par_idx <- which(pt_1$op == "~1" & pt_1$free > 0L & pt_1$exo == 0L &
+    (pt_1$lhs %in% c(lv_names, eqs_y) | seq_along(pt_1$op) %in% int_idx))
+  if (length(par_idx) == 0L) {
     return(out)
   }
-  for (i in int_idx) {
-    g <- pt_1$group[i]
-    ov_names <- if (fit@Model@conditional.x) {
-      fit@pta$vnames$ov.nox[[g]]
-    } else {
-      fit@pta$vnames$ov[[g]]
-    }
-    k <- match(pt_1$lhs[i], ov_names)
-    out$PT$est[i] <- pt_1$est[i] + mean_2[[g]][k] - mean_1[[g]][k]
+
+  # equality constraints: only simple ones
+  con <- lav_sam_step2_int_con(pt_1 = pt_1, par_idx = par_idx)
+  if (is.null(con)) {
+    lav_sam_step2_int_warn()
+    return(out)
   }
+  # the intercepts of the indicators should not depend on the other ones
+  int_pos <- match(int_idx, par_idx)
+  mixed <- rowSums(con[, int_pos, drop = FALSE] != 0) %in% 1L
+  if (any(mixed)) {
+    lav_sam_step2_int_warn()
+    return(out)
+  }
+
+  # the new values of the intercepts, given the estimates of FIT.PA
+  solve_int <- function(est_pa) {
+    est <- pt_1$est
+    est[pt_idx] <- est_pa[pts_idx]
+    lav_sam_step2_int_solve(
+      pt_1 = pt_1, est = est, lv_idx = pa_row, lv_est = est_pa[pa_idx],
+      par_idx = par_idx, con = con
+    )
+  }
+  int_new <- solve_int(pt_pa$est)
+  if (is.null(int_new)) {
+    lav_sam_step2_int_warn()
+    return(out)
+  }
+  out$PT$est[par_idx] <- int_new
   out$int.idx <- int_idx
+  int_con <- con[rowSums(con[, int_pos, drop = FALSE] != 0) > 0L, int_pos,
+                 drop = FALSE]
+  if (nrow(int_con) > 0L) {
+    out$int.con <- int_con
+  }
+
+  # nothing changed in the structural part?
+  if (!any(extra)) {
+    return(out)
+  }
+  # jacobian (numerical): rows and columns are the free parameters of FIT.PA
+  free_pa <- pt_pa$free
+  if (fit_pa@Model@ceq.simple.only) {
+    free_pa[free_pa > 0L] <- seq_len(sum(free_pa > 0L))
+  }
+  jac <- diag(max(free_pa))
+  row_idx <- which(pt_pa$op[pts_idx] == "~1" & free_pa[pts_idx] > 0L &
+    pt_idx %in% par_idx)
+  if (length(row_idx) == 0L) {
+    return(out)
+  }
+  row_free <- free_pa[pts_idx[row_idx]]
+  row_pos <- match(pt_idx[row_idx], par_idx)
+  h <- 1e-05
+  for (k in which(free_pa > 0L & pt_pa$op %in% c("~", "~1"))) {
+    est_2 <- est_1 <- pt_pa$est
+    est_1[k] <- est_1[k] - h
+    est_2[k] <- est_2[k] + h
+    int_1 <- solve_int(est_1)
+    int_2 <- solve_int(est_2)
+    if (is.null(int_1) || is.null(int_2)) {
+      return(out)
+    }
+    jac[row_free, free_pa[k]] <- (int_2[row_pos] - int_1[row_pos]) / (2 * h)
+  }
+  out$jac <- jac
   out
+}
+
+# local SAM: the latent intercepts that are fixed by the user (f ~ 0*1), but only
+# for identification, because the other (free) intercepts can absorb their
+# effect; they must be treated in the same way as the latent intercepts that
+# are fixed by default, and they are free in the structural model (otherwise,
+# the regression coefficients are not correct)
+lav_sam_step2_int_user_idx <- function(fit = NULL, pt_1 = NULL,
+                                       lv_names = character(0L)) {
+  none <- integer(0L)
+  if (!fit@Model@meanstructure || fit@Model@categorical ||
+      fit@pta$nlevels > 1L ||
+      length(unlist(fit@pta$vnames$lv.composite)) > 0L ||
+      length(unlist(fit@pta$vnames$lv.interaction)) > 0L) {
+    return(none)
+  }
+  reg_idx <- which(pt_1$op == "~")
+  if (!any(pt_1$lhs[reg_idx] %in% lv_names &
+           !pt_1$rhs[reg_idx] %in% lv_names)) {
+    return(none)
+  }
+  eqs_y <- unique(pt_1$lhs[reg_idx])
+  idx <- which(pt_1$op == "~1" & pt_1$user == 1L & pt_1$free == 0L &
+    pt_1$lhs %in% lv_names & pt_1$lhs %in% eqs_y)
+  # all the intercepts that can change
+  ind_names <- unique(pt_1$rhs[pt_1$op == "=~"])
+  par_idx <- which(pt_1$op == "~1" & pt_1$free > 0L & pt_1$exo == 0L &
+    pt_1$lhs %in% c(lv_names, eqs_y, ind_names))
+  if (length(idx) == 0L || length(par_idx) == 0L) {
+    return(none)
+  }
+  con <- lav_sam_step2_int_con(pt_1 = pt_1, par_idx = par_idx)
+  if (is.null(con)) {
+    return(none)
+  }
+  # the regression coefficients are not known yet: use arbitrary values
+  # (and the intercepts of the observed outcomes are not available)
+  est <- pt_1$est
+  est[is.na(est)] <- 0
+  est[reg_idx] <- 0.1 + 0.01 * seq_along(reg_idx)
+  ok <- vapply(idx, function(i) {
+    !is.null(lav_sam_step2_int_solve(
+      pt_1 = pt_1, est = est, lv_idx = i, lv_est = est[i] + 1,
+      par_idx = par_idx, con = con
+    ))
+  }, logical(1L))
+  idx[ok]
+}
+
+lav_sam_step2_int_warn <- function() {
+  lav_msg_warn(gettextf(
+    "some intercepts are constrained in a way that depends on the origin of
+     the latent variables (for example, equal intercepts across groups, but
+     the corresponding factor loadings or regression coefficients are not
+     equal); the estimated intercepts and the standard errors may not be
+     correct; use sam_method = %s instead.", dQuote("global", q = FALSE)))
+}
+
+# the (simple) equality constraints among the intercepts in the rows par_idx,
+# as a matrix with one row per constraint (a 1 and a -1); NULL if the
+# intercepts are part of any other type of constraint
+lav_sam_step2_int_con <- function(pt_1 = NULL, par_idx = integer(0L)) {
+  npar <- length(par_idx)
+  con <- matrix(0, 0L, npar)
+  add <- function(con, a, b) {
+    if (a == b) {
+      return(con)
+    }
+    row <- numeric(npar)
+    row[a] <- 1
+    row[b] <- -1
+    rbind(con, row, deparse.level = 0)
+  }
+  # shared free numbers (simple equality constraints)
+  free <- pt_1$free[par_idx]
+  if (any(free %in% pt_1$free[-par_idx])) {
+    return(NULL)
+  }
+  for (i in which(duplicated(free))) {
+    con <- add(con, match(free[i], free), i)
+  }
+  # explicit constraints
+  plabel <- pt_1$plabel[par_idx]
+  label <- pt_1$label[par_idx]
+  find <- function(x) {
+    pos <- match(x, plabel)
+    if (is.na(pos)) {
+      pos <- match(x, label)
+    }
+    pos
+  }
+  own <- setdiff(c(plabel, label), "")
+  for (i in which(pt_1$op %in% c("==", "<", ">"))) {
+    vars <- all.vars(parse(text = c(pt_1$lhs[i], pt_1$rhs[i]),
+                           keep.source = FALSE))
+    if (!any(vars %in% own)) {
+      next
+    }
+    a <- find(pt_1$lhs[i])
+    b <- find(pt_1$rhs[i])
+    if (pt_1$op[i] != "==" || is.na(a) || is.na(b)) {
+      return(NULL)
+    }
+    con <- add(con, a, b)
+  }
+  con
+}
+
+# solve for the free intercepts (rows par_idx) of the joint model, given that
+# the means of the observed variables are the same as when the intercepts of
+# the latent variables (rows lv_idx) are equal to lv_est; if v contains all the
+# observed and latent variables, and v = m + A v + e, the means are
+# (I - A)^{-1} m, which is linear in the intercepts (m); returns NULL if there
+# is no (unique) solution
+lav_sam_step2_int_solve <- function(pt_1 = NULL, est = NULL,
+                                    lv_idx = integer(0L),
+                                    lv_est = numeric(0L),
+                                    par_idx = integer(0L), con = NULL) {
+  npar <- length(par_idx)
+  # target intercepts
+  target <- est
+  target[lv_idx] <- lv_est
+  # what we need to compensate: the fixed latent intercepts
+  fix_idx <- lv_idx[!lv_idx %in% par_idx]
+
+  lhs <- con
+  rhs <- drop(con %*% target[par_idx]) * -1
+  scale <- 1
+  for (g in unique(pt_1$group[par_idx])) {
+    ind <- which(pt_1$op == "=~" & pt_1$group == g)
+    reg <- which(pt_1$op == "~" & pt_1$group == g)
+    lv <- unique(pt_1$lhs[ind])
+    v <- unique(c(pt_1$lhs[ind], pt_1$rhs[ind], pt_1$lhs[reg], pt_1$rhs[reg]))
+    ov <- setdiff(v, lv)
+    a <- matrix(0, length(v), length(v), dimnames = list(v, v))
+    a[cbind(pt_1$rhs[ind], pt_1$lhs[ind])] <- est[ind]
+    a[cbind(pt_1$lhs[reg], pt_1$rhs[reg])] <- est[reg]
+    ia_inv <- try(solve(diag(length(v)) - a), silent = TRUE)
+    if (inherits(ia_inv, "try-error")) {
+      return(NULL)
+    }
+    dimnames(ia_inv) <- dimnames(a)
+    lhs_g <- matrix(0, length(ov), npar)
+    par_g <- which(pt_1$group[par_idx] == g)
+    lhs_g[, par_g] <- ia_inv[ov, pt_1$lhs[par_idx[par_g]], drop = FALSE]
+    fix_g <- fix_idx[pt_1$group[fix_idx] == g]
+    rhs_g <- numeric(length(ov))
+    if (length(fix_g) > 0L) {
+      rhs_g <- drop(ia_inv[ov, pt_1$lhs[fix_g], drop = FALSE] %*%
+        (target[fix_g] - est[fix_g]))
+    }
+    lhs <- rbind(lhs, lhs_g)
+    rhs <- c(rhs, rhs_g)
+    scale <- max(scale, abs(rhs_g))
+  }
+  qr_1 <- qr(lhs)
+  if (qr_1$rank < npar) {
+    return(NULL)
+  }
+  delta <- qr.coef(qr_1, rhs)
+  if (max(abs(rhs - drop(lhs %*% delta))) > 1e-04 * scale) {
+    return(NULL)
+  }
+  target[par_idx] + delta
 }
 
 lav_sam_step2 <- function(step1 = NULL, fit = NULL,
@@ -277,7 +501,12 @@ lav_sam_step2 <- function(step1 = NULL, fit = NULL,
   # construct PTS
   if (sam_method %in% c("local", "fsr", "cfsr")) {
     # extract structural part
-    pts <- lav_pt_subset_sm(pt_1,
+    pt_2 <- pt_1
+    # user-specified, but only needed for identification: same as the default
+    pt_2$user[lav_sam_step2_int_user_idx(
+      fit = fit, pt_1 = pt_1, lv_names = lv_names
+    )] <- 0L
+    pts <- lav_pt_subset_sm(pt_2,
       add_idx = TRUE,
       add_exo_cov = TRUE,
       # latent product terms with an endogenous component: free the
@@ -543,12 +772,22 @@ lav_sam_step2 <- function(step1 = NULL, fit = NULL,
 
   # the intercepts of the indicators
   int_free_idx <- integer(0L)
+  int_con <- int_jac <- NULL
   if (sam_method %in% c("local", "fsr", "cfsr")) {
     int_out <- lav_sam_step2_int_adjust(
       fit = fit, fit_pa = fit_pa, pt_1 = pt_1, reg_idx = reg_idx,
-      lv_names = lv_names
+      lv_names = lv_names, pts_idx = pts_idx, pt_idx = pt_idx
     )
+    int_con <- int_out$int.con
+    int_jac <- int_out$jac
     pt_1 <- int_out$PT
+    # defined parameters: some of the intercepts may have changed
+    def_idx <- which(pt_1$op == ":=")
+    if (length(def_idx) > 0L && length(int_out$int.idx) > 0L) {
+      free_idx <- which(pt_1$free > 0L & !duplicated(pt_1$free))
+      x_free <- pt_1$est[free_idx][order(pt_1$free[free_idx])]
+      pt_1$est[def_idx] <- lav_pt_con_def(pt_1)(x_free)
+    }
     int_free_idx <- step1$PT.free[int_out$int.idx]
   }
 
@@ -570,7 +809,7 @@ lav_sam_step2 <- function(step1 = NULL, fit = NULL,
   step2 <- list(
     FIT.PA = fit_pa, PT = pt_1, reg.idx = reg_idx,
     step2.free.idx = step2_free_idx, extra.id = extra_id,
-    int.free.idx = int_free_idx,
+    int.free.idx = int_free_idx, int.con = int_con, int.jac = int_jac,
     pt.idx = pt_idx, pts.idx = pts_idx
   )
 

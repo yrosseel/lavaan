@@ -1694,6 +1694,8 @@ lav_sam_step1_local_jac <- function(step1 = NULL, fit = NULL, p_only = FALSE,
     # map the columns of mm_jac (the sample statistics of this
     # measurement block) into the statistics vector of the joint model
     mm_row_idx <- step1$block.mm.idx[[mm]][step1$block.ptm.idx[[mm]]]
+    # (not the := rows)
+    mm_row_idx <- mm_row_idx[mm_keep_idx > 0L]
     if (lavmodel@categorical) {
       # label-based mapping (handles any variable ordering and a block-wise
       # mix of categorical and continuous measurement blocks)
@@ -2171,6 +2173,8 @@ lav_sam_gamma_eta_2l <- function(step1 = NULL, fit = NULL) {
                                              add_idx_at_start = TRUE)
     }))
     mm_row_idx <- step1$block.mm.idx[[mm]][step1$block.ptm.idx[[mm]]]
+    # (not the := rows)
+    mm_row_idx <- mm_row_idx[mm_keep_idx > 0L]
     jaca[mm_row_idx, mm_col_idx] <- mm_jac
   }
 
@@ -2418,6 +2422,8 @@ lav_sam_step1_local_jac_mg <- function(step1 = NULL, fit = NULL,
     }
     mm_keep_idx <- mm_free[step1$block.ptm.idx[[mm]]]
     mm_row_idx  <- step1$block.mm.idx[[mm]][step1$block.ptm.idx[[mm]]]
+    # (not the := rows)
+    mm_row_idx <- mm_row_idx[mm_keep_idx > 0L]
 
     # psi channel: identify this block's free factor (co)variances (ALL groups)
     # ONCE, with their (unconstrained) block-row index and their joint partable
