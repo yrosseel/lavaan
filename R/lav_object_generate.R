@@ -86,7 +86,8 @@ lav_object_baseline <- function(object = NULL,
     lavpartable <- lav_pt_indep_or_unrestricted(
       lavobject = NULL,
       lavdata = lavdata, lavpta = lavpta, lavoptions = lavoptions,
-      lavsamplestats = lavsamplestats, lavh1 = lavh1, independent = TRUE
+      lavsamplestats = lavsamplestats, lavh1 = lavh1,
+      lavpartable = lavpartable, independent = TRUE
     )
     # auxiliary variables (FIML saturated correlates): free the auxiliary
     # covariances in the baseline, so the auxiliary variables stay saturated

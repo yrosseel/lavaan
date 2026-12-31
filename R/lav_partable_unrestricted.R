@@ -64,6 +64,7 @@ lav_pt_indep_or_unrestricted <- function(lavobject = NULL,
                                                lavoptions = NULL,
                                                lavsamplestats = NULL,
                                                lavh1 = NULL,
+                                               lavpartable = NULL,
                                            # optional user-provided sample stats
                                                sample_cov = NULL,
                                                sample_mean = NULL,
@@ -82,6 +83,7 @@ lav_pt_indep_or_unrestricted <- function(lavobject = NULL,
     lavsamplestats <- lavobject@SampleStats
     lavpta <- lavobject@pta
     lavh1 <- lavobject@h1
+    lavpartable <- lavobject@ParTable
   }
 
   if (lavdata@data.type == "none") {
@@ -540,12 +542,25 @@ lav_pt_indep_or_unrestricted <- function(lavobject = NULL,
       #       their sample values (fixed.x = TRUE). Both choices yield the
       #       same baseline chi-square: in an independence model, the ML
       #       estimate of the saturated x-block is the sample covariance.
-      if (!conditional_x && (nx <- length(ov_names_x)) > 0L) {
+      #
+      # multilevel: a variable that is only a covariate at this level, but
+      # endogenous at another level, is not part of ov_names_x; but as it is
+      # only a predictor at this level, its covariances with the other
+      # covariates are part of the baseline model (they are always free)
+      ov_names_x_cov <- ov_names_x
+      if (nlevels > 1L && independent && !is.null(lavpartable)) {
+        attr(lavpartable, "vnames") <- NULL # (ov.x.level is not cached)
+        ov_names_x_cov <- unique(c(
+          ov_names_x, lav_pt_vnames(lavpartable, "ov.x.level", block = b)
+        ))
+        ov_names_x_cov <- ov_names_x_cov[ov_names_x_cov %in% ov_names]
+      }
+      if (!conditional_x && (nx <- length(ov_names_x_cov)) > 0L) {
         if (independent && lavoptions$baseline.fixed.x.free.cov) {
           # add covariances for eXo
           pstar <- nx * (nx - 1) / 2
           if (pstar > 0L) { # only if more than 1 variable
-            tmp <- utils::combn(ov_names_x, 2)
+            tmp <- utils::combn(ov_names_x_cov, 2)
             lhs <- c(lhs, tmp[1, ]) # to fill upper.tri
             op <- c(op, rep("~~", pstar))
             rhs <- c(rhs, tmp[2, ])
@@ -556,7 +571,12 @@ lav_pt_indep_or_unrestricted <- function(lavobject = NULL,
             exo <- c(exo, rep(0L, pstar))
 
             # starting values
-            if (!is.null(sample_cov_x)) {
+            if (length(ov_names_x_cov) > length(ov_names_x) &&
+                !is.null(sample_cov)) {
+              rhs_idx <- match(tmp[1, ], ov_names)
+              lhs_idx <- match(tmp[2, ], ov_names)
+              ustart <- c(ustart, sample_cov[cbind(rhs_idx, lhs_idx)])
+            } else if (!is.null(sample_cov_x)) {
               rhs_idx <- match(tmp[1, ], ov_names_x)
               lhs_idx <- match(tmp[2, ], ov_names_x)
               ustart <- c(

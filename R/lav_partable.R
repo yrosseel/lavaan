@@ -430,7 +430,8 @@ lav_model_pt  <- function(
       # new in 0.6-8: if multilevel, use 'global' ov.names.x
       ov_names_x_endo <- NULL
       if (fixed_x && block_lhs == "level") {
-        tmp_ov_names_x <- lav_pt_vnames(flat, "ov.x") # global
+        # (using all the levels of this group)
+        tmp_ov_names_x <- lav_pt_vnames(flat, "ov.x", block = block)
         ov_names_x_block <- lav_pt_vnames(flat_block, "ov.x")
         if (length(ov_names_x_block) > 0L) {
           idx <- which(!ov_names_x_block %in% tmp_ov_names_x)

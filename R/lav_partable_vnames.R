@@ -73,6 +73,7 @@ lav_pt_vnames <- function(partable, type = NULL, ...,
   type_list <- c(
     "ov", # observed variables (ov)
     "ov.x", # (pure) exogenous observed variables
+    "ov.x.level", # as ov.x, but only using this level (on request only)
     "ov.nox", # non-exogenous observed variables
     "ov.model", # modeled observed variables (joint vs cond)
     "ov.y", # (pure) endogenous variables (dependent only)
@@ -129,7 +130,8 @@ lav_pt_vnames <- function(partable, type = NULL, ...,
   }
   # ----- lav_pt_vnames ---- common ----------------------------------
   if (type[1L] == "all" || type[1L] == "*") {
-    type <- type_list
+    # (ov.x.level is only needed for the baseline model)
+    type <- setdiff(type_list, "ov.x.level")
   }
   # ALWAYS need `block' column -- create one if missing
   if (is.null(partable$block)) {
@@ -402,19 +404,22 @@ lav_pt_vnames <- function(partable, type = NULL, ...,
           # 2. dependent ov's
           ov_y <- eqs_y[!eqs_y %in% c(lv_names2, ov_ind, ov_cind)]
           # 3. independent ov's
+          #    (multilevel: a variable that is endogenous at another level is
+          #     treated as endogenous at this level too, see lav_pt_vnames_x_2l)
           tmp_nlevels <- lav_pt_nlevels(partable)
-          if (tmp_nlevels > 1L && (b - 1L) %% tmp_nlevels > 0L) {
-            # NEW in 0.6-8: if an 'x' was an 'y' in a previous level,
-            #               treat it as 'y'
-            # (only the levels of the same group: the blocks are nested
-            #  within the groups)
-            tmp_blocks <- b - ((b - 1L) %% tmp_nlevels) +
-              seq_len(tmp_nlevels) - 1L
-            tmp_eqs_y <- unique(partable$lhs[partable$op == "~" &
-              partable$block %in% tmp_blocks])
-            ov_x <- eqs_x[!eqs_x %in% c(lv_names2, ov_ind, ov_cind, tmp_eqs_y)]
+          if (tmp_nlevels > 1L) {
+            tmp_x <- lav_pt_vnames_x_2l(
+              partable = partable, block = b, nlevels = tmp_nlevels,
+              eqs_x = eqs_x, ov_y = ov_y,
+              other = c(lv_names2, ov_ind, ov_cind)
+            )
+            ov_x <- tmp_x$x
+            ov_x_endo <- tmp_x$x_endo
+            ov_x_level <- tmp_x$x_level
           } else {
             ov_x <- eqs_x[!eqs_x %in% c(lv_names2, ov_ind, ov_cind, ov_y)]
+            ov_x_endo <- character(0L)
+            ov_x_level <- ov_x
           }
           # new in 0.6-12: if we have interaction terms in ov.x, check
           # if some terms are in eqs.y; if so, remove the interaction term
@@ -454,12 +459,18 @@ lav_pt_vnames <- function(partable, type = NULL, ...,
               partable$op == "|") &
             !partable$lhs %in% lv_names2]
 
-          ov_tmp <- c(ov_ind, ov_cind, ov_y, ov_x)
+          ov_tmp <- c(ov_ind, ov_cind, ov_y, ov_x_endo, ov_x)
           ov_extra <- unique(c(ov_cov, ov_int)) # must be in this order!
           # so that
           # lav_partable_independence
           # retains the same order
           ov_names <- c(ov_tmp, ov_extra[!ov_extra %in% ov_tmp])
+        }
+
+        # store ov.x.level?
+        if ("ov.x.level" == type) {
+          return_value$ov.x.level[[b]] <- ov_x_level
+          next
         }
 
         # store ov?
@@ -976,19 +987,22 @@ lav_pt_vnames <- function(partable, type = NULL, ...,
         # 2. dependent ov's
         ov_y <- eqs_y[!eqs_y %in% c(lv_names2, ov_ind, ov_cind)]
         # 3. independent ov's
+        #    (multilevel: a variable that is endogenous at another level is
+        #     treated as endogenous at this level too, see lav_pt_vnames_x_2l)
         tmp_nlevels <- lav_pt_nlevels(partable)
-        if (tmp_nlevels > 1L && (b - 1L) %% tmp_nlevels > 0L) {
-          # NEW in 0.6-8: if an 'x' was an 'y' in a previous level,
-          #               treat it as 'y'
-          # (only the levels of the same group: the blocks are nested
-          #  within the groups)
-          tmp_blocks <- b - ((b - 1L) %% tmp_nlevels) +
-            seq_len(tmp_nlevels) - 1L
-          tmp_eqs_y <- unique(partable$lhs[partable$op == "~" &
-            partable$block %in% tmp_blocks])
-          ov_x <- eqs_x[!eqs_x %in% c(lv_names2, ov_ind, ov_cind, tmp_eqs_y)]
+        if (tmp_nlevels > 1L) {
+          tmp_x <- lav_pt_vnames_x_2l(
+            partable = partable, block = b, nlevels = tmp_nlevels,
+            eqs_x = eqs_x, ov_y = ov_y,
+            other = c(lv_names2, ov_ind, ov_cind)
+          )
+          ov_x <- tmp_x$x
+          ov_x_endo <- tmp_x$x_endo
+          ov_x_level <- tmp_x$x_level
         } else {
           ov_x <- eqs_x[!eqs_x %in% c(lv_names2, ov_ind, ov_cind, ov_y)]
+          ov_x_endo <- character(0L)
+          ov_x_level <- ov_x
         }
         # new in 0.6-12: if we have interaction terms in ov.x, check
         # if some terms are in eqs.y; if so, remove the interaction term
@@ -1027,12 +1041,17 @@ lav_pt_vnames <- function(partable, type = NULL, ...,
             partable$op == "|") &
           !partable$lhs %in% lv_names2]
 
-        ov_tmp <- c(ov_ind, ov_cind, ov_y, ov_x)
+        ov_tmp <- c(ov_ind, ov_cind, ov_y, ov_x_endo, ov_x)
         ov_extra <- unique(c(ov_cov, ov_int)) # must be in this order!
         # so that
         # lav_partable_independence
         # retains the same order
         ov_names <- c(ov_tmp, ov_extra[!ov_extra %in% ov_tmp])
+
+        # store ov.x.level?
+        if (any("ov.x.level" == type)) {
+          return_value$ov.x.level[[b]] <- ov_x_level
+        }
 
         # store ov?
         if (any("ov" == type)) {
@@ -1461,5 +1480,61 @@ lav_pt_vnames_condx_2l <- function(partable, block = 1L, nlevels = 2L) {
   list(
     y = unique(c(y_names, split_x)),
     x = x_names[!x_names %in% split_x]
+  )
+}
+
+# multilevel: the observed covariates ('x') of a single block
+#
+# an observed variable that is endogenous at one level (a dependent variable
+# in a regression, or an indicator of a latent variable or composite) and a
+# covariate at another level of the same group is endogenous at both levels:
+# its (co)variances and means can not be fixed at one of the levels (#681, #685)
+#
+# only the regressions of the user are used to decide if a variable is
+# endogenous at another level: if conditional.x = TRUE, lavaan adds the
+# regressions of the 'split' covariates on the other covariates of a level
+# (user = 0), and the modification indices add candidate parameters (user = 10)
+#
+# returns:
+# - x: the covariates of this block
+# - x_endo: the variables that are only a covariate at this level, but
+#      endogenous at another level
+# - x_level: the covariates of this block; the variables in x_endo are included,
+#      except if they are the dependent variable of a regression at a previous
+#      level; used for the baseline model, where the covariances among these
+#      variables are free
+lav_pt_vnames_x_2l <- function(partable, block = 1L, nlevels = 2L,
+                               eqs_x = character(0L), ov_y = character(0L),
+                               other = character(0L)) {
+  user_flag <- rep(TRUE, length(partable$lhs))
+  if (!is.null(partable$user)) {
+    user_flag <- !partable$user %in% c(0L, 10L)
+  }
+  first_block <- block - ((block - 1L) %% nlevels)
+  group_flag <- partable$block %in% (first_block + seq_len(nlevels) - 1L)
+  block_flag <- partable$block == block
+
+  # endogenous at any level of this group
+  reg_flag <- group_flag & partable$op == "~"
+  ind_flag <- group_flag & partable$op %in% c("=~", "<~") & user_flag
+  y_reg <- unique(partable$lhs[reg_flag & user_flag])
+  y_ind <- unique(partable$rhs[ind_flag])
+
+  x_all <- eqs_x[!eqs_x %in% other]
+  if (block > first_block) {
+    # (as before: all the regressions)
+    x_prev <- x_all[!x_all %in% partable$lhs[reg_flag]]
+    x_level <- x_all[!x_all %in% y_reg]
+  } else {
+    x_prev <- x_all[!x_all %in% ov_y]
+    x_level <- x_all[!x_all %in% partable$lhs[reg_flag & user_flag &
+                                                block_flag]]
+  }
+  endo_flag <- x_prev %in% c(y_reg, y_ind)
+
+  list(
+    x = x_prev[!endo_flag],
+    x_endo = x_prev[endo_flag],
+    x_level = x_level
   )
 }
