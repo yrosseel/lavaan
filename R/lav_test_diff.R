@@ -10,6 +10,17 @@
 # constraints/bounds -- where the @eq.constraints/@ceq.simple.only packing
 # flags are both FALSE), so K / t(K) round-trips are consistent everywhere.
 
+# - 0.7-4: a_method = "delta" (the default) now evaluates everything (the
+#          jacobians of both models, the weight matrix, and the information
+#          matrix) at a single point: the estimates of m0. For m1, we need the
+#          parameter values that result in the model-implied statistics of m0
+#          (see lav_test_diff_m10()). The test statistic does not depend on
+#          the parameterization of m1, or on the units of the variables.
+#          a_method = "delta.mixed" is the old approach (also used by Mplus):
+#          the jacobian of m1 (and the weight and information matrix) is
+#          evaluated at the estimates of m1, the jacobian of m0 at the
+#          estimates of m0.
+
 lav_test_diff_satorra2000 <- function(m1, m0, h1 = TRUE, a_method = "delta",
                                       m_a = NULL,
                                       satterthwaite = FALSE,
@@ -62,7 +73,20 @@ lav_test_diff_satorra2000 <- function(m1, m0, h1 = TRUE, a_method = "delta",
       "can not compute Gamma matrix; perhaps missing = \"ml\"?"))
   }
 
-  if (h1) {
+  # single point: the estimates of m0
+  m10 <- NULL
+  if (h1 && a_method == "delta" && is.null(m_a)) {
+    m10 <- lav_test_diff_m10(m1, m0, test = FALSE)
+    if (!isTRUE(attr(m10@Options, "solution"))) {
+      # no such point (we already gave a warning): use the old approach
+      m10 <- NULL
+      a_method <- "delta.mixed"
+    }
+  }
+
+  if (!is.null(m10)) {
+    wls_v <- lavTech(m10, "WLS.V")
+  } else if (h1) {
     wls_v <- lavTech(m1, "WLS.V")
     m_pi <- lav_model_delta(m1@Model)
     p <- lavTech(m1, "information")
@@ -75,9 +99,12 @@ lav_test_diff_satorra2000 <- function(m1, m0, h1 = TRUE, a_method = "delta",
     # NOTE: order of parameters may change between h1 and H0, so be
     # careful!
     if (is.null(m_a)) {
-      m_a <- lav_test_diff_a(m1, m0, method = a_method, reference = "H1")
+      m_a <- lav_test_diff_a(m1, m0,
+        method = if (a_method == "exact") "exact" else "delta",
+        reference = "H1"
+      )
       # take into account equality constraints m1
-      if (a_method == "delta") {
+      if (a_method == "delta.mixed") {
         eq_basis_m1 <- lav_con_eq_basis(m1@Model)
         if (!is.null(eq_basis_m1)) {
           m_a <- m_a %*% t(eq_basis_m1)
@@ -115,31 +142,52 @@ lav_test_diff_satorra2000 <- function(m1, m0, h1 = TRUE, a_method = "delta",
   # compute tr UG per group
   ngroups <- m1@SampleStats@ngroups
 
-  # safety check: m_a %*% p_inv %*% t(m_a) should NOT contain all-zero
-  # rows/columns
-  # FIXME: is this really needed? As we use ginv later on
-  apa <- m_a %*% p_inv %*% t(m_a)
-  c_sums <- colSums(apa)
-  r_sums <- rowSums(apa)
-  empty_idx <- which(abs(c_sums) < .Machine$double.eps^0.5 &
-    abs(r_sums) < .Machine$double.eps^0.5)
-  if (length(empty_idx) > 0) {
-    m_a <- m_a[-empty_idx, , drop = FALSE]
-  }
-  if (nrow(m_a) == 0L) {
-    # oops... abort!
-    return(list(
-      t_delta = (t0 - t1), scaling.factor = as.numeric(NA),
-      df_delta = m, a = as.numeric(NA), b = as.numeric(NA)
-    ))
+  # group weights
+  fg <- lav_model_info_group_w(
+    lavsamplestats = m1@SampleStats, lavdata = m1@Data, lavmodel = m1@Model
+  )
+  # two-level ML: the weight matrix is per cluster, but Gamma is N times the
+  # asymptotic covariance matrix of the sample statistics
+  if (m1@Data@nlevels > 1L &&
+    !m1@Model@estimator %in% c("WLS", "DWLS", "ULS")) {
+    for (g in seq_len(ngroups)) {
+      nclusters <- m1@Data@Lp[[g]]$nclusters[[2]]
+      m_gamma[[g]] <- m_gamma[[g]] * nclusters / m1@SampleStats@nobs[[g]]
+    }
   }
 
-  # paapaap
-  paapaap <- p_inv %*% t(m_a) %*% MASS::ginv(m_a %*%
-                               p_inv %*% t(m_a)) %*% m_a %*% p_inv
+  if (!is.null(m10)) {
+    # U = V Pi1 P1^{-1} Pi1' V - V Pi0 P0^{-1} Pi0' V: with
+    # Pi = (Pi1, Pi0), the matrix paapaap is block-diagonal
+    proj <- lav_test_diff_projection(m10 = m10, m0 = m0, wls_v = wls_v, fg = fg)
+    m_pi <- proj$m_pi
+    paapaap <- proj$paapaap
+  } else {
+    # safety check: m_a %*% p_inv %*% t(m_a) should NOT contain all-zero
+    # rows/columns
+    # FIXME: is this really needed? As we use ginv later on
+    apa <- m_a %*% p_inv %*% t(m_a)
+    c_sums <- colSums(apa)
+    r_sums <- rowSums(apa)
+    empty_idx <- which(abs(c_sums) < .Machine$double.eps^0.5 &
+      abs(r_sums) < .Machine$double.eps^0.5)
+    if (length(empty_idx) > 0) {
+      m_a <- m_a[-empty_idx, , drop = FALSE]
+    }
+    if (nrow(m_a) == 0L) {
+      # oops... abort!
+      return(list(
+        t_delta = (t0 - t1), scaling.factor = as.numeric(NA),
+        df_delta = m, a = as.numeric(NA), b = as.numeric(NA)
+      ))
+    }
+
+    # paapaap
+    paapaap <- p_inv %*% t(m_a) %*% MASS::ginv(m_a %*%
+                                 p_inv %*% t(m_a)) %*% m_a %*% p_inv
+  } # delta.mixed or exact
 
   # compute scaling factor
-  fg <- lav_samp_group_w(m1@SampleStats)
 
   # both traces live in the npar x npar space: with M = paapaap
   # (symmetric) and K_g = Pi_g' V_g Gamma_g V_g Pi_g, we have
@@ -205,6 +253,46 @@ lav_test_diff_satorra2000 <- function(m1, m0, h1 = TRUE, a_method = "delta",
     t_delta = t_delta, scaling.factor = cd, df_delta = df_delta,
     trace.ugamma = trace_ugamma, trace.ugamma2 = trace_ugamma2,
     a = a, b = b
+  )
+}
+
+# the ingredients of U = V Pi1 P1^{-1} Pi1' V - V Pi0 P0^{-1} Pi0' V, where all
+# matrices are evaluated at the estimates of m0 (m10 = m1, at this point), and
+# where P1 and P0 are the information matrices Pi' V Pi
+#
+# this is the same matrix as (Satorra, 2000)
+#   V Pi1 (P^{-1} A' (A P^{-1} A')^{-1} A P^{-1}) Pi1' V
+# but we do not need A
+lav_test_diff_projection <- function(m10, m0, wls_v, fg) {
+  get_pi <- function(object) {
+    out <- lav_model_delta(object@Model)
+    eq_basis <- lav_con_eq_basis(object@Model)
+    if (!is.null(eq_basis)) {
+      out <- lapply(out, function(x) x %*% eq_basis)
+    }
+    out
+  }
+  get_p_inv <- function(m_pi) {
+    p <- matrix(0, ncol(m_pi[[1]]), ncol(m_pi[[1]]))
+    for (g in seq_along(m_pi)) {
+      p <- p + fg[g] * crossprod(m_pi[[g]], wls_v[[g]] %*% m_pi[[g]])
+    }
+    # invert in the 'correlation' metric (badly scaled data)
+    d <- diag(p)
+    d <- ifelse(d > 0, 1 / sqrt(d), 0)
+    d * t(d * MASS::ginv(d * t(d * p)))
+  }
+
+  pi1 <- get_pi(m10)
+  pi0 <- get_pi(m0)
+  stat_idx <- lav_test_diff_stat_idx(m1 = m10, m0 = m0)
+  pi0 <- lapply(seq_along(pi0), function(g) {
+    pi0[[g]][stat_idx[[g]], , drop = FALSE]
+  })
+
+  list(
+    m_pi = lapply(seq_along(pi1), function(g) cbind(pi1[[g]], pi0[[g]])),
+    paapaap = lav_mat_bdiag(get_p_inv(pi1), -1 * get_p_inv(pi0))
   )
 }
 
@@ -419,7 +507,7 @@ lav_test_diff_m10 <- function(m1, m0, test = FALSE) {
   m10_start <- lav_test_diff_m10_start(
     m1 = m1, m0 = m0, pt_m0_extended = pt_m0_extended
   )
-  if (is.null(m10_start)) {
+  if (is.null(m10_start$partable)) {
     options_1$start <- pt_m0_extended # new in 0.6!
   } else {
     options_1$start <- m10_start$partable
@@ -438,9 +526,9 @@ lav_test_diff_m10 <- function(m1, m0, test = FALSE) {
     slot_cache = m1@Cache,
     verbose = FALSE
   )
-  # used by lav_test_diff_sb2010()
-  attr(m10@Options, "reparameterized") <-
-    !is.null(m10_start) && m10_start$reparameterized
+  # used by lav_test_diff_sb2010() and lav_test_diff_satorra2000()
+  attr(m10@Options, "reparameterized") <- m10_start$reparameterized
+  attr(m10@Options, "solution") <- m10_start$solution
 
   m10
 }
@@ -516,9 +604,10 @@ lav_test_diff_x_by_name <- function(m1, pt_m0, swap_cov = FALSE) {
 # find the parameter values of m1 that result in the model-implied statistics
 # of m0; because m0 is nested within m1, there should be an exact solution
 #
-# returns NULL if the parameters can simply be matched by name (or if there is
-# no solution); otherwise, a list with
-# - partable: a parameter table with the values in the est column
+# returns a list with
+# - partable: a parameter table with the values in the est column; NULL if the
+#   parameters can simply be matched by name, or if there is no solution
+# - solution: FALSE if there is no solution
 # - reparameterized: FALSE if only the order of the variables in (some of) the
 #   covariances is different (f1 ~~ f2 versus f2 ~~ f1)
 lav_test_diff_m10_start <- function(m1, m0, pt_m0_extended, tol = 1e-05) {
@@ -526,7 +615,7 @@ lav_test_diff_m10_start <- function(m1, m0, pt_m0_extended, tol = 1e-05) {
   if (is.null(stat_idx)) {
     lav_msg_warn(gettext("the sample statistics of the two models could not be
       matched; the scaled difference test may not be correct."))
-    return(NULL)
+    return(list(partable = NULL, reparameterized = FALSE, solution = FALSE))
   }
   lavmodel <- m1@Model
   stat0 <- lav_model_wls_est(m0@Model)
@@ -574,7 +663,7 @@ lav_test_diff_m10_start <- function(m1, m0, pt_m0_extended, tol = 1e-05) {
   # 1. same names, same parameterization?
   x_name <- lav_test_diff_x_by_name(m1, pt_m0_extended)
   if (!anyNA(x_name) && max(abs(get_resid(x_name))) < tol) {
-    return(NULL)
+    return(list(partable = NULL, reparameterized = FALSE, solution = TRUE))
   }
 
   # 2. (damped) Gauss-Newton, starting from the matched values, or from the
@@ -595,7 +684,7 @@ lav_test_diff_m10_start <- function(m1, m0, pt_m0_extended, tol = 1e-05) {
       restricted model that result in the model-implied statistics of the
       restricted model; perhaps the models are not nested; the scaled
       difference test may not be correct."))
-    return(NULL)
+    return(list(partable = NULL, reparameterized = FALSE, solution = FALSE))
   }
 
   out <- m1@ParTable
@@ -603,7 +692,8 @@ lav_test_diff_m10_start <- function(m1, m0, pt_m0_extended, tol = 1e-05) {
     type = "user"
   )
   out$start <- out$ustart <- out$se <- NULL
-  list(partable = out, reparameterized = reparameterized)
+  list(partable = out, reparameterized = reparameterized,
+       solution = TRUE)
 }
 
 # the scale of each statistic (based on the variances in 'stat', in the order

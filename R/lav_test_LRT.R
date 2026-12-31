@@ -45,6 +45,12 @@ lavTestLRT <- function(object, ..., method = "default", test = "default",   # no
     method <- "default"
   }
 
+  a_method <- tolower(gsub("_", ".", a_method[1], fixed = TRUE))
+  if (!a_method %in% c("delta", "delta.mixed", "exact")) {
+    lav_msg_stop(gettextf("a_method must be %s.",
+      lav_msg_view(c("delta", "delta.mixed", "exact"), "or")))
+  }
+
   # NOTE: if we add additional arguments, it is not the same generic
   # anova() function anymore, and match.call will be screwed up
 

@@ -33,12 +33,22 @@ anova(object, ...)
   model(s). See details. FMG nested tests can be requested using names such as
   \code{"pall"}, \code{"all"}, \code{"peba4"}, or \code{"pols3"}; the
   convenience value \code{"fmg"} resolves to the recommended nested default.}
-\item{a_method}{Character string. The possible options are \code{"exact"}
-  and \code{"delta"}. This is only used when method = \code{"satorra.2000"}.
-  It determines how the Jacobian of the constraint function (the matrix A)
-  will be computed. Note that if \code{a_method = "exact"}, the models must
-  be nested in the parameter sense, while if \code{a_method = "delta"}, they
-  only need to be nested in the covariance matrix sense.}
+\item{a_method}{Character string. The possible options are
+  \code{"delta"} (the default), \code{"delta.mixed"} and \code{"exact"}. This
+  is only used when method = \code{"satorra.2000"}. If
+  \code{a_method = "delta"}, the Jacobians of both models, the weight matrix
+  and the (expected) information matrix are all evaluated at the estimates of
+  the restricted model. The test statistic does not depend on the
+  parameterization of the less restricted model, or on the units of the
+  variables. If \code{a_method = "delta.mixed"}, the Jacobian of each model is
+  evaluated at its own estimates, and the other matrices at the estimates of
+  the less restricted model. This was the default (called \code{"delta"})
+  before version 0.7-4, and can be used to reproduce older results, or to
+  compare the results with Mplus. If \code{a_method = "exact"}, the Jacobian of
+  the constraint function (the matrix A) is computed directly. Note that if
+  \code{a_method = "exact"}, the models must be nested in the parameter sense,
+  while for the other two options, they only need to be nested in the
+  covariance matrix sense.}
 \item{scaled_shifted}{Logical. Only used when method = \code{"satorra.2000"}.
   If \code{TRUE}, we use a scaled and shifted test statistic. If \code{FALSE},
   the statistic depends on the test that was used to fit the models: when the

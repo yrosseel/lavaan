@@ -2453,6 +2453,16 @@ lav_inspect_empty_idx <- function(object,
 }
 
 
+# labels for WLS.obs, WLS.est and WLS.V: if multilevel, there is only a single
+# element for each group (the levels are stacked)
+lav_inspect_wls_labels <- function(object, n) {
+  if (length(object@Data@block.label) == n) {
+    object@Data@block.label
+  } else {
+    unlist(object@Data@group.label)
+  }
+}
+
 lav_inspect_wls_est <- function(object,
     add_labels = FALSE, add_class = FALSE, drop_list_single_group = FALSE) {
 
@@ -2480,7 +2490,7 @@ lav_inspect_wls_est <- function(object,
   if (nblocks == 1L && drop_list_single_group) {
     return_value <- return_value[[1]]
   } else if (nblocks > 1L) {
-    names(return_value) <- object@Data@block.label
+    names(return_value) <- lav_inspect_wls_labels(object, nblocks)
   }
 
   return_value
@@ -2538,7 +2548,7 @@ lav_inspect_wls_obs <- function(object,
   if (nblocks == 1L && drop_list_single_group) {
     return_value <- return_value[[1]]
   } else if (nblocks > 1L) {
-    names(return_value) <- object@Data@block.label
+    names(return_value) <- lav_inspect_wls_labels(object, nblocks)
   }
 
   return_value
@@ -2592,7 +2602,7 @@ lav_inspect_wls_v <- function(object,
   if (nblocks == 1L && drop_list_single_group) {
     return_value <- return_value[[1]]
   } else if (nblocks > 1L) {
-    names(return_value) <- object@Data@block.label
+    names(return_value) <- lav_inspect_wls_labels(object, nblocks)
   }
 
   return_value
