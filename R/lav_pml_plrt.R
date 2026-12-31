@@ -114,7 +114,14 @@ lav_pml_plrt <- function(lavobject = NULL, lavmodel = NULL, lavdata = NULL,
   # hessian, and variability matrix that refer to all SEM parameters
   # except thresholds.
   pt_1 <- lavpartable
-  index_par <- pt_1$free[pt_1$free > 0L & pt_1$op != "|"]
+  par_free <- pt_1$free
+  if (lavmodel@ceq.simple.only) {
+    # simple equality constraints (ceq.simple): the free numbers are shared,
+    # but vcov, the information and Delta have one row/column per
+    # unconstrained parameter
+    par_free[par_free > 0L] <- seq_len(lavmodel@nx.unco)
+  }
+  index_par <- par_free[par_free > 0L & pt_1$op != "|"]
 
   # Thirdly, specify the sample size.
   # nsize <- lavdata@nobs[[g]]

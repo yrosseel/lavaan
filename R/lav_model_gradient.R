@@ -903,6 +903,14 @@ lav_model_grad <- function(lavmodel = NULL,
         dx <- dx + group_dx
       }
     } # g
+
+    # simple equality constraints (ceq.simple): Delta has nx.unco columns;
+    # pack the gradient (as in the other branches), otherwise it is too long
+    # and breaks the optimizer
+    if (lavmodel@ceq.simple.only && ceq_simple &&
+        length(dx) == nrow(lavmodel@ceq.simple.K)) {
+      dx <- drop(crossprod(lavmodel@ceq.simple.K, dx))
+    }
   } else {
     lav_msg_stop(gettext(
       "no analytical gradient available for estimator"), estimator)

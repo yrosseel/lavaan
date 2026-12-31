@@ -402,6 +402,12 @@ lav_model_test <- function(lavobject = NULL,
     if (any(lavpartable$free[th_idx] == 0L)) {
       thresholds_structured <- TRUE
     }
+    # simple equality constraints (ceq.simple): shared free numbers
+    if (any(lavpartable$free[th_idx] %in% lavpartable$free[-th_idx][
+          lavpartable$free[-th_idx] > 0L]) ||
+        anyDuplicated(lavpartable$free[th_idx]) > 0L) {
+      thresholds_structured <- TRUE
+    }
 
     eq_idx <- which(lavpartable$op == "==")
     if (length(eq_idx) > 0L) {
