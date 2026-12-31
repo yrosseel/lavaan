@@ -451,8 +451,8 @@ sam(model = NULL, data = NULL, aux = NULL, cmd = "sem", se = "default",
     Observed exogenous covariates may enter the structural part of the
     model. With continuous data, they are simply treated as (pseudo) latent
     variables (the default \code{conditional_x = FALSE}), but
-    \code{conditional_x = TRUE} is supported as well (single-group,
-    single-level models): the structural part is then fitted to the latent
+    \code{conditional_x = TRUE} is supported as well (single-level
+    models): the structural part is then fitted to the latent
     intercepts, the latent-on-covariate slopes, and the residual latent
     (co)variances, all conditional on the covariates.
 
@@ -516,8 +516,7 @@ sam(model = NULL, data = NULL, aux = NULL, cmd = "sem", se = "default",
     \code{conditional_x = FALSE} (with a warning).
 
     Not (yet) available in combination with \code{conditional_x = TRUE}:
-    multiple groups (for the local standard errors and the corrected test
-    statistic), latent interactions, and the Yuan-Chan
+    latent interactions, and the Yuan-Chan
     scaled global test statistic of \code{sam_method = "global"} (the
     standard, unscaled test is reported instead, with a warning).
 }

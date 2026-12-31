@@ -582,20 +582,17 @@ lav_sam_step2 <- function(step1 = NULL, fit = NULL,
       lv_struc_only = step1$lv_split$struc_only
     )
 
-    # remove 'exogenous' factor variances (if any) from reg.idx: the
-    # latent variables that are not endogenous in the structural model
+    # std.lv = TRUE: remove the 'exogenous' factor variances (if any) from
+    # reg.idx: the latent variables that are not endogenous in the structural model
     # (including the ones that appear in no regression at all)
     lv_names_x <- lv_names[!lv_names %in% unlist(lavpta$vnames$eqs.y)]
-    if ((lavoptions_pa$fixed.x || lavoptions_pa$std.lv) &&
-        length(lv_names_x) > 0L) {
+    if (lavoptions_pa$std.lv && length(lv_names_x) > 0L) {
       var_idx <- which(pt_1$lhs %in% lv_names_x &
         pt_1$op == "~~" &
         pt_1$lhs == pt_1$rhs)
-      # std.lv = TRUE: only the variances that are fixed (they are free in
-      # the second and later groups if the factor loadings are equal)
-      if (!lavoptions_pa$fixed.x) {
-        var_idx <- var_idx[pt_1$free[var_idx] == 0L]
-      }
+      # only the variances that are fixed (they are free in the second and
+      # later groups if the factor loadings are equal)
+      var_idx <- var_idx[pt_1$free[var_idx] == 0L]
       rm_idx <- which(reg_idx %in% var_idx)
       if (length(rm_idx) > 0L) {
         # they still belong to the structural part (for the output)

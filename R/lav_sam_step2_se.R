@@ -744,7 +744,7 @@ lav_sam_step2_se <- function(fit = NULL, joint = NULL,
   # (also twostep.robust under conditional.x -- see tsrobust_condx_flag above)
   } else if (lavoptions$se %in% c("naive", "local", "local.nt") ||
              tsrobust_condx_flag) {
-    if (isTRUE(step1$caseB) && lavoptions$se %in% c("local", "local.nt")) {
+    if (isTRUE(step1$caseB) && lavoptions$se != "naive") {
       # across-group constraints in the measurement model: build the
       # cross-group sandwich (the per-group FIT.PA vcov is incomplete)
       vcov_1 <- lav_sam_step2_se_local_caseB(fit_pa = fit_pa, step1 = step1)

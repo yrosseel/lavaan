@@ -1665,11 +1665,6 @@ lav_sam_step1_local_jac <- function(step1 = NULL, fit = NULL, p_only = FALSE,
       lav_msg_stop(gettext(
         "local SEs: not available for multigroup multilevel models (yet)!"))
     }
-    if (lavmodel@conditional.x) {
-      lav_msg_stop(gettext(
-        "local SEs: not available with multiple groups in combination with
-         conditional_x = TRUE (yet)!"))
-    }
     if (length(unlist(lavpta$vnames$lv.interaction)) > 0L) {
       lav_msg_stop(gettext(
         "local SEs: not available for latent interactions with multiple
@@ -2455,8 +2450,19 @@ lav_sam_step1_local_jac_mg <- function(step1 = NULL, fit = NULL,
   # map each measurement block's statistics into the right joint columns
   if (lavmodel@categorical) {
     joint_labels <- lapply(seq_len(ngroups), function(g)
-      lav_sam_wls_obs_labels(ov_names = lavdata@ov.names[[g]],
-                             th_idx = fit@SampleStats@th.idx[[g]]))
+      lav_sam_wls_obs_labels(
+        ov_names = if (lavmodel@conditional.x) {
+          lavpta$vnames$ov.nox[[g]]
+        } else {
+          lavdata@ov.names[[g]]
+        },
+        th_idx = fit@SampleStats@th.idx[[g]],
+        ov_names_x = if (lavmodel@conditional.x) {
+          lavdata@ov.names.x[[g]]
+        } else {
+          NULL
+        }
+      ))
   }
 
   # JACa: jacobian of theta.mm = f(vech(S_all))
@@ -2599,9 +2605,24 @@ lav_sam_step1_local_jac_mg <- function(step1 = NULL, fit = NULL,
       # map the columns (block statistics of group g) into the joint
       # statistics vector of group g
       if (lavmodel@categorical) {
-        mm_col_idx <- stat_offset[g] +
-          lav_sam_mg_cat_col_idx(fit_mm_block, g, joint_labels[[g]],
-                                 ncol(mm_jac_full))
+        mm_col_idx <- lav_sam_mg_cat_col_idx(fit_mm_block, g,
+                                             joint_labels[[g]],
+                                             ncol(mm_jac_full))
+        # sign flips (continuous conditional.x block: block intercept vs the
+        # joint NEGATIVE intercept |t1 entry)
+        mm_sign <- attr(mm_col_idx, "sign")
+        if (!is.null(mm_sign)) {
+          mm_jac <- t(t(mm_jac) * mm_sign)
+        }
+        mm_col_idx <- stat_offset[g] + as.integer(mm_col_idx)
+      } else if (lavmodel@conditional.x) {
+        # the (unconditional) block statistics are exact functions of the
+        # joint conditional statistics: chain through T
+        # (see lav_sam_condx_t_g())
+        mm_jac <- mm_jac %*% lav_sam_condx_t_g(fit, g,
+          ov_block = fit_mm_block@Data@ov.names[[g]],
+          meanstructure = fit_mm_block@Model@meanstructure)
+        mm_col_idx <- stat_offset[g] + seq_len(stat_n[g])
       } else {
         mm_ov_idx <- match(fit_mm_block@Data@ov.names[[g]],
                            lavdata@ov.names[[g]])
@@ -2675,7 +2696,16 @@ lav_sam_step1_local_jac_mg <- function(step1 = NULL, fit = NULL,
     p <- ncol(step1$VETA[[g]])
     # NOTE: %/% binds tighter than *, so parenthesize the vech length
     # (p*(p+1)/2); without the parens p*(p+1L)%/%2L is wrong for even p
-    (if (meanstructure) p else 0L) + (p * (p + 1L)) %/% 2L
+    # conditional.x: (q+1) entries (intercept + slopes) per variable
+    # (see lav_sam_veta_vec())
+    n_mean <- if (lavmodel@conditional.x) {
+      p * (length(lavdata@ov.names.x[[g]]) + 1L)
+    } else if (meanstructure) {
+      p
+    } else {
+      0L
+    }
+    n_mean + (p * (p + 1L)) %/% 2L
   }, integer(1L))
   veta_offset <- c(0L, cumsum(veta_n))
   veta_tot <- sum(veta_n)
@@ -2687,6 +2717,13 @@ lav_sam_step1_local_jac_mg <- function(step1 = NULL, fit = NULL,
     for (g in seq_len(ngroups)) {
       jacb_list[[g]] <- lav_sam_jacb_cat_g(g, step1, fit, joint_labels[[g]],
                                            meanstructure)
+    }
+  } else if (lavmodel@conditional.x) {
+    for (g in seq_len(ngroups)) {
+      jacb_list[[g]] <- lav_sam_jacb_lambda1_g(
+        lav_sam_jacb_cont_condx_g(step1$M[[g]],
+          nexo = length(lavdata@ov.names.x[[g]])), step1, g)
+      jacb_list[[g]] <- lav_sam_jacb_std_condx_g(jacb_list[[g]], step1, g)
     }
   } else {
     for (g in seq_len(ngroups)) {

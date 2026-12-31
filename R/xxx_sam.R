@@ -907,6 +907,16 @@ sam <- function(model = NULL,
             step1$Gamma.eta.rows[[g]][, perm, drop = FALSE]
         }
       }
+      # across-group constraints (Case B): idem for the full (cross-group)
+      # covariance matrix of the stacked statistics
+      if (!is.null(step1$Gamma.eta.full)) {
+        n_stat <- length(perm)
+        perm_full <- unlist(lapply(seq_along(step1$Gamma.eta), function(g) {
+          (g - 1L) * n_stat + perm
+        }))
+        step1$Gamma.eta.full <-
+          step1$Gamma.eta.full[perm_full, perm_full, drop = FALSE]
+      }
       TRUE
     }, error = function(e) FALSE)
     if (!isTRUE(perm_ok)) {
