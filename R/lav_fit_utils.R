@@ -27,6 +27,10 @@
 # YR Dec 2026: return NA if the model is not a (pure) correlation structure
 #              with free and unrestricted thresholds; see
 #              lav_fit_catml_check() (github issue 662)
+# VS Dec 2026: optional cache= argument (an environment created by
+#              lav_fit()): the robust CFI/TLI, RMSEA and GFI each call
+#              lav_fit_catml_dwls(), which is now computed only once per
+#              call of fitMeasures() (as for lav_fit_fiml_corrected())
 
 # check if the 'catML' approach is valid for this model: the robust
 # quantities are based on the fit of the model to the polychoric
@@ -43,7 +47,11 @@
 #              or residual variances of the ordered indicators are free
 #              parameters (the model can not be represented (yet) by
 #              lav_object_catml())
-lav_fit_catml_check <- function(lavobject) {
+#
+# cache: an (optional) environment, created by the caller (lav_fit()), to
+# store the result, so that the check is done only once per call of
+# fitMeasures()
+lav_fit_catml_check <- function(lavobject, cache = NULL) {
   # only for the settings that are handled by lav_fit_catml_dwls()
   if (!lavobject@Model@categorical ||
     lavobject@Data@nlevels > 1L ||
@@ -51,6 +59,12 @@ lav_fit_catml_check <- function(lavobject) {
     length(unlist(lavobject@pta$vnames$ov.num)) > 0L) {
     return("")
   }
+
+  # already done? (only once per call of fitMeasures())
+  if (is.environment(cache) && !is.null(cache[["catml_check"]])) {
+    return(cache[["catml_check"]])
+  }
+  reason <- ""
 
   # 1. are the thresholds saturated? If they are, then for every
   #    threshold there is a direction in the (constrained) parameter space
@@ -76,24 +90,27 @@ lav_fit_catml_check <- function(lavobject) {
   }, silent = TRUE)
   if (!inherits(th_res, "try-error") && length(th_res) > 0L &&
     all(is.finite(th_res)) && any(abs(th_res) > 1e-06)) {
-    return("th")
+    reason <- "th"
+  } else {
+    # 2. free scaling factors/residual variances
+    pt <- lavobject@ParTable
+    ov_ord <- unique(unlist(lavobject@pta$vnames$ov.ord))
+    scale_idx <- which(pt$free > 0L & pt$lhs %in% ov_ord &
+      (pt$op == "~*~" | (pt$op == "~~" & pt$lhs == pt$rhs)))
+    if (length(scale_idx) > 0L) {
+      reason <- "scale"
+    }
   }
 
-  # 2. free scaling factors/residual variances
-  pt <- lavobject@ParTable
-  ov_ord <- unique(unlist(lavobject@pta$vnames$ov.ord))
-  scale_idx <- which(pt$free > 0L & pt$lhs %in% ov_ord &
-    (pt$op == "~*~" | (pt$op == "~~" & pt$lhs == pt$rhs)))
-  if (length(scale_idx) > 0L) {
-    return("scale")
+  if (is.environment(cache)) {
+    assign("catml_check", reason, envir = cache)
   }
-
-  ""
+  reason
 }
 
 # warn (once) if the robust fit measures can not be computed
-lav_fit_catml_warn <- function(lavobject) {
-  reason <- lav_fit_catml_check(lavobject)
+lav_fit_catml_warn <- function(lavobject, cache = NULL) {
+  reason <- lav_fit_catml_check(lavobject, cache = cache)
   if (reason == "th") {
     lav_msg_warn(gettext(
       "The robust fit measures (eg cfi.robust, rmsea.robust) are not
@@ -110,7 +127,12 @@ lav_fit_catml_warn <- function(lavobject) {
   invisible(reason)
 }
 
-lav_fit_catml_dwls <- function(lavobject, nonpd = "na") {
+# cache: an (optional) environment, created by the caller (lav_fit()), to
+# store the result: the robust CFI/TLI, RMSEA and GFI need the same
+# quantities, and they are expensive (lav_object_catml() creates a new
+# lavaan object); the cache is only valid for a single call of
+# fitMeasures() (same lavobject)
+lav_fit_catml_dwls <- function(lavobject, nonpd = "na", cache = NULL) {
   # empty list
   empty_list <- list(
     XX3 = as.numeric(NA), df3 = as.numeric(NA),
@@ -118,6 +140,18 @@ lav_fit_catml_dwls <- function(lavobject, nonpd = "na") {
     XX3.null = as.numeric(NA), df3.null = as.numeric(NA),
     c.hat3.null = as.numeric(NA)
   )
+
+  # computed only once per call of fitMeasures(); the result is stored when
+  # we leave this function, also if it is the empty list (the robust
+  # quantities are not available), or if an error occurred
+  if (is.environment(cache)) {
+    cache_key <- paste0("catml_", nonpd)
+    if (!is.null(cache[[cache_key]])) {
+      return(cache[[cache_key]])
+    }
+    out <- empty_list
+    on.exit(assign(cache_key, out, envir = cache), add = TRUE)
+  }
 
   # limitations
   if (!lavobject@Model@categorical ||
@@ -131,7 +165,7 @@ lav_fit_catml_dwls <- function(lavobject, nonpd = "na") {
   }
 
   # is the model a (pure) correlation structure, with saturated thresholds?
-  if (nzchar(lav_fit_catml_check(lavobject))) {
+  if (nzchar(lav_fit_catml_check(lavobject, cache = cache))) {
     return(empty_list)
   }
 
@@ -253,10 +287,11 @@ lav_fit_catml_dwls <- function(lavobject, nonpd = "na") {
   }
 
   # return values
-  list(
+  out <- list(
     XX3 = xx3, df3 = df3, c.hat3 = c_hat3, XX3.scaled = xx3_scaled,
     XX3.null = xx3_null, df3.null = df3_null, c.hat3.null = c_hat3_null
   )
+  out
 }
 
 

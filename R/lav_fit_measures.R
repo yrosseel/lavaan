@@ -822,11 +822,17 @@ lav_fit <- function(object, fit_measures = "all",
     return(list())
   }
 
+  # the robust CFI/TLI, RMSEA and GFI share the same (expensive)
+  # ingredients, both for missing = "ml" (lav_fit_fiml_corrected()) and for
+  # categorical data (lav_fit_catml_dwls()); they are computed once, and
+  # stored here; the cache is only valid for this call of lav_fit()
+  fit_cache <- new.env(parent = emptyenv())
+
   # categorical data: warn (once) if the robust fit measures are not
   # available for this model (eg restricted thresholds)
   if (categorical_flag && fm_args$robust &&
       any(grepl("\\.robust$", fit_measures))) {
-    lav_fit_catml_warn(object)
+    lav_fit_catml_warn(object, cache = fit_cache)
   }
 
   # main container
@@ -847,10 +853,6 @@ lav_fit <- function(object, fit_measures = "all",
       indices["pvalue.scaled"] <- test[[scaled_idx]]$pvalue
     }
   }
-
-  # missing = "ml": the robust CFI/TLI, RMSEA and GFI share the same
-  # (expensive) ingredients; they are computed once, and stored here
-  fiml_cache <- new.env(parent = emptyenv())
 
   # BASELINE FAMILY
   if (any(fit_cfi %in% fit_measures)) {
@@ -877,7 +879,7 @@ lav_fit <- function(object, fit_measures = "all",
         scaled_test = scaled_test,
         robust = fm_args$robust,
         cat_nonpd = fm_args$cat_nonpd,
-        fiml_cache = fiml_cache
+        fit_cache = fit_cache
       )
     )
   }
@@ -940,7 +942,7 @@ lav_fit <- function(object, fit_measures = "all",
         cat_nonpd = fm_args$cat_nonpd,
         n_override = rmsea_n,
         h1_model = h1_model,
-        fiml_cache = fiml_cache
+        fit_cache = fit_cache
       )
     )
   }
@@ -983,7 +985,7 @@ lav_fit <- function(object, fit_measures = "all",
         robust = fm_args$robust,
         cat_nonpd = fm_args$cat_nonpd,
         h1_model = h1_model,
-        fiml_cache = fiml_cache
+        fit_cache = fit_cache
       )
     )
     # return the value under the old (requested) name
