@@ -211,8 +211,10 @@ lav_pt_indep_or_unrestricted <- function(lavobject = NULL,
     sample_mean_x <- sample_mean_x_1[[g]]
 
     # force local sample.cov to be pd -- just for starting values anyway
+    # (but see below for the fixed.x covariates)
+    sample_cov_raw <- sample_cov
     if (!is.null(sample_cov) && !anyNA(sample_cov)) {
-      sample_cov <- lav_mat_sym_force_pd(sample_cov)
+      sample_cov <- lav_mat_sym_force_pd(sample_cov, scale_free = TRUE)
     }
 
     for (l in 1:nlevels) {
@@ -309,11 +311,26 @@ lav_pt_indep_or_unrestricted <- function(lavobject = NULL,
         # force local sample.cov to be strictly pd (and exaggerate)
         # just for starting values anyway, but at least the first
         # evaluation will be feasible
+        sample_cov_raw <- sample_cov
         sample_cov <- lav_mat_sym_force_pd(sample_cov,
-          tol = 1e-03
+          tol = 1e-03, scale_free = TRUE
         )
       }
 
+      # fixed.x covariates: the (co)variances are not starting values, but the
+      # fixed values of the parameters: always use the sample values (#680)
+      if (fixed_x && !conditional_x && !is.null(sample_cov)) {
+        x_idx <- match(ov_names_x, ov_names)
+        x_idx <- x_idx[!is.na(x_idx)]
+        sample_cov[x_idx, x_idx] <- sample_cov_raw[x_idx, x_idx]
+        # unrestricted model: the mixture of both matrices may not be pd (if
+        # the covariates are nearly collinear); if the sample matrix is pd,
+        # there was no need to change it
+        if (!independent && length(x_idx) > 0L && !anyNA(sample_cov_raw) &&
+            !inherits(try(chol(sample_cov_raw), silent = TRUE), "try-error")) {
+          sample_cov <- sample_cov_raw
+        }
+      }
 
       # a) VARIANCES (all ov's, if !conditional.x, also exo's)
       nvar <- length(ov_names)

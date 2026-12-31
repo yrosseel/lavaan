@@ -151,7 +151,8 @@ lav_fit_srmr_twolevel <- function(lavobject = NULL) {
 
     # force pd for between
     #    S.between <- lav_mat_sym_force_pd(S.between)
-    sigma_between <- lav_mat_sym_force_pd(sigma_between)
+    # (in the correlation metric: the result should not depend on the units)
+    sigma_between <- lav_mat_sym_force_pd(sigma_between, scale_free = TRUE)
 
     # Bollen approach: simply using cov2cor ('residual correlations')
     s_within_cor <- cov2cor(s_within)
