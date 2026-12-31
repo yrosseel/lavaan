@@ -84,6 +84,13 @@ lav_pml_dploglik_dimplied <- function(
     th_idx[th_idx == 0] <- num_idx
   }
 
+  # numeric variables only, and conditional.x = TRUE: the rows of Delta are
+  # in another order (see below); use the order of the mixed case first
+  numeric_exo_flag <- all(ov_types == "numeric") && nexo > 0L
+  if (numeric_exo_flag) {
+    th_idx <- seq_len(nvar)
+  }
+
   # print(Sigma.hat); print(TH); print(th.idx); print(num.idx); print(str(X))
 
   # shortcut for ordinal-only/no-exo case
@@ -172,16 +179,30 @@ lav_pml_dploglik_dimplied <- function(
         }
       }
       if (ov_types[i] == "numeric" && ov_types[j] == "numeric") {
-        if (nexo > 1L) {
-          lav_msg_stop(gettext(
-            "mixed + exo in PML not implemented;
-            try optim_gradient = \"numerical\""))
+        y_ij <- x[, c(i, j), drop = FALSE]
+        if (nexo > 0L) {
+          # remove the part that is explained by the covariates
+          y_ij <- y_ij - tcrossprod(exo, pi0[c(i, j), , drop = FALSE])
         }
-
         sc <- lav_mvn_sc_mu_sigma(
-          y = x[, c(i, j)],
+          y = y_ij,
           mu = mu_hat[c(i, j)], sigma_1 = sigma_hat[c(i, j), c(i, j)]
         )
+        if (!is.null(wt)) {
+          sc <- wt * sc
+        }
+        # an incomplete pair does not contribute
+        sc[is.na(sc)] <- 0
+        if (nexo > 0L) {
+          # slopes
+          if (scores) {
+            scores_1[, sl_idx_i] <- scores_1[, sl_idx_i] + sc[, 1] * exo
+            scores_1[, sl_idx_j] <- scores_1[, sl_idx_j] + sc[, 2] * exo
+          } else {
+            grad[pstar_idx, sl_idx_i] <- colSums(sc[, 1] * exo, na.rm = TRUE)
+            grad[pstar_idx, sl_idx_j] <- colSums(sc[, 2] * exo, na.rm = TRUE)
+          }
+        }
 
         if (scores) {
           if (all(ov_types == "numeric") && nexo == 0L) {
@@ -220,22 +241,33 @@ lav_pml_dploglik_dimplied <- function(
         } # gradient only
       } else if (ov_types[i] == "numeric" && ov_types[j] == "ordered") {
         # polyserial correlation
-        if (nexo > 1L) {
-          lav_msg_stop(gettext(
-            "mixed + exo in PML not implemented;
-            try optim_gradient = \"numerical\""))
-        }
-
         sc_cor_uni <- lav_bvmix_cor_sc(
           y1 = x[, i], y2 = x[, j],
-          exo = NULL, wt = wt,
+          exo = exo, wt = wt,
           evar_y1 = sigma_hat[i, i],
-          beta_y1 = mu_hat[i],
+          beta_y1 = c(mu_hat[i], if (nexo > 0L) pi0[i, ]),
           th_y2 = th[th_idx == j],
-          sl_y2 = NULL,
+          sl_y2 = if (nexo > 0L) pi0[j, ],
           rho = cor_hat[i, j],
           sigma_correction = TRUE
         )
+        # an incomplete pair does not contribute
+        sc_cor_uni <- lapply(sc_cor_uni, function(x) {
+          x[is.na(x)] <- 0
+          x
+        })
+        if (nexo > 0L) {
+          # slopes
+          if (scores) {
+            scores_1[, sl_idx_i] <- scores_1[, sl_idx_i] + sc_cor_uni$dx_sl_y1
+            scores_1[, sl_idx_j] <- scores_1[, sl_idx_j] + sc_cor_uni$dx_sl_y2
+          } else {
+            grad[pstar_idx, sl_idx_i] <-
+              colSums(sc_cor_uni$dx_sl_y1, na.rm = TRUE)
+            grad[pstar_idx, sl_idx_j] <-
+              colSums(sc_cor_uni$dx_sl_y2, na.rm = TRUE)
+          }
+        }
 
         if (scores) {
           # MU
@@ -266,21 +298,33 @@ lav_pml_dploglik_dimplied <- function(
         } # grad only
       } else if (ov_types[j] == "numeric" && ov_types[i] == "ordered") {
         # polyserial correlation
-        if (nexo > 1L) {
-          lav_msg_stop(gettext(
-            "mixed + exo in PML not implemented;
-            try optim_gradient = \"numerical\""))
-        }
-
         sc_cor_uni <- lav_bvmix_cor_sc(
           y1 = x[, j], y2 = x[, i],
-          exo = NULL, wt = wt,
+          exo = exo, wt = wt,
           evar_y1 = sigma_hat[j, j],
-          beta_y1 = mu_hat[j],
+          beta_y1 = c(mu_hat[j], if (nexo > 0L) pi0[j, ]),
           th_y2 = th[th_idx == i],
+          sl_y2 = if (nexo > 0L) pi0[i, ],
           rho = cor_hat[i, j],
           sigma_correction = TRUE
         )
+        # an incomplete pair does not contribute
+        sc_cor_uni <- lapply(sc_cor_uni, function(x) {
+          x[is.na(x)] <- 0
+          x
+        })
+        if (nexo > 0L) {
+          # slopes
+          if (scores) {
+            scores_1[, sl_idx_j] <- scores_1[, sl_idx_j] + sc_cor_uni$dx_sl_y1
+            scores_1[, sl_idx_i] <- scores_1[, sl_idx_i] + sc_cor_uni$dx_sl_y2
+          } else {
+            grad[pstar_idx, sl_idx_j] <-
+              colSums(sc_cor_uni$dx_sl_y1, na.rm = TRUE)
+            grad[pstar_idx, sl_idx_i] <-
+              colSums(sc_cor_uni$dx_sl_y2, na.rm = TRUE)
+          }
+        }
 
         if (scores) {
           # MU
@@ -338,6 +382,9 @@ lav_pml_dploglik_dimplied <- function(
               sl_y2 = pi0[j, ],
               missing_ind = missing
             )
+          if (!is.null(wt)) {
+            sc_cor_uni <- lapply(sc_cor_uni, function(x) wt * x)
+          }
         }
 
         if (scores) {
@@ -431,6 +478,9 @@ lav_pml_dploglik_dimplied <- function(
         scores_1[, seq_len(n_th)] <-
           scores_1[, seq_len(n_th), drop = FALSE] + uni_scores
       } else {
+        if (!is.null(wt)) {
+          uni_scores <- wt * uni_scores
+        }
         uni_gradient <- colSums(uni_scores)
       }
     } else {
@@ -450,8 +500,31 @@ lav_pml_dploglik_dimplied <- function(
         scores_1[, seq_len(n_th + n_sl)] <-
           scores_1[, seq_len(n_th + n_sl), drop = FALSE] + uni_scores
       } else {
+        if (!is.null(wt)) {
+          uni_scores <- wt * uni_scores
+        }
         uni_gradient <- colSums(uni_scores)
       }
+    }
+  }
+
+  # numeric variables only, and conditional.x = TRUE: the order of the rows
+  # of Delta is: the intercept and the slopes for each variable, followed by
+  # the (half-vectorized) residual covariance matrix; the sign of the
+  # intercepts is not reversed
+  if (numeric_exo_flag) {
+    beta_idx <- as.vector(t(matrix(seq_len(n_th + n_sl), nrow = nvar)))
+    cov_idx <- matrix(0L, nvar, nvar)
+    cov_idx[lav_mat_vech_idx(nvar, diagonal = FALSE)] <-
+      n_th + n_sl + n_var + seq_len(pstar)
+    diag(cov_idx) <- n_th + n_sl + match(seq_len(nvar), num_idx)
+    new_idx <- c(beta_idx, lav_mat_vech(cov_idx))
+    if (scores) {
+      scores_1[, seq_len(n_th)] <- -1 * scores_1[, seq_len(n_th)]
+      scores_1 <- scores_1[, new_idx, drop = FALSE]
+    } else {
+      grad[, seq_len(n_th)] <- -1 * grad[, seq_len(n_th)]
+      grad <- grad[, new_idx, drop = FALSE]
     }
   }
 

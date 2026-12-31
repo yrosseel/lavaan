@@ -1787,6 +1787,11 @@ setMethod(
     }
     tmp_pt <- lav_object_extended(newfit, add = add)@ParTable
     tmp_pt$user <- NULL # get rid of "10" category used in lavTestScore()
+    # the model is fitted again: no need to keep the order of the variables
+    # of the original model
+    if (is.list(attr(tmp_pt, "ovda"))) {
+      attr(tmp_pt, "ovda") <- NULL
+    }
     ## group == 0L in new rows
     tmp_pt$group[tmp_pt$group == 0L] <- tmp_pt$block[tmp_pt$group == 0L]
     # tmp_pt$plabel == "" in new rows.  Consequences?

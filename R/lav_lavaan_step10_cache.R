@@ -240,10 +240,16 @@ lav_step10_cache <- function(slot_cache = NULL,
           # order as unifreq; i.e. w_ia, i = 1,...,p, (p variables),
           # a = 1,...,Ci, (Ci response categories for variable i),
           # a running faster than i
+          # (including the sampling weights, if any)
+          uniweights_wt <- uniweights_casewise
+          if (!is.null(sampling_weights) &&
+              lavoptions$missing == "available.cases") {
+            uniweights_wt <- lavdata@weights[[g]] * uniweights_casewise
+          }
           tmp_uniweights <- apply(
             lavdata@X[[g]], 2,
             function(x) {
-              tapply(uniweights_casewise, as.factor(x), sum,
+              tapply(uniweights_wt, as.factor(x), sum,
                 na.rm = TRUE
               )
             }

@@ -167,10 +167,10 @@ lav_pt_merge <- function(pt1 = NULL, pt2 = NULL,        # nolint start
   # nicely merge, using 'id' column (if it comes first)
   if (is.null(pt1$id) && !is.null(pt2$id)) {
     nid <- max(pt2$id)
-    pt1$id <- (nid + 1L):(nid + nrow(pt1))
+    pt1$id <- nid + seq_len(nrow(pt1))
   } else if (is.null(pt2$id) && !is.null(pt1$id)) {
     nid <- max(pt1$id)
-    pt2$id <- (nid + 1L):(nid + nrow(pt2))
+    pt2$id <- nid + seq_len(nrow(pt2))
   }
 
   new_1 <- base::merge(pt1, pt2, all = TRUE, sort = FALSE)

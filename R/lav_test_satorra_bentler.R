@@ -187,7 +187,8 @@ lav_test_sb <- function(lavobject = NULL,
         lavoptions = lavoptions,
         lavsamplestats = lavsamplestats,
         lavh1 = lavh1,
-        lavimplied = NULL
+        lavimplied = NULL,
+        lavmodel = lavmodel
       )
     }
   }
@@ -303,7 +304,7 @@ lav_test_sb <- function(lavobject = NULL,
 
     # scaling factor
     scaling_factor <- trace_ugamma / df_scaled
-    if (scaling_factor < 0) scaling_factor <- as.numeric(NA)
+    if (isTRUE(scaling_factor < 0)) scaling_factor <- as.numeric(NA)
 
     # scaled test statistic per group
     stat_group <- test_1$standard$stat.group / scaling_factor
@@ -339,7 +340,7 @@ lav_test_sb <- function(lavobject = NULL,
 
     # scaling factor
     scaling_factor <- trace_ugamma / df_scaled
-    if (scaling_factor < 0) scaling_factor <- as.numeric(NA)
+    if (isTRUE(scaling_factor < 0)) scaling_factor <- as.numeric(NA)
 
     # scaled test statistic per group
     stat_group <- test_1$standard$stat.group / scaling_factor

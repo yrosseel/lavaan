@@ -288,9 +288,9 @@ lav_fit_fiml_corrected <- function(lavobject, baseline_model,
   )
 
   # limitations
-  if (lavobject@Options$conditional.x ||
-    lavobject@Data@nlevels > 1L ||
-    is.null(lavobject@h1$implied$cov[[1]])) {
+  if (lavobject@Data@nlevels > 1L ||
+    (is.null(lavobject@h1$implied$cov[[1]]) &&
+      is.null(lavobject@h1$implied$res.cov[[1]]))) {
     return(empty_list)
   }
 
@@ -315,9 +315,11 @@ lav_fit_fiml_corrected <- function(lavobject, baseline_model,
     h1 <- NULL
     if (!is.null(h1_model)) {
       stopifnot(inherits(h1_model, "lavaan"))
-      if (h1_model@Options$conditional.x ||
+      if (h1_model@Options$conditional.x !=
+        lavobject@Options$conditional.x ||
         h1_model@Data@nlevels > 1L ||
-        is.null(h1_model@h1$implied$cov[[1]])) {
+        (is.null(h1_model@h1$implied$cov[[1]]) &&
+          is.null(h1_model@h1$implied$res.cov[[1]]))) {
         return(empty_list)
       }
       h1 <- lav_fit_fiml_k(h1_model, version = version)
@@ -404,6 +406,24 @@ lav_fit_fiml_corrected <- function(lavobject, baseline_model,
   )
 }
 
+# conditional.x = TRUE: the joint (saturated) moments of (y, x) for group g
+lav_fit_fiml_joint_moments <- function(fit, g = 1L) {
+  h1 <- fit@h1$implied
+  slopes <- h1$res.slopes[[g]]
+  cov_x <- fit@SampleStats@cov.x[[g]]
+  mean_x <- fit@SampleStats@mean.x[[g]]
+  cov_yx <- slopes %*% cov_x
+  cov_1 <- rbind(
+    cbind(h1$res.cov[[g]] + tcrossprod(cov_yx, slopes), cov_yx),
+    cbind(t(cov_yx), cov_x)
+  )
+  mean_1 <- c(as.numeric(h1$res.int[[g]]) + drop(slopes %*% mean_x), mean_x)
+  ov_names <- c(fit@Data@ov.names[[g]], fit@Data@ov.names.x[[g]])
+  dimnames(cov_1) <- list(ov_names, ov_names)
+  names(mean_1) <- ov_names
+  list(cov = cov_1, mean = mean_1)
+}
+
 # FIML-C ingredients for a single fitted model: the complete-data ML test
 # statistic (xx3) and df (df3) of the model refitted to the EM (saturated)
 # sample statistics, and the correction trace k (Zhang & Savalei, 2022;
@@ -420,12 +440,23 @@ lav_fit_fiml_k <- function(fit, version = "V3", shared = NULL) {
     mean_tilde <- shared$mean_tilde
     sample_nobs <- shared$sample_nobs
   } else {
-    if (is.null(fit@h1$implied$cov[[1]])) {
+    if (is.null(fit@h1$implied$cov[[1]]) &&
+        is.null(fit@h1$implied$res.cov[[1]])) {
       return(NULL)
     }
-    h1 <- lavTech(fit, "h1", add.labels = TRUE)
-    cov_tilde <- lapply(h1, "[[", "cov")
-    mean_tilde <- lapply(h1, "[[", "mean")
+    if (fit@Model@conditional.x) {
+      # the joint moments of (y, x), based on the saturated conditional
+      # moments of y given x, and the moments of x
+      joint <- lapply(seq_len(fit@Data@ngroups), function(g) {
+        lav_fit_fiml_joint_moments(fit, g = g)
+      })
+      cov_tilde <- lapply(joint, "[[", "cov")
+      mean_tilde <- lapply(joint, "[[", "mean")
+    } else {
+      h1 <- lavTech(fit, "h1", add.labels = TRUE)
+      cov_tilde <- lapply(h1, "[[", "cov")
+      mean_tilde <- lapply(h1, "[[", "mean")
+    }
     sample_nobs <- unlist(fit@SampleStats@nobs)
   }
 
@@ -443,6 +474,8 @@ lav_fit_fiml_k <- function(fit, version = "V3", shared = NULL) {
     sample_mean = mean_tilde,
     sample_nobs = sample_nobs,
     sample.cov.rescale = FALSE,
+    conditional.x = fit@Model@conditional.x,
+    fixed.x = fit@Model@fixed.x,
     information = "observed",
     optim.method = "none",
     se = "none",

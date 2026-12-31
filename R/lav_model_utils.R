@@ -197,6 +197,12 @@ lav_model_set_parameters <- function(lavmodel = NULL, x = NULL) {
           }
         }
       }
+
+      # two-level + categorical: see lav_model_x2glist()
+      if (lavmodel@multilevel && lavmodel@categorical &&
+          lavmodel@parameterization == "theta") {
+        tmp <- lav_m07_set_delta(lavmodel = lavmodel, glist = tmp)
+      }
     } else {
       cat("FIXME: deal with theta elements in the categorical case (RAM)")
     }
@@ -307,6 +313,13 @@ lav_model_x2glist <- function(lavmodel = NULL, x = NULL,
             )
         }
       } # blocks
+
+      # two-level + categorical: the scaling factors of the within level are
+      # also used for the between level
+      if (lavmodel@multilevel && lavmodel@categorical &&
+          lavmodel@parameterization == "theta") {
+        glist <- lav_m07_set_delta(lavmodel = lavmodel, glist = glist)
+      }
     } else {
       cat("FIXME: deal with theta elements in the categorical case (RAM)")
     }

@@ -85,7 +85,9 @@ lav_data_simulate <- function(model = NULL,
       # forwards these straight to cmd_pop (sem/cfa/lavaan), which expect the
       # dotted lavOptions names (not the snake_case local variable names)
       "int.ov.free" = int_ov_free, "int.lv.free" = int_lv_free,
-      "marker.int.zero" = marker_int_zero, "conditional.x" = conditional_x,
+      # the covariates are always generated together with the other variables:
+      # conditional.x = TRUE or FALSE describe the same population
+      "marker.int.zero" = marker_int_zero, "conditional.x" = FALSE,
       composites = composites, "fixed.x" = fixed_x, orthogonal = orthogonal,
       "std.lv" = std_lv, "auto.fix.first" = auto_fix_first,
       "auto.fix.single" = auto_fix_single, "auto.var" = auto_var,
@@ -207,6 +209,14 @@ lav_data_simulate_ml <- function(model = NULL,
   # decomposition and the thresholds cut it correctly. For continuous data,
   # delta is the identity and this has no effect.
   lavimplied  <- lav_model_implied(fit_con@Model, delta = FALSE)
+  if (fit_con@Model@categorical && fit_con@Model@meanstructure) {
+    # the model syntax contains thresholds: lav_model_mu() sets the means of
+    # the ordered variables to zero, but we need the means of the latent
+    # responses
+    lavmodel_con <- fit_con@Model
+    lavmodel_con@categorical <- FALSE
+    lavimplied$mean <- lav_model_mu(lavmodel_con)
+  }
   lavdata     <- fit_pop@Data
   lavmodel    <- fit_pop@Model
   lavpartable <- fit_pop@ParTable
@@ -243,13 +253,8 @@ lav_data_simulate_ml <- function(model = NULL,
 
   # generate data per BLOCK
   for (b in seq_len(nblocks)) {
-    if (lavoptions$conditional.x) {
-      lav_msg_stop(gettext("conditional_x = TRUE is not supported (yet) by the
-                            multilevel data simulation"))
-    } else {
-      COV <- lavimplied$cov[[b]]
-      MU  <- lavimplied$mean[[b]]
-    }
+    COV <- lavimplied$cov[[b]]
+    MU  <- lavimplied$mean[[b]]
 
     # if empirical = TRUE, rescale by N/(N-1), so that estimator = ML returns
     # exact results
@@ -353,12 +358,22 @@ lav_data_simulate_ml <- function(model = NULL,
       th__val <- as.numeric(lav_model_th(lavmodel = fit_pop@Model,
                                         delta = FALSE)[[bb]])
       if (length(lavmodel@num.idx[[bb]]) > 0L) {
-        num_idx <- which(lavmodel@th_idx[[bb]] == 0)
+        num_idx <- which(lavmodel@th.idx[[bb]] == 0)
         th__val <- th__val[-num_idx]
       }
       th_names <- fit_pop@pta$vnames$th[[bb]]
       th__names <- sapply(strsplit(th_names, split = "|", fixed = TRUE),
                          "[[", 1L)
+
+      # multilevel: the thresholds are parameters of the between level (they
+      # are fixed to zero in the within level)
+      if (nlevels > 1L) {
+        th_b_names <- fit_pop@pta$vnames$th[[bb + 1L]]
+        th_b_val <- lav_m07_th_raw(lavmodel)[[bb + 1L]]
+        th_b_val <- th_b_val[lavmodel@th.idx[[bb + 1L]] > 0L]
+        th_b_idx <- match(th_names, th_b_names)
+        th__val[!is.na(th_b_idx)] <- th_b_val[th_b_idx[!is.na(th_b_idx)]]
+      }
 
       # use thresholds to cut
       for (o in ov_ord) {
@@ -567,7 +582,8 @@ lav_data_simulate_sl <- function( # user-specified model    # nolint start
       int_lv_free = int_lv_free,
       marker_int_zero = marker_int_zero,
       composites = composites,
-      conditional_x = conditional_x,
+      # always the joint model (see below)
+      conditional_x = FALSE,
       fixed_x = fixed_x,
       orthogonal = orthogonal,
       std_lv = std_lv,
@@ -758,6 +774,15 @@ lav_data_simulate_sl <- function( # user-specified model    # nolint start
   fit_args <- list(...)
   fit_args[["conditional.x"]] <- NULL
   fit_args$conditional_x <- NULL
+  # a parameter table that was created with conditional.x = TRUE (ordered
+  # variables, delta parameterization): the residual variances are such that
+  # the *conditional* variances (given the covariates) of the latent responses
+  # are 1; use them as they are (theta parameterization); otherwise, they would
+  # be computed again so that the marginal variances are 1
+  if (is.list(model) && !is.null(lav$exo) && any(lav$op == "|") &&
+      any(lav$op == "~" & lav$exo == 1L)) {
+    fit_args$parameterization <- "theta"
+  }
   fit <- do.call("lavaan", args = c(list(model = lav,
     sample_nobs = sample_nobs, "conditional.x" = FALSE), fit_args))
 

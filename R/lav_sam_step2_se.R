@@ -574,6 +574,24 @@ lav_sam_step2_se <- function(fit = NULL, joint = NULL,
     }
   }
 
+  # local SAM + mean structure: the intercepts of the indicators (given that
+  # the observed predictors are zero) are a function of the structural
+  # parameters: here, we treat them as step 2 parameters (otherwise, the
+  # standard errors depend on the location of the observed predictors)
+  n_int <- 0L
+  if (lavoptions$se %in% c("standard", "twostep", "twostep.robust",
+                           "twostep.huber.white") &&
+      !tsrobust_condx_flag && length(step2$int.free.idx) > 0L) {
+    pos <- match(step2$int.free.idx, step1$step1.free.idx)
+    if (!anyNA(pos)) {
+      n_int <- length(pos)
+      step2_free_idx <- c(step2_free_idx, step1_free_idx[pos])
+      step1_free_idx <- step1_free_idx[-pos]
+      step1_free_idx_orig <- step1_free_idx_orig[-pos]
+      sigma_11 <- sigma_11[-pos, -pos, drop = FALSE]
+    }
+  }
+
   if (lavoptions$se %in% c("standard", "twostep", "twostep.robust",
                            "twostep.huber.white")) {
     info <- lavInspect(joint, "information")
@@ -632,9 +650,18 @@ lav_sam_step2_se <- function(fit = NULL, joint = NULL,
     # parameters without a counterpart in step2_free_idx are removed (this
     # includes the 'extra' parameters, and any other column of con.jac that
     # is not a step 2 parameter of the joint model).
+    # the intercepts of the indicators (if any) are not part of FIT.PA:
+    # partial them out first, and add them again below
+    s2_idx <- seq_len(length(step2_free_idx) - n_int)
+    if (n_int > 0L) {
+      i_nn_inv <- solve(i_22[-s2_idx, -s2_idx, drop = FALSE])
+      a_n <- i_22[s2_idx, -s2_idx, drop = FALSE] %*% i_nn_inv
+      i_22 <- i_22[s2_idx, s2_idx, drop = FALSE] -
+        a_n %*% i_22[-s2_idx, s2_idx, drop = FALSE]
+    }
     fitpa_perm <- lav_sam_step2_se_perm(
       fit_pa = fit_pa, step2 = step2, pts_free = pts_free,
-      pt_free = pt_free_joint, step2_free_idx = step2_free_idx
+      pt_free = pt_free_joint, step2_free_idx = step2_free_idx[s2_idx]
     )
     if (!is.null(fitpa_perm)) {
       aug_rm_idx <- fitpa_perm$rm_idx
@@ -670,6 +697,12 @@ lav_sam_step2_se <- function(fit = NULL, joint = NULL,
         ))
         lavoptions$se <- "naive"
       }
+    } else if (n_int > 0L) {
+      tmp <- i_22_inv %*% a_n
+      i_22_inv <- rbind(
+        cbind(i_22_inv, -1 * tmp),
+        cbind(-1 * t(tmp), i_nn_inv + crossprod(a_n, tmp))
+      )
     }
   } # se needs I.22.inv
 

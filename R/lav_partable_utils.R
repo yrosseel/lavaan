@@ -499,3 +499,70 @@ lav_pt_map_id_p1_in_p2 <- function(p1, p2, stopifnotfound = TRUE,
 
   p2_id
 }
+
+# adapt a (full) parameter table to the conditional.x
+# setting (the parameter table may have been created with the other setting,
+# for example parTable(fit)):
+#
+# - conditional.x = TRUE: the regressions on the exogenous covariates have
+#   exo == 1 (they are elements of the GAMMA matrix), and the moments of the
+#   covariates are fixed
+# - conditional.x = FALSE: all regressions have exo == 0 (BETA matrix)
+lav_pt_adapt_condx <- function(partable = NULL, conditional_x = FALSE) {
+  if (is.null(partable$exo)) {
+    return(partable)
+  }
+  reg_idx <- which(partable$op == "~")
+  if (length(reg_idx) == 0L) {
+    return(partable)
+  }
+
+  # conditional.x = FALSE
+  if (!conditional_x) {
+    partable$exo[reg_idx] <- 0L
+    return(partable)
+  }
+
+  # conditional.x = TRUE
+  # (nothing to do if the parameter table was created with this setting)
+  if (any(partable$exo[reg_idx] == 1L)) {
+    return(partable)
+  }
+  if (!any(partable$op == "~1")) {
+    lav_msg_stop(gettext(
+      "The parameter table does not contain any intercepts or means (~1), but
+       a mean structure is needed if conditional_x = TRUE."))
+  }
+  block <- partable$block
+  if (is.null(block)) {
+    block <- rep(1L, length(partable$lhs))
+  }
+  ov_names_x <- lav_pt_vnames(partable, "ov.x",
+                              block = seq_len(lav_pt_nblocks(partable)))
+  if (!is.list(ov_names_x)) {
+    ov_names_x <- list(ov_names_x)
+  }
+  fix_idx <- integer(0L)
+  for (b in seq_along(ov_names_x)) {
+    x_b <- ov_names_x[[b]]
+    partable$exo[reg_idx[block[reg_idx] == b &
+                           partable$rhs[reg_idx] %in% x_b]] <- 1L
+    x_idx <- which(block == b & partable$lhs %in% x_b &
+      (partable$op == "~1" |
+         (partable$op == "~~" & partable$rhs %in% x_b)))
+    partable$exo[x_idx] <- 1L
+    fix_idx <- c(fix_idx, x_idx[partable$free[x_idx] > 0L])
+  }
+  # the moments of the covariates are not model parameters
+  if (length(fix_idx) > 0L) {
+    partable$free[fix_idx] <- 0L
+    if (!is.null(partable$ustart)) {
+      partable$ustart[fix_idx] <- as.numeric(NA)
+    }
+    free_val <- sort(unique(partable$free[partable$free > 0L]))
+    free_idx <- which(partable$free > 0L)
+    partable$free[free_idx] <- match(partable$free[free_idx], free_val)
+  }
+
+  partable
+}

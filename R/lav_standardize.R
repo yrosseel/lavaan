@@ -404,7 +404,14 @@ lav_standardize_ov_mean <- function(lavobject = NULL, lavmodel = NULL,
     if (lavmodel@conditional.x) {
       ov_names_nox <- lav_pt_vnames(lavpartable, "ov.nox", block = g)
       ov_names_x <- lav_pt_vnames(lavpartable, "ov.x", block = g)
-      mean_x <- lavsamplestats@mean.x[[g]]
+      if (lavmodel@multilevel) {
+        # the covariates of this level only
+        glist_g <- if (is.null(glist)) lavmodel@GLIST else glist
+        mm_idx <- lav_model_group_mm_indices(lavmodel@nmat)
+        mean_x <- drop(glist_g[mm_idx[[g]]]$mean.x)
+      } else {
+        mean_x <- lavsamplestats@mean.x[[g]]
+      }
       if (length(ey[[g]]) != length(ov_names_nox) ||
           length(mean_x) != length(ov_names_x)) next
       mean_g <- c(ey[[g]], mean_x)

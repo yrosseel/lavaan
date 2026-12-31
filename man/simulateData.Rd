@@ -57,9 +57,9 @@ lav_data_simulate_old(..., ordered_center = FALSE)
     the exogenous `x' covariates; the model-implied sample statistics
     only include the non-x variables. If \code{FALSE}, the exogenous `x'
     variables are modeled jointly with the other variables, and the
-    model-implied statistics reflect both sets of variables. If
-    \code{"default"}, the value is set depending on the estimator, and
-    whether or not the model involves categorical endogenous variables.}
+    model-implied statistics reflect both sets of variables. This argument
+    has no effect on the generated data: the covariates are always generated
+    together with the other variables.}
 \item{composites}{If \code{TRUE}, use the new (0.6-20) approach
     for handling composites.}
 \item{fixed_x}{If \code{TRUE}, the exogenous `x' covariates are considered
@@ -121,7 +121,9 @@ lav_data_simulate_old(..., ordered_center = FALSE)
     default), each ordered variable is centered (its sample mean is subtracted)
     before it is cut at the model-implied thresholds; this also works when the
     model-implied mean is nonzero. If \code{FALSE}, the variable is cut at the
-    thresholds directly (the behaviour of the older engine).}
+    thresholds directly (the behaviour of the older engine). Use \code{FALSE}
+    if the thresholds and the (nonzero) means of the model must be reproduced,
+    for example if the model contains covariates with nonzero means.}
 \item{return_type}{If \code{"data.frame"}, a data.frame is returned. If
     \code{"matrix"}, a numeric matrix is returned (without any variable names).
     If \code{"cov"}, a covariance matrix is returned (without any variable 

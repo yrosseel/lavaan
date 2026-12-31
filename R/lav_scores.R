@@ -38,12 +38,12 @@ lav_sc <- function(object, scaling = FALSE,
   # check if conditional.x = TRUE
   # (exceptions: PML supports exogenous covariates through the pairwise
   # likelihood machinery itself; for ML (single-level, continuous) the
-  # lav_mvreg_* score kernels are used)
+  # lav_mvreg_* score kernels are used; for ML (two-level, continuous), see
+  # lav_sc_ml_2l())
   if (object@Model@conditional.x &&
       !(object@Options$estimator == "PML" ||
         (object@Options$estimator == "ML" &&
-         !object@Model@categorical &&
-         object@Data@nlevels == 1L))) {
+         !object@Model@categorical))) {
     lav_msg_stop(gettext("scores not available (yet) if conditional_x = TRUE"))
   }
 
@@ -248,9 +248,6 @@ lav_sc_ml_2l <- function(lavdata = NULL,
     lav_msg_stop(gettext(
       "scores for two-level models are only available if estimator is ML."))
   }
-  if (lavmodel@conditional.x) {
-    lav_msg_stop(gettext("scores not available (yet) if conditional_x = TRUE"))
-  }
   if (lav_model_rs_flag(lavmodel)) {
     lav_msg_stop(gettext(
       "scores are not available (yet) for models with random slopes."))
@@ -259,6 +256,17 @@ lav_sc_ml_2l <- function(lavdata = NULL,
     lavimplied <- lav_model_implied(lavmodel)
   }
   delta <- lav_model_delta(lavmodel = lavmodel)
+
+  # conditional.x: the loglikelihood of y given x is the loglikelihood of
+  # (y, x) minus a constant (the moments of x are fixed); therefore, we use
+  # the unconditional moments, and the chain rule
+  if (lavmodel@conditional.x) {
+    jac <- lav_model_implied_cond2uncond_jac(
+      lavimplied = lavimplied, ngroups = lavdata@ngroups, lavmodel = lavmodel
+    )
+    lavimplied <- lav_model_implied_cond2uncond(lavimplied)
+    delta <- lapply(seq_along(delta), function(g) jac[[g]] %*% delta[[g]])
+  }
 
   score_group <- vector("list", lavdata@ngroups)
   for (g in seq_len(lavdata@ngroups)) {

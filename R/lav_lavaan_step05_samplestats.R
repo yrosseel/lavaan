@@ -90,7 +90,7 @@ lav_step05_samp <- function(slot_sample_stats = NULL,
       nobs = as.list(rep(0L, lavdata@ngroups)),
       cov.x = vector("list", length = lavdata@ngroups),
       mean.x = vector("list", length = lavdata@ngroups),
-      th.idx = attr(lavpartable, "th.idx"),
+      th.idx = lav_step05_nodata_th_idx(lavpartable, lavoptions),
       missing.flag = FALSE
     )
   }
@@ -100,4 +100,19 @@ lav_step05_samp <- function(slot_sample_stats = NULL,
   }
 
   lavsamplestats
+}
+
+# no data: the threshold index per block (zero for the numeric variables)
+#
+# the 'th.idx' attribute of the parameter table does not contain the exogenous
+# covariates if some elements of the exo column are nonzero, but they are part
+# of the model if conditional.x = FALSE
+lav_step05_nodata_th_idx <- function(lavpartable = NULL, lavoptions = NULL) {
+  th_idx <- attr(lavpartable, "th.idx")
+  if (isTRUE(lavoptions$conditional.x) || is.null(lavpartable$exo) ||
+      !any(lavpartable$op == "|")) {
+    return(th_idx)
+  }
+  lavpartable$exo <- integer(length(lavpartable$lhs))
+  attr(lav_pt_set_cache(lavpartable, force = TRUE), "th.idx")
 }

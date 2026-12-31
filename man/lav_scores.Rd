@@ -43,15 +43,15 @@ the scores are the casewise derivatives of the pairwise log-likelihood
 (including the weighted univariate part when
 \code{missing = "available.cases"}); \code{missing = "doubly.robust"} is not
 supported (yet). Exogenous covariates (\code{conditional_x = TRUE}) are
-supported for PML only.
+supported for ML (with complete or missing data) and PML, but not (yet) for the
+least-squares estimators.
 
 For two-level models (estimator ML, with complete or missing data), the
 loglikelihood is a sum over the clusters, and the scores are cluster-wise
 scores: the matrix has one row per cluster (in the order in which the
 cluster ids first appear in the data; for multiple groups, the groups are
 stacked). If cluster sampling weights are used, the score of each cluster is
-multiplied by its weight. Models with \code{conditional_x = TRUE} or random
-slopes are not supported (yet).
+multiplied by its weight. Models with random slopes are not supported (yet).
 }
 \author{Ed Merkle for the ML case; the \code{remove.duplicated},
 \code{ignore.constraints} and \code{remove.empty.cases} arguments were added by

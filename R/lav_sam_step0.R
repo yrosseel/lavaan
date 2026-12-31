@@ -63,6 +63,14 @@ lav_sam_step0 <- function(cmd = "sem", model = NULL, data = NULL,
     multilevel_flag <-
       length(unique(flat_model$level[flat_model$level > 0L])) > 1L
   }
+  # two-level models: always the joint model (y, x); for (normal-theory) ML, the
+  # results are the same
+  if (multilevel_flag && isTRUE(dotdotdot$conditional.x)) {
+    lav_msg_warn(gettext(
+      "conditional_x = TRUE is not available for two-level models in sam();
+       using conditional_x = FALSE instead."))
+    dotdotdot$conditional.x <- dotdotdot0$conditional.x <- FALSE
+  }
   if (se == "twostep" && !multilevel_flag && !is.null(dotdotdot$cluster)) {
     se <- "twostep.robust"
   }

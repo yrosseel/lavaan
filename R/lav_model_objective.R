@@ -106,11 +106,10 @@ lav_model_objective <- function(lavmodel = NULL,
       mu_hat <- lav_model_mu(lavmodel = lavmodel, glist = glist)
     }
     if (estimator == "DLS" && estimator_args$dls_gamma_nt == "model") {
-      sigma_hat <- lav_model_sigma(
-        lavmodel = lavmodel, glist = glist,
-        extra = FALSE
-      )
-      mu_hat <- lav_model_mu(lavmodel = lavmodel, glist = glist)
+      # (joint moments, also if conditional.x = TRUE)
+      dls_moments <- lav_dls_model_moments(lavmodel, glist = glist)
+      sigma_hat <- dls_moments$sigma
+      mu_hat <- dls_moments$mu
     }
     if (lav_debug()) print(wls_est)
   } else if (estimator %in% c("ML", "GLS", "PML", "FML", "REML", "catML") &&

@@ -383,6 +383,12 @@ lav_predict_internal <- function(lavmodel = NULL,
     mdist_1 <- lapply(mdist_cat, "[[", "d2")
   }
 
+  # two-level + categorical: not available
+  if (lavmodel@categorical && lavdata@nlevels > 1L) {
+    lav_msg_stop(gettext("lavPredict() is not available (yet) for two-level
+      models with categorical data."))
+  }
+
   # two-level + conditional.x: only the factor scores and the (within-level)
   # predicted values and residuals are available
   if (lavmodel@conditional.x && lavdata@nlevels > 1L) {

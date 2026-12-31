@@ -1284,6 +1284,21 @@ lav_options_set <- function(opt = NULL) {
       lav_options_estimator_args_names())
   }
 
+  # estimators without a conditional.x = TRUE version (note: if there are no
+  # exogenous covariates, conditional.x has already been set to FALSE): the
+  # default is FALSE, also for categorical data
+  if (opt$estimator %in% c("ntrls", "catml", "fml", "reml", "js", "jsa",
+                           "iv", "mgm", "fabin2", "fabin3", "bentler1982")) {
+    if (is.character(opt$conditional.x)) { # = "default"
+      opt$conditional.x <- FALSE
+    } else if (isTRUE(opt$conditional.x)) {
+      lav_msg_stop(gettextf(
+        "conditional_x = TRUE is not supported (yet) if estimator = %s;
+         please use conditional_x = FALSE.",
+        dQuote(toupper(opt$estimator))))
+    }
+  }
+
   # specific per estimator (group) ####
   opt <- switch(opt$estimator,
     ml = ,

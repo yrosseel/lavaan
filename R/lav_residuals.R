@@ -944,6 +944,18 @@ lav_residuals <- function(object, type = "raw", h1 = TRUE,
     }
   }
 
+  # two-level + categorical data: the standard errors of the residuals and the
+  # summary table are not available (yet): point estimates only
+  if (lavdata@nlevels > 1L && lavmodel@categorical) {
+    zstat <- se <- summary <- FALSE
+    if (acov) {
+      lav_msg_warn(gettext(
+        "the asymptotic covariance matrix of the residuals is not available
+         (yet) for two-level models with categorical data."))
+      acov <- FALSE
+    }
+  }
+
   # observed and fitted sample statistics
   obs_list <- lav_inspect_sampstat(object,
     h1 = h1,

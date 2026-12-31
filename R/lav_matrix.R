@@ -510,10 +510,14 @@ lav_mat_dup_pre_post <- function(a = matrix(0, 0, 0)) {
 
 # 'partial' correlation transform of a covariance matrix: scale only the
 # variables in 'cor_idx' to unit variance, leaving the others in their
-# original metric. If 'cor_idx' covers all variables, this is cov2cor().
+# original metric. If 'cor_idx' is NULL (or covers all variables), this is
+# cov2cor(); if 'cor_idx' is empty, nothing changes.
 lav_cov2cor_partial <- function(s = matrix(0, 0, 0), cor_idx = NULL) {
-  if (is.null(cor_idx) || length(cor_idx) == 0L) {
+  if (is.null(cor_idx)) {
     return(stats::cov2cor(s))
+  }
+  if (length(cor_idx) == 0L) {
+    return(s)
   }
   scale <- rep(1.0, nrow(s))
   scale[cor_idx] <- sqrt(diag(s)[cor_idx])

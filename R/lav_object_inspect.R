@@ -1270,9 +1270,10 @@ lav_inspect_sampstat <- function(object, h1 = TRUE,
   lavmodel <- object@Model
 
   # if nlevels, override h1 to be TRUE, and set conditional.x = FALSE
+  # (except for categorical data, where the h1 statistics are conditional)
   if (object@Data@nlevels > 1L) {
     h1 <- TRUE
-    conditional_x <- FALSE # for now (0.6-12)
+    conditional_x <- lavmodel@conditional.x && lavmodel@categorical
   } else {
     conditional_x <- lavmodel@conditional.x
   }
@@ -1426,7 +1427,12 @@ lav_inspect_sampstat <- function(object, h1 = TRUE,
           tmp_y <- matrix(sqrt(diag_orig),
             nrow(return_value[[b]]$res.slopes),
             ncol(return_value[[b]]$res.slopes))
-          tmp_x <- matrix(sqrt(diag(lavsamplestats@cov.x[[b]])),
+          cov_x <- if (object@Data@nlevels > 1L) {
+            h1_implied$cov.x[[b]]
+          } else {
+            lavsamplestats@cov.x[[b]]
+          }
+          tmp_x <- matrix(sqrt(diag(cov_x)),
             nrow(return_value[[b]]$res.slopes),
             ncol(return_value[[b]]$res.slopes), byrow = TRUE)
           return_value[[b]]$res.slopes <- return_value[[b]]$res.slopes /
@@ -1443,7 +1449,11 @@ lav_inspect_sampstat <- function(object, h1 = TRUE,
 
       # cov.x
       if (lavmodel@nexo[b] > 0L) {
-        return_value[[b]]$cov.x  <- lavsamplestats@cov.x[[b]]
+        if (object@Data@nlevels > 1L) {
+          return_value[[b]]$cov.x <- unname(h1_implied$cov.x[[b]])
+        } else {
+          return_value[[b]]$cov.x <- lavsamplestats@cov.x[[b]]
+        }
         if (std) {
           diag_orig <- diag(return_value[[b]]$cov.x)
           return_value[[b]]$cov.x <- cov2cor(return_value[[b]]$cov.x)
@@ -1460,7 +1470,11 @@ lav_inspect_sampstat <- function(object, h1 = TRUE,
 
       # mean.x
       if (lavmodel@nexo[b] > 0L) {
-        return_value[[b]]$mean.x <- as.numeric(object@SampleStats@mean.x[[b]])
+        if (object@Data@nlevels > 1L) {
+          return_value[[b]]$mean.x <- as.numeric(h1_implied$mean.x[[b]])
+        } else {
+          return_value[[b]]$mean.x <- as.numeric(lavsamplestats@mean.x[[b]])
+        }
         if (std) {
           diag_orig[diag_orig < .Machine$double.eps] <- NA
           return_value[[b]]$mean.x <- return_value[[b]]$mean.x / sqrt(diag_orig)
@@ -1507,8 +1521,15 @@ lav_inspect_data <- function(object, add_labels = FALSE,
   if (object@Model@conditional.x) {
     return_value <- vector("list", length = n_g)
     for (g in 1:n_g) {
-      return_value[[g]] <- cbind(object@Data@X[[g]],
-        object@Data@eXo[[g]])
+      # two-level data: X already contains all the variables
+      x_idx <- which(!object@Data@ov.names.x[[g]] %in%
+                     object@Data@ov.names[[g]])
+      if (object@Data@nlevels > 1L || length(x_idx) == 0L) {
+        return_value[[g]] <- object@Data@X[[g]]
+      } else {
+        return_value[[g]] <- cbind(object@Data@X[[g]],
+          object@Data@eXo[[g]])
+      }
     }
   } else {
     return_value <- object@Data@X
@@ -1516,7 +1537,8 @@ lav_inspect_data <- function(object, add_labels = FALSE,
 
   if (add_labels) {
     for (g in 1:n_g) {
-      if (object@Model@conditional.x) {
+      if (object@Model@conditional.x &&
+          ncol(return_value[[g]]) > length(object@Data@ov.names[[g]])) {
         colnames(return_value[[g]]) <- c(object@Data@ov.names[[g]],
           object@Data@ov.names.x[[g]])
       } else {
@@ -1813,8 +1835,9 @@ lav_inspect_implied <- function(object,
   lavimplied <- object@implied
   lavmodel   <- object@Model
 
-  # if nlevels, always set conditional.x = FALSE
-  if (object@Data@nlevels > 1L) {
+  # if nlevels, always set conditional.x = FALSE (except for categorical data,
+  # see lav_inspect_sampstat())
+  if (object@Data@nlevels > 1L && !lavmodel@categorical) {
     lavimplied <- lav_model_implied_cond2uncond(lavimplied)
     conditional_x <- FALSE # for now (0.6-12)
   } else {
@@ -1984,7 +2007,7 @@ lav_inspect_cov_lv <- function(object, correlation_metric = FALSE,
   # cor + labels + class
   for (b in seq_len(nblocks)) {
 
-    if (correlation_metric && nrow(return_value[[b]]) > 1L) {
+    if (correlation_metric && nrow(return_value[[b]]) > 0L) {
       # note: cov2cor fails if matrix is empty!
       return_value[[b]] <- cov2cor(return_value[[b]])
     }
@@ -2052,7 +2075,7 @@ lav_inspect_cov_all <- function(object, correlation_metric = FALSE,
   # cor + labels + class
   for (b in seq_len(nblocks)) {
 
-    if (correlation_metric && nrow(return_value[[b]]) > 1L) {
+    if (correlation_metric && nrow(return_value[[b]]) > 0L) {
       # note: cov2cor fails if matrix is empty!
       return_value[[b]] <- cov2cor(return_value[[b]])
     }
@@ -2092,7 +2115,7 @@ lav_inspect_cov_ov <- function(object, correlation_metric = FALSE,
   # cor + labels + class
   for (b in seq_len(nblocks)) {
 
-    if (correlation_metric && nrow(return_value[[b]]) > 1L) {
+    if (correlation_metric && nrow(return_value[[b]]) > 0L) {
       # note: cov2cor fails if matrix is empty!
       return_value[[b]] <- cov2cor(return_value[[b]])
     }
@@ -2475,8 +2498,15 @@ lav_inspect_wls_obs <- function(object,
     if (length(object@h1) == 0L) {
       lav_msg_stop(gettext("h1 slot is not available; refit with h1 = TRUE"))
     }
+    h1_implied <- object@h1$implied
+    if (object@Model@conditional.x && is.null(h1_implied$res.cov[[1]])) {
+      # the two-level h1 estimates are always unconditional
+      h1_implied <- lav_model_implied_uncond2cond(
+        lavimplied = h1_implied, nexo = object@Model@nexo
+      )
+    }
     return_value <- lav_model_wls_est(lavmodel = object@Model,
-      lavimplied = object@h1$implied)
+      lavimplied = h1_implied)
   } else if (object@Options$missing %in% c("ml", "ml.x") &&
              length(object@h1) > 0L) {
     # FIML: the WLS.obs slot holds the available-case statistics, but the
@@ -3466,11 +3496,11 @@ lav_inspect_delta_rownames <- function(
     if (conditional_x && lavmodel@nexo[g] > 0L) {
       names_pi <- apply(expand.grid(ov_names, ov_names_x), 1L,
         paste, collapse = "~")
-      # continuous single-level: the statistics are in
+      # continuous: the statistics are in
       # vecr(cbind(res.int, res.slopes)) order (all coefficients of y1,
       # then all coefficients of y2, ...), so the intercept labels are
       # interleaved with the slope labels
-      if (!categorical && !lavmodel@multilevel) {
+      if (!categorical) {
         if (lavmodel@meanstructure) {
           names_pi <- unlist(lapply(ov_names, function(v) {
             c(paste0(v, "~1"), paste(v, ov_names_x, sep = "~"))
@@ -3489,11 +3519,31 @@ lav_inspect_delta_rownames <- function(
       names_th <- lavpta$vnames$th[[g]]
       # interweave numeric intercepts, if any
       if (length(num_idx[[g]]) > 0L) {
-        tmp <- character(length(th_idx[[g]]))
-        tmp[th_idx[[g]] > 0] <- names_th
-        tmp[th_idx[[g]] == 0] <- paste(ov_names[num_idx[[g]]],
+        tmp_th <- character(length(th_idx[[g]]))
+        tmp_th[th_idx[[g]] > 0] <- names_th
+        tmp_th[th_idx[[g]] == 0] <- paste(ov_names[num_idx[[g]]],
           "~1", sep = "")
-        names_th <- tmp
+        names_th <- tmp_th
+      }
+    }
+
+    # two-level + categorical: see lav_m07_wls_est() for the order
+    if (categorical && lavmodel@multilevel) {
+      block_w <- ((g - 1L) %/% 2L) * 2L + 1L
+      if (g == block_w) {
+        # the thresholds (stored in the within part, but they are parameters
+        # of the between level), and the means of the within-only variables
+        ov_type <- if (conditional_x) "ov.nox" else "ov"
+        ov_names_b <- lavpta$vnames[[ov_type]][[g + 1L]]
+        ov_names_w <- ov_names[!ov_names %in% ov_names_b]
+        if (length(ov_names_w) > 0L) {
+          names_mu <- paste(ov_names_w, "~1", sep = "")
+        }
+      } else {
+        names_th <- character(0L)
+        names_mu <- paste(ov_names, "~1", sep = "")
+        names_cov <- lav_mat_vechru(tmp, diagonal = TRUE)
+        names_cor <- names_var <- character(0L)
       }
     }
 
@@ -3683,6 +3733,10 @@ lav_inspect_icc <- function(object, add_labels = FALSE,
 
   # implied statistics
   implied <- object@h1$implied
+  if (object@Model@conditional.x && !is.null(implied$res.cov[[1]])) {
+    # categorical data: the h1 statistics are conditional on the covariates
+    implied <- lav_model_implied_cond2uncond(implied)
+  }
 
   for (g in 1:n_g) {
     sigma_w <- implied$cov[[(g - 1) * lavdata@nlevels + 1]]
@@ -3824,7 +3878,16 @@ lav_inspect_loglik_casewise <- function(object, log_1 = TRUE,
 
   for (g in 1:n_g) {
 
-    if (lavsamplestats@missing.flag) {
+    if (lavsamplestats@missing.flag && lavoptions$conditional.x) {
+      # remove the part that is explained by the covariates
+      return_value[[g]] <-
+        lav_mvn_mi_llik_casewise(
+          y = lavdata@X[[g]] -
+            tcrossprod(lavdata@eXo[[g]], lavimplied$res.slopes[[g]]),
+          wt = lavdata@weights[[g]],
+          mu = lavimplied$res.int[[g]],
+          sigma_1 = lavimplied$res.cov[[g]])
+    } else if (lavsamplestats@missing.flag) {
       return_value[[g]] <-
         lav_mvn_mi_llik_casewise(y = lavdata@X[[g]],
           wt = lavdata@weights[[g]],
@@ -3833,9 +3896,6 @@ lav_inspect_loglik_casewise <- function(object, log_1 = TRUE,
           x_idx  = lavsamplestats@x.idx[[g]])
     } else { # single-level, complete data
       if (lavoptions$conditional.x) {
-        if (!is.null(lavdata@weights[[g]])) {
-          lav_msg_stop(gettext("no support (yet) if weights are used."))
-        }
         return_value[[g]] <- lav_mvreg_loglik_data(
           y          = lavdata@X[[g]],
           exo        = lavdata@eXo[[g]],
@@ -3843,6 +3903,9 @@ lav_inspect_loglik_casewise <- function(object, log_1 = TRUE,
           res_slopes = lavimplied$res.slopes[[g]],
           res_cov    = lavimplied$res.cov[[g]],
           casewise   = TRUE)
+        if (!is.null(lavdata@weights[[g]])) {
+          return_value[[g]] <- lavdata@weights[[g]] * return_value[[g]]
+        }
 
       } else {
 

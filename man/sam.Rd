@@ -492,9 +492,18 @@ sam(model = NULL, data = NULL, aux = NULL, cmd = "sem", se = "default",
     interaction moments (with a warning), although they still contribute to
     the first-order moments.
 
+    If the model contains a mean structure, and a latent variable is regressed
+    on an observed variable, the intercepts (or thresholds) of the indicators
+    are the intercepts given that the observed predictors are zero. They are
+    therefore part of step 2 (not step 1), so that the results do not depend
+    on the location of the covariates.
+
+    For multilevel models, \code{conditional_x = TRUE} is replaced by
+    \code{conditional_x = FALSE} (with a warning).
+
     Not (yet) available in combination with \code{conditional_x = TRUE}:
     multiple groups (for the local standard errors and the corrected test
-    statistic), multilevel models, latent interactions, and the Yuan-Chan
+    statistic), latent interactions, and the Yuan-Chan
     scaled global test statistic of \code{sam_method = "global"} (the
     standard, unscaled test is reported instead, with a warning).
 }

@@ -220,6 +220,23 @@ lav_samp_wls_2l_cat <- function(lavsamplestats = NULL,
       h1_implied$mean[[w_pos]] <- mu_w1
       h1_implied$mean[[b_pos]] <- m07$MU[b_idx]
     }
+
+    # thresholds: part of the between level (zero for the within level); as
+    # usual, there is a single element (minus the mean) for the continuous
+    # variables
+    th_var <- rep(
+      seq_along(ov_types),
+      times = ifelse(ov_types == "ordered",
+                     tabulate(out$th_idx, nbins = length(ov_types)), 1L)
+    )
+    th_g <- as.numeric(out$th)
+    num_th <- which(ov_types[th_var] != "ordered")
+    th_g[num_th] <- -1 * m07$MU[th_var[num_th]]
+    th_w <- numeric(length(th_g))
+    th_w[num_th] <- -1 * mu_w1[th_var[num_th]]
+    th_name <- if (conditional_x) "res.th" else "th"
+    h1_implied[[th_name]][[w_pos]] <- th_w
+    h1_implied[[th_name]][[b_pos]] <- th_g[th_var %in% b_idx]
   }
 
   lavsamplestats@WLS.obs <- wls_obs

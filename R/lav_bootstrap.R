@@ -104,9 +104,9 @@ lavBootstrap <- function(object,                                   # nolint
   }
 
   # check for conditional.x = TRUE
-  if (object@Model@conditional.x) {
+  if (object@Model@conditional.x && type_1 == "yuan") {
     lav_msg_stop(gettext(
-      "this function is not (yet) available if conditional_x = TRUE"))
+      "the yuan bootstrap is not (yet) available if conditional_x = TRUE"))
   }
 
   # approximate the bootstrap draws, without refitting the model?
@@ -350,9 +350,25 @@ lav_bootstrap_internal <- function(object = NULL,
   }
 
   # bollen.stine, yuan, or parametric: we need the Sigma.hat values
+  condx_flag <- lavmodel_1@conditional.x
   if (type == "bollen.stine" || type == "parametric" || type == "yuan") {
     sigma_hat <- lav_model_sigma(lavmodel = lavmodel_1)
     mu_hat <- lav_model_mu(lavmodel = lavmodel_1)
+    # conditional.x = TRUE: sigma_hat and mu_hat are the residual covariance
+    # matrix and the intercepts; the model-implied means depend on x
+    if (condx_flag) {
+      pi_hat <- lav_model_pi(lavmodel = lavmodel_1)
+      mu_hat_x <- lapply(seq_len(lavdata_1@ngroups), function(g) {
+        x_g <- lavdata_1@eXo[[g]]
+        tcrossprod(x_g, pi_hat[[g]]) + rep(drop(mu_hat[[g]]), each = nrow(x_g))
+      })
+    }
+  }
+
+  # parametric: continuous data only (the generated values are not ordered)
+  if (type == "parametric" && lavmodel_1@categorical) {
+    lav_msg_stop(gettext(
+      "parametric bootstrap not available for categorical/ordinal data"))
   }
 
   # can we use the original data, or do we need to transform it first?
@@ -374,7 +390,18 @@ lav_bootstrap_internal <- function(object = NULL,
   }
 
   # if bollen.stine, transform data here
-  if (type == "bollen.stine") {
+  if (type == "bollen.stine" && condx_flag) {
+    # conditional.x = TRUE: transform the residuals of the (unrestricted)
+    # regressions of y on x, and add the model-implied (conditional) means
+    for (g in 1:lavsamplestats_1@ngroups) {
+      e_1 <- unname(lm.fit(x = cbind(1, lavdata_1@eXo[[g]]),
+                           y = lavdata_1@X[[g]])$residuals)
+      e_1 <- as.matrix(e_1)
+      s_inv_sqrt <- lav_mat_sym_sqrt(solve(crossprod(e_1) / nrow(e_1)))
+      sigma_sqrt <- lav_mat_sym_sqrt(sigma_hat[[g]])
+      data_x[[g]] <- e_1 %*% s_inv_sqrt %*% sigma_sqrt + mu_hat_x[[g]]
+    }
+  } else if (type == "bollen.stine") {
     for (g in 1:lavsamplestats_1@ngroups) {
       sigma_sqrt <- lav_mat_sym_sqrt(sigma_hat[[g]])
       s_inv_sqrt <- lav_mat_sym_sqrt(lavsamplestats_1@icov[[g]])
@@ -538,11 +565,20 @@ lav_bootstrap_internal <- function(object = NULL,
       )
     } else { # parametric! (using sign-invariant method for reproducibility)
       for (g in 1:lavdata_1@ngroups) {
-        data_x[[g]] <- lav_mvrnorm(
-          n = lavdata_1@nobs[[g]],
-          sigma_1 = sigma_hat[[g]],
-          mu = mu_hat[[g]]
-        )
+        if (condx_flag) {
+          # given the observed values of x
+          data_x[[g]] <- mu_hat_x[[g]] + lav_mvrnorm(
+            n = nrow(mu_hat_x[[g]]),
+            sigma_1 = sigma_hat[[g]],
+            mu = rep(0, nrow(sigma_hat[[g]]))
+          )
+        } else {
+          data_x[[g]] <- lav_mvrnorm(
+            n = lavdata_1@nobs[[g]],
+            sigma_1 = sigma_hat[[g]],
+            mu = mu_hat[[g]]
+          )
+        }
       }
       new_data <- lav_data_update(
         lavdata = lavdata_1, new_x = data_x,

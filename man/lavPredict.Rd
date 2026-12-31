@@ -166,6 +166,7 @@ the separate groups are reassembled into a single data.frame
 with a group column, having the same dimensions as the original (or
 newdata) dataset.}
 \item{level}{Integer. Only used in a multilevel SEM.
+Two-level models with categorical data are not supported (yet).
 If \code{level = 1}, only factor scores for latent variable
 defined at the first (within) level are computed; if \code{level = 2},
 only factor scores for latent variables defined at the second (between) level

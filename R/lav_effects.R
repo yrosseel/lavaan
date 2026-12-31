@@ -17,9 +17,10 @@
 # which only need the point estimates and the (co)variance matrix of the free
 # parameters.
 #
-# Future versions may add standardized effects, average treatment effects, and
-# support for conditional.x = TRUE models (effects of exogenous covariates that
-# are stored in the GAMMA matrix).
+# If conditional.x = TRUE, the effects of the exogenous covariates are stored in
+# the GAMMA matrix.
+#
+# Future versions may add average treatment effects.
 
 # YR 2026 -- first version
 
@@ -161,21 +162,31 @@ lavEffects <- function(object,
     # which GLIST matrices belong to block b?
     mm_in_block <- seq_len(nmat[b]) + cumsum(c(0L, nmat))[b]
     beta_idx <- mm_in_block[glist_names[mm_in_block] == "beta"]
-    if (length(beta_idx) == 0L) {
+    gamma_idx <- mm_in_block[glist_names[mm_in_block] == "gamma"]
+    if (length(beta_idx) == 0L && length(gamma_idx) == 0L) {
       has_beta[b] <- FALSE
       next
     }
     has_beta[b] <- TRUE
-    beta_idx <- beta_idx[1L]
 
-    b0 <- lavmodel@GLIST[[beta_idx]]
+    if (length(beta_idx) > 0L) {
+      beta_idx <- beta_idx[1L]
+      b0 <- lavmodel@GLIST[[beta_idx]]
+      row_names_b <- lavmodel@dimNames[[beta_idx]][[1L]]
+      beta_m_idx <- lavmodel@m.free.idx[[beta_idx]]
+      beta_x_idx <- lavmodel@x.free.idx[[beta_idx]]
+    } else {
+      # conditional.x = TRUE, and all the regressions are regressions on the
+      # exogenous covariates: no BETA matrix
+      nr <- nrow(lavmodel@GLIST[[gamma_idx[1L]]])
+      b0 <- matrix(0, nr, nr)
+      row_names_b <- lavmodel@dimNames[[gamma_idx[1L]]][[1L]]
+      beta_m_idx <- beta_x_idx <- integer(0L)
+    }
     nr <- nrow(b0)
-    row_names_b <- lavmodel@dimNames[[beta_idx]][[1L]]
     if (is.null(row_names_b)) {
       row_names_b <- as.character(seq_len(nr))
     }
-    beta_m_idx <- lavmodel@m.free.idx[[beta_idx]]
-    beta_x_idx <- lavmodel@x.free.idx[[beta_idx]]
 
     # structural adjacency among eta: a[i, j] = TRUE if there is a (possible)
     # direct edge j -> i (the element is free, or fixed to a non-zero value)
@@ -190,7 +201,6 @@ lavEffects <- function(object,
     t1 <- lav_effects_reachable(a)
 
     # GAMMA (exogenous covariates), if conditional.x = TRUE
-    gamma_idx <- mm_in_block[glist_names[mm_in_block] == "gamma"]
     g0 <- NULL
     gamma_m_idx <- gamma_x_idx <- integer(0L)
     x_names_b <- character(0L)
@@ -269,8 +279,8 @@ lavEffects <- function(object,
 
   if (!any(has_beta)) {
     lav_msg_warn(gettext(
-      "The model contains no regressions (empty BETA matrix); there are no
-       indirect or total effects to compute."))
+      "The model contains no regressions; there are no indirect or total
+       effects to compute."))
     empty <- lav_effects_empty_df(effects, zstat, pvalue)
     return(empty)
   }

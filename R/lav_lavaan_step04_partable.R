@@ -142,13 +142,25 @@ lav_step04_pt <- function(slot_par_table = NULL,
       cat(" done.\n")
     }
   } else if (inherits(model, "lavaan")) {
-    lavpartable <- lav_pt_set_cache(as.list(parTable(model)), model@pta)
+    lavpartable <- as.list(parTable(model))
+    if (isTRUE(model@Model@conditional.x) ==
+        isTRUE(lavoptions$conditional.x)) {
+      lavpartable <- lav_pt_set_cache(lavpartable, model@pta)
+    } else {
+      lavpartable <- lav_pt_adapt_condx(lavpartable,
+        conditional_x = isTRUE(lavoptions$conditional.x))
+      lavpartable <- lav_pt_set_cache(lavpartable)
+    }
   } else if (is.list(model)) {
     # we already checked this when creating flat_model
     # but we may need to complete it
     lavpartable <- as.list(flat_model) # in case model is a data.frame
     # complete table
     lavpartable <- as.list(lav_pt_complete(lavpartable))
+    # the parameter table may have been created with a different setting of
+    # conditional.x
+    lavpartable <- lav_pt_adapt_condx(lavpartable,
+      conditional_x = isTRUE(lavoptions$conditional.x))
     lavpartable <- lav_pt_set_cache(lavpartable)
   } else {
     lav_msg_stop(gettextf(

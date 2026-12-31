@@ -265,6 +265,30 @@ lav_object_extended_blocks <- function(add = NULL, partable = NULL,
   add
 }
 
+# an extended version of the parameter table of a fitted object: make sure that
+# the order of the observed variables is still the order of the original model
+lav_pt_keep_ov_order <- function(partable = NULL, object = NULL) {
+  ovda <- attr(object@ParTable, "ovda")
+  if (is.null(ovda)) {
+    # default order (ov_order = "model"): a variable may also move if an extra
+    # parameter changes its role (eg a variable that is only part of a
+    # covariance, and becomes an indicator of a latent variable)
+    ov_orig <- object@pta$vnames$ov
+    ov_new <- lav_pt_vnames(partable, "ov", block = seq_along(ov_orig))
+    if (!is.list(ov_new)) {
+      ov_new <- list(ov_new)
+    }
+    if (!identical(lapply(ov_orig, as.character),
+                   lapply(ov_new, as.character))) {
+      ovda <- ov_orig
+    }
+  }
+  if (!is.null(ovda)) {
+    attr(partable, "ovda") <- ovda
+  }
+  partable
+}
+
 # 3. extended model (used for modification indices)
 #    free_exo = FALSE: if all_free = TRUE, the (fixed) parameters that only
 #    concern the exogenous 'x' variables (exo == 1) are not freed
@@ -328,6 +352,13 @@ lav_object_extended <- function(object, add = NULL,
       partable$op != ">")
     if (!free_exo) {
       non_free_idx <- non_free_idx[partable$exo[non_free_idx] != 1L]
+    }
+    # (least-squares) correlation structure: the scaling factors are not
+    # parameters (free scaling factors imply the ML version of a correlation
+    # structure, with different sample statistics)
+    if (object@Model@correlation && !object@Model@categorical &&
+        !lav_model_delta_free(object@Model)) {
+      non_free_idx <- non_free_idx[partable$op[non_free_idx] != "~*~"]
     }
     partable$free[non_free_idx] <- 1L
     partable$user[non_free_idx] <- 10L
@@ -417,10 +448,7 @@ lav_object_extended <- function(object, add = NULL,
   # above): the data and sample statistics slots are reused as is, but
   # the extra parameters may change the default order of the variables
   # (eg an exogenous variable that becomes endogenous)
-  ovda <- attr(object@ParTable, "ovda")
-  if (!is.null(ovda)) {
-    attr(list_1, "ovda") <- ovda
-  }
+  list_1 <- lav_pt_keep_ov_order(list_1, object)
 
   # adapt options
   lavoptions <- object@Options

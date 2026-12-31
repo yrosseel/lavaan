@@ -357,11 +357,16 @@ lav_test_diff_m10 <- function(m1, m0, test = FALSE) {
   # `extend' PT.M1 partable to include all `fixed-to-zero parameters'
   pt_m1_full <- lav_pt_full(
     partable = pt_m1,
-    free = TRUE, start = TRUE
+    free = TRUE, start = TRUE,
+    strict_exo = m1@Model@conditional.x
   )
   pt_m1_extended <- lav_pt_merge(pt_m1, pt_m1_full,
     remove_duplicated = TRUE, warn = FALSE
   )
+
+  # the data and sample statistics slots are reused: keep the order of the
+  # observed variables
+  pt_m1_extended <- lav_pt_keep_ov_order(pt_m1_extended, m1)
 
   # remove most columns
   pt_m1_extended$start <- NULL # new in 0.6-4! (otherwise, they are used)
@@ -375,7 +380,8 @@ lav_test_diff_m10 <- function(m1, m0, test = FALSE) {
   # `extend' PT.M0 partable to include all `fixed-to-zero parameters'
   pt_m0_full <- lav_pt_full(
     partable = pt_m0,
-    free = TRUE, start = TRUE
+    free = TRUE, start = TRUE,
+    strict_exo = m1@Model@conditional.x
   )
   pt_m0_extended <- lav_pt_merge(pt_m0, pt_m0_full,
     remove_duplicated = TRUE, warn = FALSE
@@ -510,7 +516,8 @@ lav_test_diff_af_h1 <- function(m1, m0) {
   # `extend' PT.M1 partable to include all `fixed-to-zero parameters'
   pt_m1_full <- lav_pt_full(
     partable = pt_m1,
-    free = TRUE, start = TRUE
+    free = TRUE, start = TRUE,
+    strict_exo = m1@Model@conditional.x
   )
   pt_m1_extended <- lav_pt_merge(pt_m1, pt_m1_full,
     remove_duplicated = TRUE, warn = FALSE
@@ -519,7 +526,8 @@ lav_test_diff_af_h1 <- function(m1, m0) {
   # `extend' PT.M0 partable to include all `fixed-to-zero parameters'
   pt_m0_full <- lav_pt_full(
     partable = pt_m0,
-    free = TRUE, start = TRUE
+    free = TRUE, start = TRUE,
+    strict_exo = m1@Model@conditional.x
   )
   pt_m0_extended <- lav_pt_merge(pt_m0, pt_m0_full,
     remove_duplicated = TRUE, warn = FALSE

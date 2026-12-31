@@ -900,9 +900,12 @@ lav_lisrel_eyetax3 <- function(mlist = NULL,
   } else {
     # only keep those columns of BETA that correspond to the
     # the `regular' latent variables
-    # (ie. ignore the structural part altogether)
+    # (ie. ignore the structural part altogether); the regressions among the
+    # regular latent variables (f2 ~ f1) must be ignored too: the values of
+    # these variables are given
     mlist2 <- mlist
     mlist2$beta[, dummy_idx] <- 0
+    mlist2$beta[nondummy_idx, ] <- 0
     ib_inv <- lav_lisrel_ibinv(mlist = mlist2)
     lambda__ib_inv <- mm_lambda %*% ib_inv
   }
@@ -1594,7 +1597,8 @@ lav_lisrel_residual_variances <- function(mlist = NULL,
                                           tol = .Machine$double.eps,
                                           debug = FALSE,
                                           marginal = FALSE,
-                                          unit_target = FALSE) {
+                                          unit_target = FALSE,
+                                          direct = FALSE) {
   # continuous correlation structure + conditional.x: the unit-variance
   # constraint applies to the MARGINAL (joint) variances, so the exogenous
   # contribution GAMMA cov.x GAMMA' must be included when completing the
@@ -1609,7 +1613,10 @@ lav_lisrel_residual_variances <- function(mlist = NULL,
       ov_y_dummy_ov_idx = ov_y_dummy_ov_idx,
       ov_y_dummy_lv_idx = ov_y_dummy_lv_idx,
       ov_only = ov_only, tol = tol, debug = debug,
-      marginal = FALSE, unit_target = unit_target
+      marginal = FALSE, unit_target = unit_target,
+      # PSI now contains the covariances between the exogenous part of a
+      # variable and its ancestors: solve for all variances at once
+      direct = TRUE
     )
     mlist$psi <- mlist$psi - add
     return(mlist)
@@ -1659,8 +1666,10 @@ lav_lisrel_residual_variances <- function(mlist = NULL,
     x_idx <- which(apply(abs_beta, 1L, sum) == 0)
     if (ov_only) {
       y_idx <- ov_y_dummy_lv_idx
-      # remove x.idx elements (fixed.x = FALSE)
-      if (any(y_idx %in% x_idx)) {
+      # remove x.idx elements (fixed.x = FALSE); not if conditional.x = TRUE:
+      # a zero row in BETA then only means that all the predictors of this
+      # variable (if any) are exogenous covariates (see GAMMA)
+      if (is.null(mlist$gamma) && any(y_idx %in% x_idx)) {
         y_idx <- y_idx[-which(y_idx %in% x_idx)]
       }
     } else {
@@ -1674,8 +1683,9 @@ lav_lisrel_residual_variances <- function(mlist = NULL,
 
 
     # check if BETA is acyclic
-    if (!lav_graph_is_acyclic(mm_beta)) {
-      # damn, we have a cyclic model; use nlminb()
+    if (direct || !lav_graph_is_acyclic(mm_beta)) {
+      # cyclic model (or conditional.x + correlation): solve for all
+      # residual variances at once
       mm_psi <- lav_mlist_target_psi(
         ib_inv = ib_inv, mm_psi = mm_psi,
         target_psi = target_psi, y_idx = y_idx
@@ -1806,28 +1816,22 @@ lav_lisrel_cov_both <- function(mlist = NULL, delta = TRUE) {
   }
 
   # compute augment COV matrix
+  # (if GAMMA: conditional on x, see below)
   cov_1 <- tcrossprod(lambda__ib_inv %*% mm_psi, lambda__ib_inv) + theta2
 
-  # if delta, scale
-  if (delta && !is.null(mlist$delta)) {
-    mm_delta <- diag(mlist$delta[, 1L], nrow = nvar, ncol = nvar)
-    cov_1[seq_len(nvar), seq_len(nvar)] <-
-      mm_delta %*% cov_1[seq_len(nvar), seq_len(nvar)] %*% mm_delta
-  }
-
-
-  # if GAMMA, also x part
+  # if GAMMA, also x part (for both the observed and the latent variables; if
+  # only the latent variables include this part, the result is not a covariance
+  # matrix)
   mm_gamma <- mlist$gamma
   if (!is.null(mm_gamma)) {
-    cov_x <- mlist$cov.x
-    if (is.null(mm_beta)) {
-      sx <- tcrossprod(mm_gamma %*% cov_x, mm_gamma)
-    } else {
-      ib_inv__gamma <- ib_inv %*% mm_gamma
-      sx <- tcrossprod(ib_inv__gamma %*% cov_x, ib_inv__gamma)
-    }
-    cov_1[(nvar + 1):(nvar + nlat), (nvar + 1):(nvar + nlat)] <-
-      cov_1[(nvar + 1):(nvar + nlat), (nvar + 1):(nvar + nlat)] + sx
+    pi_1 <- lambda__ib_inv %*% mm_gamma
+    cov_1 <- cov_1 + tcrossprod(pi_1 %*% mlist$cov.x, pi_1)
+  }
+
+  # if delta, scale (the observed variables only)
+  if (delta && !is.null(mlist$delta)) {
+    delta_1 <- c(mlist$delta[, 1L], rep(1, nlat))
+    cov_1 <- cov_1 * tcrossprod(delta_1)
   }
 
   cov_1
@@ -3794,11 +3798,18 @@ lav_lisrel_dimplied_dx <- function(mlist           = NULL,
   # diagonal rows of the constrained variables and A = J_d[C, ] (the
   # implicit function theorem applied to diag(Sigma)[C] = target). The
   # constrained diagonal rows become exactly zero. The Delta-augmented ML
-  # delta columns are excluded (P does not depend on delta), as is the
-  # conditional.x + correlation case (marginal target, handled below).
+  # delta columns are excluded (P does not depend on delta); but for
+  # categorical data, the target is DELTA^(-2), and the derived elements also
+  # depend on the (free) delta elements: these columns are included.
+  # correlation + conditional.x: the target is the MARGINAL variance, so that
+  #   diag(Sigma)[C] = target - diag(Pz Rxx Pz')[C]
+  # with Pz = Lambda (I-B)^-1 Gamma the (unscaled) slopes and Rxx the (fixed)
+  # covariance matrix of x; with Q the Jacobian of diag(Pz Rxx Pz')[C]:
+  #   dSigma/dphi = J - J_d A^{-1} (J[C, ] + Q)
+  # (note: Q also has columns for the elements of GAMMA)
+  jac_sigma_gamma <- NULL
   if (parameterization == "delta" && (categorical || correlation) &&
-      !wmat_flag && !(correlation && conditional_x) &&
-      length(ov_y_dummy_ov_idx) > 0L) {
+      !wmat_flag && length(ov_y_dummy_ov_idx) > 0L) {
     y_ov <- ov_y_dummy_ov_idx
     y_lv <- ov_y_dummy_lv_idx
     if (length(num_idx) > 0L) {
@@ -3807,8 +3818,9 @@ lav_lisrel_dimplied_dx <- function(mlist           = NULL,
       y_lv <- y_lv[keep]
     }
     # mirror the completion: only dummy y's WITH predictors get a
-    # derived psi; THETA[j,j] is derived for all non-num, non-dummy j
-    if (beta_flag) {
+    # derived psi (conditional.x: all dummy y's); THETA[j,j] is derived for
+    # all non-num, non-dummy j
+    if (beta_flag && is.null(mlist$gamma)) {
       has_pred <- rowSums(abs(mlist$beta))[y_lv] != 0
     } else {
       has_pred <- rep(TRUE, length(y_lv))
@@ -3820,7 +3832,7 @@ lav_lisrel_dimplied_dx <- function(mlist           = NULL,
       cor_var <- cor_var[-num_idx]
     }
     d_the_ov <- cor_var[!cor_var %in% y_ov]
-    n_proj <- ncol(jac_sigma) - n_del
+    n_proj <- ncol(jac_sigma) - if (categorical) 0L else n_del
     if (length(d_psi_lv) > 0L && n_proj > 0L) {
       the_pos <- sigma_lut[cbind(d_the_ov, d_the_ov)]
       j_d <- cbind(
@@ -3833,13 +3845,48 @@ lav_lisrel_dimplied_dx <- function(mlist           = NULL,
       d_ov <- c(d_psi_ov, d_the_ov)
       c_pos <- sigma_lut[cbind(d_ov, d_ov)]
       proj_cols <- seq_len(n_proj)
+      rhs <- jac_sigma[c_pos, proj_cols, drop = FALSE]
+      n_gam_s <- 0L
+      if (!categorical && correlation && conditional_x &&
+          !is.null(mlist$gamma) && ncol(mlist$gamma) > 0L) {
+        d_w <- if (delta_flag) delta_weight[c_pos] else rep(1, length(c_pos))
+        m_c <- m[d_ov, , drop = FALSE]
+        q_mat <- 2 * d_w * (m_c %*% mlist$gamma %*% mlist$cov.x)
+        gamma_ib_s <- if (beta_flag) {
+          a_1 %*% mlist$gamma
+        } else {
+          mlist$gamma
+        }
+        qg <- q_mat %*% t(gamma_ib_s)
+        if (n_lam > 0L) {
+          rc <- vec2rc(m_lambda_idx, nvar)
+          rhs[, seq_len(n_lam)] <- rhs[, seq_len(n_lam)] +
+            outer(d_ov, rc[, 1L], `==`) * qg[, rc[, 2L], drop = FALSE]
+        }
+        if (n_bet > 0L) {
+          rc <- vec2rc(m_beta_idx, nfac)
+          bet_cols <- n_lam + seq_len(n_bet)
+          rhs[, bet_cols] <- rhs[, bet_cols] +
+            m_c[, rc[, 1L], drop = FALSE] * qg[, rc[, 2L], drop = FALSE]
+        }
+        n_gam_s <- length(m_gamma_idx)
+        if (n_gam_s > 0L) {
+          rc <- vec2rc(m_gamma_idx, nfac)
+          rhs <- cbind(rhs,
+            m_c[, rc[, 1L], drop = FALSE] * q_mat[, rc[, 2L], drop = FALSE])
+        }
+      }
       corr <- tryCatch(
-        solve(j_d[c_pos, , drop = FALSE],
-              jac_sigma[c_pos, proj_cols, drop = FALSE]),
+        solve(j_d[c_pos, , drop = FALSE], rhs),
         error = function(e) NULL
       )
       if (!is.null(corr)) {
-        jac_sigma[, proj_cols] <- jac_sigma[, proj_cols] - j_d %*% corr
+        jac_sigma[, proj_cols] <- jac_sigma[, proj_cols] -
+          j_d %*% corr[, proj_cols, drop = FALSE]
+        if (n_gam_s > 0L) {
+          jac_sigma_gamma <- -1 * j_d %*%
+            corr[, n_proj + seq_len(n_gam_s), drop = FALSE]
+        }
       }
     }
   }
@@ -3870,7 +3917,6 @@ lav_lisrel_dimplied_dx <- function(mlist           = NULL,
   }
 
   # correlation structure
-  jac_sigma_gamma <- NULL
   if (!categorical && correlation) {
     if (n_del > 0L) {
       # Delta-augmented ML mode (FREE ~*~ scaling parameters): keep the FULL
@@ -3935,7 +3981,9 @@ lav_lisrel_dimplied_dx <- function(mlist           = NULL,
         # final assembly inserts these at the gamma positions)
         if (length(m_gamma_idx) > 0L) {
           n_gam_s <- length(m_gamma_idx)
-          jac_sigma_gamma <- matrix(0, pstar, n_gam_s)
+          if (is.null(jac_sigma_gamma)) {
+            jac_sigma_gamma <- matrix(0, pstar, n_gam_s)
+          }
           rc <- vec2rc(m_gamma_idx, nfac)
           for (c2 in seq_len(n_gam_s)) {
             jac_sigma_gamma[diag_pos, c2] <-
@@ -3962,6 +4010,9 @@ lav_lisrel_dimplied_dx <- function(mlist           = NULL,
       rm_idx <- lav_mat_diagh_idx(nvar)
       sigma_row_map <- seq_len(pstar)[-rm_idx]
       jac_sigma <- jac_sigma[-rm_idx, , drop = FALSE]
+    }
+    if (!is.null(jac_sigma_gamma) && !is.null(sigma_row_map)) {
+      jac_sigma_gamma <- jac_sigma_gamma[sigma_row_map, , drop = FALSE]
     }
   }
 

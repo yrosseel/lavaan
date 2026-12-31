@@ -134,6 +134,38 @@ lav_m07_block_info <- function(lavmodel = NULL, g = NULL,
   )
 }
 
+# the scaling factors ('delta') of the between level are those of the within
+# level (for the same variable); as a result, the model-implied moments of both
+# levels are in the metric of the unrestricted (h1) statistics
+lav_m07_set_delta <- function(lavmodel = NULL, glist = NULL) {
+  mm_idx <- lav_model_group_mm_indices(lavmodel@nmat)
+  nm <- names(lavmodel@GLIST)
+  for (g in seq_len(lavmodel@nblocks %/% 2L)) {
+    b1 <- (g - 1L) * 2L + 1L
+    b2 <- (g - 1L) * 2L + 2L
+    d1 <- mm_idx[[b1]][nm[mm_idx[[b1]]] == "delta"]
+    d2 <- mm_idx[[b2]][nm[mm_idx[[b2]]] == "delta"]
+    if (length(d1) == 0L || length(d2) == 0L) next
+    delta_w <- glist[[d1]][, 1L]
+    if (length(delta_w) == NROW(glist[[d2]])) {
+      w2b <- seq_along(delta_w)
+    } else {
+      w2b <- integer(0L)
+    }
+    t1 <- mm_idx[[b1]][nm[mm_idx[[b1]]] == "theta"]
+    t2 <- mm_idx[[b2]][nm[mm_idx[[b2]]] == "theta"]
+    ov1 <- lavmodel@dimNames[[t1]][[1]]
+    ov2 <- lavmodel@dimNames[[t2]][[1]]
+    if (!is.null(ov1) && !is.null(ov2)) {
+      w2b <- match(ov2, ov1)
+    }
+    # (between-only variables keep their own scaling factor)
+    b_idx <- which(!is.na(w2b))
+    glist[[d2]][b_idx, 1L] <- delta_w[w2b[b_idx]]
+  }
+  glist
+}
+
 # model-implied (standardized) statistic vector; one vector per GROUP
 lav_m07_wls_est <- function(lavmodel = NULL, glist = NULL) {
   nlevels <- 2L

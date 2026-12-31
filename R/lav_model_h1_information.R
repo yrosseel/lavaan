@@ -188,10 +188,15 @@ lav_model_h1_info_ed <- function(what = "expected",
       a1 <- lavsamplestats@WLS.V
     } else {
       a1 <- vector("list", length = lavsamplestats@ngroups)
+      if (lavmodel@conditional.x) {
+        dls_moments <- lav_dls_model_moments(lavmodel)
+      } else {
+        dls_moments <- list(sigma = lavimplied$cov, mu = lavimplied$mean)
+      }
       for (g in seq_len(lavsamplestats@ngroups)) {
         a1[[g]] <- lav_dls_wls_v_g(
-          m_cov         = lavimplied$cov[[g]],
-          m_mean        = lavimplied$mean[[g]],
+          m_cov         = dls_moments$sigma[[g]],
+          m_mean        = dls_moments$mu[[g]],
           nacov_g       = lavsamplestats@NACOV[[g]],
           dls_a         = lavmodel@estimator.args$dls_a,
           x_idx         = lavsamplestats@x.idx[[g]],
@@ -601,6 +606,9 @@ lav_model_h1_info_firstorder <- function(lavobject = NULL,
       if (lavmodel@conditional.x) {
         sigma_1 <- implied$res.cov[[g]]
         mu <- implied$res.mean[[g]]
+        if (is.null(mu)) {
+          mu <- implied$res.int[[g]]
+        }
         th <- implied$res.th[[g]]
         pi0 <- implied$res.slopes[[g]]
         exo <- lavdata@eXo[[g]]

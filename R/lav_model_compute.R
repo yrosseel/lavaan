@@ -577,9 +577,17 @@ lav_model_eeta <- function(lavmodel = NULL, glist = NULL, lavsamplestats = NULL,
     mlist <- glist[mm_in_group]
 
     if (representation == "LISREL") {
+      # multilevel: the covariates of this level only
+      if (lavmodel@multilevel) {
+        mean_x <- mlist$mean.x
+        sample_mean <- NULL
+      } else {
+        mean_x <- lavsamplestats@mean.x[[g]]
+        sample_mean <- lavsamplestats@mean[[g]]
+      }
       eeta_g <- lav_lisrel_eeta(mlist,
-        mean_x = lavsamplestats@mean.x[[g]],
-        sample_mean = lavsamplestats@mean[[g]],
+        mean_x = mean_x,
+        sample_mean = sample_mean,
         ov_y_dummy_lv_idx = lavmodel@ov.y.dummy.lv.idx[[g]],
         ov_x_dummy_lv_idx = lavmodel@ov.x.dummy.lv.idx[[g]],
         ov_y_dummy_ov_idx = lavmodel@ov.y.dummy.ov.idx[[g]],
@@ -788,10 +796,18 @@ lav_model_ey <- function(lavmodel = NULL, glist = NULL, lavsamplestats = NULL,
     mlist <- glist[mm_in_group]
 
     if (representation == "LISREL") {
+      # multilevel: the covariates of this level only
+      if (lavmodel@multilevel) {
+        mean_x <- mlist$mean.x
+        sample_mean <- NULL
+      } else {
+        mean_x <- lavsamplestats@mean.x[[g]]
+        sample_mean <- lavsamplestats@mean[[g]]
+      }
       ey_g <- lav_lisrel_ey(
         mlist = mlist,
-        mean_x = lavsamplestats@mean.x[[g]],
-        sample_mean = lavsamplestats@mean[[g]],
+        mean_x = mean_x,
+        sample_mean = sample_mean,
         ov_y_dummy_ov_idx = lavmodel@ov.y.dummy.ov.idx[[g]],
         ov_x_dummy_ov_idx = lavmodel@ov.x.dummy.ov.idx[[g]],
         ov_y_dummy_lv_idx = lavmodel@ov.y.dummy.lv.idx[[g]],

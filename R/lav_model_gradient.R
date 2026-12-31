@@ -202,11 +202,10 @@ lav_model_grad <- function(lavmodel = NULL,
     #   gw <- lav_model_gw(lavmodel = lavmodel, glist = glist)
     # }
   } else if (estimator == "DLS" && estimator_args$dls_gamma_nt == "model") {
-    sigma_hat <- lav_model_sigma(
-      lavmodel = lavmodel, glist = glist,
-      extra = FALSE
-    )
-    mu_hat <- lav_model_mu(lavmodel = lavmodel, glist = glist)
+    # (joint moments, also if conditional.x = TRUE)
+    dls_moments <- lav_dls_model_moments(lavmodel, glist = glist)
+    sigma_hat <- dls_moments$sigma
+    mu_hat <- dls_moments$mu
   } else if (estimator == "MML") {
     th <- lav_model_th(lavmodel = lavmodel, glist = glist)
     mm_theta <- lav_model_theta(lavmodel = lavmodel, glist = glist)
