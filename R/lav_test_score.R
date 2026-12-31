@@ -406,7 +406,7 @@ lavTestScore <- function(object, add = NULL, release = NULL,       # nolint
     if (length(object@Data@sampling.weights) == 0L) {
       score <- score / object@SampleStats@ntotal
     } else {
-      score <- score / sum(unlist(object@Data@weights))
+      score <- score / sum(lav_data_sum_weights_group(object@Data))
     }
   }
 

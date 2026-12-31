@@ -1436,18 +1436,6 @@ lav_data_full <- function(data = NULL, # data.frame
         }
       }
 
-      # two-level: the (level-1) sampling weights are the weights of the
-      # units within their cluster; they are scaled per cluster, and stored
-      # (together with the 'effective' cluster sizes) in Lp; the weights
-      # slot (used for single-level sampling weights) remains empty
-      if (multilevel && !is.null(sampling_weights)) {
-        lp[[g]] <- lav_data_cl_unit_weights(
-          wt = weights[[g]], lp = lp[[g]], name = sampling_weights,
-          scaling = sampling_weights_scaling
-        )
-        weights[g] <- list(NULL)
-      }
-
       # cluster (level-2) sampling weights (but no normalization yet)
       if (!is.null(sampling_weights_cluster)) {
         lp[[g]]$cluster_weights <- lav_data_cl_weights(
@@ -1594,6 +1582,19 @@ lav_data_full <- function(data = NULL, # data.frame
       # in case we had observations with only missings
       nobs[[g]] <- NROW(x[[g]]) - length(mp[[g]]$empty.idx)
     } # missing
+
+    # two-level: the (level-1) sampling weights are the weights of the
+    # units within their cluster; they are scaled per cluster (ignoring the
+    # empty cases), and stored (together with the 'effective' cluster sizes)
+    # in Lp; the weights slot (used for single-level sampling weights)
+    # remains empty
+    if (length(cluster) > 0L && nlevels > 1L && !is.null(sampling_weights)) {
+      lp[[g]] <- lav_data_cl_unit_weights(
+        wt = weights[[g]], lp = lp[[g]], name = sampling_weights,
+        scaling = sampling_weights_scaling, empty_idx = mp[[g]]$empty.idx
+      )
+      weights[g] <- list(NULL)
+    }
   } # groups, at first level
 
   # sampling weights, again
@@ -1607,7 +1608,9 @@ lav_data_full <- function(data = NULL, # data.frame
     if (sampling_weights_normalization == "none") {
       # nothing to do
     } else if (sampling_weights_normalization == "total") {
-      sum_weights <- sum(unlist(weights))
+      sum_weights <- sum(vapply(seq_len(ngroups), function(g) {
+        lav_data_sum_weights(weights[[g]], mp = mp[[g]])
+      }, numeric(1L)))
       ntotal <- sum(unlist(nobs))
       for (g in 1:ngroups) {
         wt <- weights[[g]]
@@ -1617,7 +1620,7 @@ lav_data_full <- function(data = NULL, # data.frame
     } else if (sampling_weights_normalization == "group") {
       for (g in 1:ngroups) {
         wt <- weights[[g]]
-        wt2 <- wt / sum(wt) * nobs[[g]]
+        wt2 <- wt / lav_data_sum_weights(wt, mp = mp[[g]]) * nobs[[g]]
         weights[[g]] <- wt2
       }
     } else {
@@ -1631,19 +1634,20 @@ lav_data_full <- function(data = NULL, # data.frame
   # weight times the (scaled) level-1 weight; without level-1 weights, each
   # unit inherits the weight of its cluster) sum to the number of
   # observations (in total, or per group); the sum of the (scaled) level-1
-  # weights of a cluster is its effective cluster size
+  # weights of a cluster is its effective cluster size; the empty cases are
+  # ignored
   #
   # note: this is only done if cluster weights are provided; with level-1
   # weights only, the scaling of the level-1 weights (cluster, ecluster or
   # none) fully determines the weights (as in Mplus)
   if (!is.null(sampling_weights_cluster)) {
     sum_g <- vapply(seq_len(ngroups), function(g) {
-      size_g <- if (is.null(lp[[g]]$cluster_size_eff)) {
-        lp[[g]]$cluster.size[[2]]
-      } else {
-        lp[[g]]$cluster_size_eff
+      wt_g <- lp[[g]]$cluster_weights[lp[[g]]$cluster.idx[[2]]]
+      if (!is.null(lp[[g]]$unit_weights)) {
+        wt_g <- wt_g * lp[[g]]$unit_weights
       }
-      sum(lp[[g]]$cluster_weights * size_g)
+      # (without the empty cases, as for nobs)
+      lav_data_sum_weights(wt_g, mp = mp[[g]])
     }, numeric(1L))
     nobs_g <- unlist(nobs)
     if (sampling_weights_normalization == "total") {
@@ -1726,6 +1730,25 @@ lav_data_std_x <- function(x, rescale = TRUE) {
 }
 
 
+# the sum of the (single-level) sampling weights of a single group; the empty
+# cases (without any observed value) are ignored in the analysis, and
+# therefore, their weights are not part of the (effective) sample size
+# (github issue #682)
+lav_data_sum_weights <- function(wt = NULL, mp = NULL) {
+  if (length(mp$empty.idx) > 0L) {
+    wt <- wt[-mp$empty.idx]
+  }
+  sum(wt)
+}
+
+# the sum of the sampling weights for each group (see above)
+lav_data_sum_weights_group <- function(lavdata = NULL) {
+  vapply(seq_len(lavdata@ngroups), function(g) {
+    mp <- if (length(lavdata@Mp) >= g) lavdata@Mp[[g]] else NULL
+    lav_data_sum_weights(lavdata@weights[[g]], mp = mp)
+  }, numeric(1L))
+}
+
 # cluster (level-2) sampling weights: from a level-1 vector (one value per
 # observation, constant within each cluster) to one weight per cluster, in
 # the internal cluster order (see cluster.idx in lav_data_cl_patterns())
@@ -1781,10 +1804,18 @@ lav_data_cl_weights <- function(wt = NULL, lp = NULL, name = "") {
 # size (cluster_size_eff), which replaces the cluster size in the two-level
 # (pseudo) loglikelihood
 #
+# empty cases (empty_idx) are ignored when the scaling factors are computed,
+# so that the weights of the other units are the same as if the empty cases
+# were deleted; the empty cases still have a weight (1 if scaling =
+# "cluster"), which is part of the effective cluster size, just like the
+# empty cases are part of the cluster size if there are no weights; the value
+# of this weight has no effect on the results
+#
 # returns lp, with the elements unit_weights (one weight per observation),
 # cluster_size_eff, unit_weights_scaling and unit_weights_name added
 lav_data_cl_unit_weights <- function(wt = NULL, lp = NULL, name = "",
-                                     scaling = "cluster") {
+                                     scaling = "cluster",
+                                     empty_idx = integer(0L)) {
   cluster_idx <- lp$cluster.idx[[2]]
   cluster_size <- lp$cluster.size[[2]]
 
@@ -1795,15 +1826,24 @@ lav_data_cl_unit_weights <- function(wt = NULL, lp = NULL, name = "",
       sQuote(name)))
   }
 
-  sum_wt <- as.numeric(tapply(wt, factor(cluster_idx,
-    levels = seq_along(cluster_size)), sum))
+  # clusters without any non-empty case: use all the cases
+  use <- rep(TRUE, length(wt))
+  if (length(empty_idx) > 0L) {
+    use[empty_idx] <- FALSE
+    use[!(cluster_idx %in% cluster_idx[use])] <- TRUE
+  }
+  sum_cl <- function(x) {
+    as.numeric(tapply(x, factor(cluster_idx,
+      levels = seq_along(cluster_size)), sum))
+  }
+
+  sum_wt <- sum_cl(wt * use)
   if (scaling == "cluster") {
-    fac <- cluster_size / sum_wt
+    fac <- sum_cl(1 * use) / sum_wt
     # exactly equal to the cluster sizes
     size_eff <- as.numeric(cluster_size)
   } else if (scaling == "ecluster") {
-    sum_wt2 <- as.numeric(tapply(wt * wt, factor(cluster_idx,
-      levels = seq_along(cluster_size)), sum))
+    sum_wt2 <- sum_cl(wt * wt * use)
     fac <- sum_wt / sum_wt2
     size_eff <- sum_wt * sum_wt / sum_wt2
   } else if (scaling == "none") {
@@ -1815,6 +1855,14 @@ lav_data_cl_unit_weights <- function(wt = NULL, lp = NULL, name = "",
   }
 
   lp$unit_weights <- as.numeric(wt * fac[cluster_idx])
+  if (!all(use)) {
+    if (scaling == "cluster") {
+      # the weights still sum to the cluster size
+      lp$unit_weights[!use] <- 1
+    } else {
+      size_eff <- sum_cl(lp$unit_weights)
+    }
+  }
   lp$cluster_size_eff <- size_eff
   lp$unit_weights_scaling <- scaling
   lp$unit_weights_name <- name

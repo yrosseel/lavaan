@@ -259,7 +259,8 @@ lav_test_meat_schur <- function(object, model_idx = integer(0L),
             lavmodel = lavmodel
           )[g]
         } else {
-          fg <- sum(wt) / sum(unlist(lavdata@weights))
+          sum_wt <- lav_data_sum_weights_group(lavdata)
+          fg <- sum_wt[g] / sum(sum_wt)
         }
         delta_c <- delta[[g]][, extra_idx, drop = FALSE] -
           delta[[g]][, model_idx, drop = FALSE] %*% k_mat

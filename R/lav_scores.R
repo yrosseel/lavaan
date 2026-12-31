@@ -137,7 +137,10 @@ lav_sc <- function(object, scaling = FALSE,
   if (remove_empty_cases && !twolevel) {
     # empty.idx <- which( apply(score_matrix, 1L,
     #                        function(x) sum(is.na(x))) == ncol(score_matrix) )
-    empty_idx <- unlist(lapply(lavdata@Mp, "[[", "empty.idx"))
+    # note: empty.idx refers to the rows within a group
+    empty_idx <- unlist(lapply(seq_along(lavdata@Mp), function(g) {
+      lavdata@case.idx[[g]][lavdata@Mp[[g]]$empty.idx]
+    }))
     if (length(empty_idx) > 0L) {
       score_matrix <- score_matrix[-empty_idx, , drop = FALSE]
     }

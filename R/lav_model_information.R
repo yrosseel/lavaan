@@ -862,8 +862,8 @@ lav_model_info_firstorder <- function(lavmodel = NULL,
         lavmodel = lavmodel
       )[g]
     } else {
-      totalwt <- sum(unlist(lavdata@weights))
-      fg <- sum(wt) / totalwt
+      sum_wt <- lav_data_sum_weights_group(lavdata)
+      fg <- sum_wt[g] / sum(sum_wt)
     }
 
     # >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
@@ -897,7 +897,7 @@ lav_model_info_firstorder <- function(lavmodel = NULL,
     if (length(lavdata@sampling.weights) == 0) {
       the_n <- lavsamplestats@ntotal
     } else {
-      the_n <- sum(unlist(lavdata@weights))
+      the_n <- sum(lav_data_sum_weights_group(lavdata))
     }
     information <- information / the_n
     for (g in 1:lavsamplestats@ngroups) {

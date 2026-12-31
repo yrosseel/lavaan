@@ -30,18 +30,11 @@ lav_samp_mi_aux_moments <- function(y = NULL, aux = NULL, wt = NULL,
     p_ov <- seq_len(NCOL(y))
     sigma <- out$Sigma[p_ov, p_ov, drop = FALSE]
     mu <- out$Mu[p_ov]
-    n_h1 <- nobs
-    if (length(mp$empty.idx) > 0L) {
-      if (!is.null(wt)) {
-        n_h1 <- n_h1 - sum(wt[mp$empty.idx])
-      } else {
-        n_h1 <- n_h1 - length(mp$empty.idx)
-      }
-    }
+    # note: the empty cases are not part of nobs
     h1 <- lav_mvn_mi_loglik_samp(
       yp = yp, mu = mu, sigma_1 = sigma,
       log2pi = FALSE, minus_two = TRUE
-    ) / n_h1
+    ) / nobs
     # keep the full augmented moments: needed for the two-stage standard
     # errors with auxiliary variables (Savalei & Bentler, 2009)
     list(sigma = sigma, mu = mu, h1 = h1,
@@ -175,10 +168,10 @@ lav_samp_from_data <- function(lavdata = NULL,        # nolint start
 
   # new in 0.6-6
   # if sampling weights have been used, redefine nobs:
-  # per group, we define nobs == sum(wt)
+  # per group, we define nobs == sum(wt) (without the empty cases)
   for (g in seq_len(ngroups)) {
     if (!is.null(wt[[g]])) {
-      nobs[[g]] <- sum(wt[[g]])
+      nobs[[g]] <- lav_data_sum_weights(wt[[g]], mp = mp[[g]])
     }
   }
 
