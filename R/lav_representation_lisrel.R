@@ -1407,8 +1407,10 @@ lav_lisrel_nu0 <- function(mlist = NULL, sample_mean = NULL,
     return(mlist$nu)
   }
 
-  # if nexo > 0, subtract lambda %*% EETA
-  if (length(ov_x_dummy_ov_idx) > 0L) {
+  # if there are dummy lv's (for covariates, or for endogenous observed
+  # variables), subtract lambda %*% EETA: the means of these variables are part
+  # of ALPHA
+  if (length(c(ov_x_dummy_ov_idx, ov_y_dummy_ov_idx)) > 0L) {
     eeta <- lav_lisrel_eeta(mlist,
       mean_x = NULL,
       sample_mean = sample_mean,

@@ -138,7 +138,10 @@ a list with one (nfactor x nfactor) matrix per observation.}
 \item{mdist}{Logical. If TRUE, the (squared)
 Mahalanobis distances of the factor scores (if \code{type = "lv"}) or
 the casewise residuals (if \code{type = "resid"}) are returned as an
-attribute. For two-level models, the distances are based on the estimated
+attribute. If \code{conditional.x = TRUE}, the distances of the factor
+scores are conditional on the exogenous covariates. If there are missing
+values, only the observed variables of each case are used.
+For two-level models, the distances are based on the estimated
 within (or, if \code{level = 2}, between) component of the data, and take into
 account the uncertainty about this component (which depends on the cluster
 size, and the missing values); the between component is not part of the
