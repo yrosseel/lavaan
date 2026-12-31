@@ -2,7 +2,9 @@
 #
 # multilevel: the per-block (within/between) vectors are stacked per group:
 # c(within, between), matching WLS.obs (lav_samp_wls_2l) and the per-group
-# Delta matrix (lav_model_delta)
+# Delta matrix (lav_model_delta); for the variables that are part of both
+# levels, the within-level mean is added to the between-level mean, and is then
+# set to zero ('mean folding', see lav_model_delta), as in WLS.obs
 lav_model_wls_est <- function(lavmodel = NULL, glist = NULL,
                               lavimplied = NULL) {
   # two-level + categorical: the standardized stage-wise layout
@@ -129,10 +131,15 @@ lav_model_wls_est <- function(lavmodel = NULL, glist = NULL,
     ngroups <- nblocks %/% nlevels
     wls_est_2 <- vector("list", length = ngroups)
     for (g in seq_len(ngroups)) {
-      wls_est_2[[g]] <- c(
-        wls_est_1[[(g - 1) * nlevels + 1L]],
-        wls_est_1[[(g - 1) * nlevels + 2L]]
-      )
+      est_w <- wls_est_1[[(g - 1) * nlevels + 1L]]
+      est_b <- wls_est_1[[(g - 1) * nlevels + 2L]]
+      fold <- lav_model_delta_fold_idx(lavmodel = lavmodel, g = g,
+        nrow_w = length(est_w), nrow_b = length(est_b))
+      if (length(fold$w_idx) > 0L) {
+        est_b[fold$b_idx] <- est_b[fold$b_idx] + est_w[fold$w_idx]
+        est_w[fold$w_idx] <- 0
+      }
+      wls_est_2[[g]] <- c(est_w, est_b)
     }
     wls_est_1 <- wls_est_2
   }

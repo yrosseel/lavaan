@@ -87,6 +87,17 @@ lav_m07_implied_raw <- function(lavmodel = NULL, glist = NULL) {
     imp$res.slopes <- lav_model_pi(lavmodel = lavmodel, glist = glist,
                                    delta = FALSE)
   }
+  # lav_model_mu() sets the means of the ordinal variables to zero, but we need
+  # them for the thresholds (see lav_m07_fold_means): use the continuous view
+  mu <- lav_model_mu(
+    lavmodel = lav_m07_model_nocat(lavmodel),
+    glist = if (is.null(glist)) lavmodel@GLIST else glist
+  )
+  if (lavmodel@conditional.x) {
+    imp$res.int <- mu
+  } else {
+    imp$mean <- mu
+  }
   imp$th.raw <- lav_m07_th_raw(lavmodel = lavmodel, glist = glist)
   imp
 }
@@ -166,6 +177,35 @@ lav_m07_set_delta <- function(lavmodel = NULL, glist = NULL) {
   glist
 }
 
+# 'mean folding': the unrestricted statistics contain a single mean (or
+# intercept) for a continuous variable that is part of both levels, stored at
+# the between level, and no mean for an ordinal variable. Therefore, the
+# model-implied within-level mean of a continuous variable is added to its
+# between-level mean, and the (total) mean of an ordinal variable is subtracted
+# from its thresholds. These means are not zero if the variable depends on a
+# covariate with a nonzero mean (conditional.x = FALSE).
+#
+# th, mean_w and mean_b are matrices, with one row per (raw) threshold, or per
+# variable: either the model-implied values (a single column), or the
+# corresponding rows of the Jacobian (one column per parameter)
+lav_m07_fold_means <- function(th = NULL, mean_w = NULL, mean_b = NULL,
+                               th_idx_2 = NULL, bi = NULL) {
+  th <- as.matrix(th)
+  mean_w <- as.matrix(mean_w)
+  mean_b <- as.matrix(mean_b)
+
+  mean_b <- mean_b + mean_w[bi$w2b, , drop = FALSE]
+  mean_w[bi$w2b, ] <- 0
+
+  # ordinal variables: the thresholds absorb the mean
+  th_pos <- which(th_idx_2 > 0L)
+  th[th_pos, ] <- th[th_pos, , drop = FALSE] -
+    mean_b[th_idx_2[th_pos], , drop = FALSE]
+  mean_b[bi$w2b %in% bi$ord_1, ] <- 0
+
+  list(th = th, mean_w = mean_w, mean_b = mean_b)
+}
+
 # model-implied (standardized) statistic vector; one vector per GROUP
 lav_m07_wls_est <- function(lavmodel = NULL, glist = NULL) {
   nlevels <- 2L
@@ -199,6 +239,13 @@ lav_m07_wls_est <- function(lavmodel = NULL, glist = NULL) {
     }
     th_raw2 <- imp$th.raw[[bi$b2]]
     th_idx_2 <- lavmodel@th.idx[[bi$b2]]
+    folded <- lav_m07_fold_means(
+      th = th_raw2, mean_w = mean_w, mean_b = mu_b,
+      th_idx_2 = th_idx_2, bi = bi
+    )
+    th_raw2 <- drop(folded$th)
+    mean_w <- drop(folded$mean_w)
+    mu_b <- drop(folded$mean_b)
 
     ord <- (seq_len(nvar) %in% bi$ord_1)
 
@@ -410,7 +457,9 @@ lav_m07_delta <- function(lavmodel = NULL, glist = NULL) {
       glist2[[m]][] <- 1
     }
   }
-  delta_raw <- lav_model_delta(lavmodel = lavmodel2, glist = glist2)
+  # (the means are folded below, together with the thresholds)
+  delta_raw <- lav_model_delta(lavmodel = lavmodel2, glist = glist2,
+                               fold_means = FALSE)
 
   # raw implied (for the H map)
   imp <- lav_m07_implied_raw(lavmodel, glist = glist)
@@ -457,10 +506,12 @@ lav_m07_delta <- function(lavmodel = NULL, glist = NULL) {
     nb <- NROW(sigma_b)
     bi <- lav_m07_block_info(lavmodel, g = g, nw = nvar, nb = nb)
     if (conditional_x) {
+      mean_w <- imp$res.int[[bi$b1]]
       mu_b <- imp$res.int[[bi$b2]]
       pi_w <- imp$res.slopes[[bi$b1]]
       pi_b <- imp$res.slopes[[bi$b2]]
     } else {
+      mean_w <- imp$mean[[bi$b1]]
       mu_b <- imp$mean[[bi$b2]]
       pi_w <- pi_b <- NULL
     }
@@ -471,10 +522,32 @@ lav_m07_delta <- function(lavmodel = NULL, glist = NULL) {
     #                      int/slope rows B; vech Sb]
     draw <- rbind(th_jac[[bi$b2]], delta_raw[[g]])
 
+    # mean folding: the implied values, and the rows of the Jacobian
+    folded <- lav_m07_fold_means(
+      th = th_raw2, mean_w = mean_w, mean_b = mu_b,
+      th_idx_2 = th_idx_2, bi = bi
+    )
+    nth2 <- length(th_idx_2)
+    nq1 <- if (is.null(pi_w)) 0L else NCOL(pi_w)
+    nq2 <- if (is.null(pi_b)) 0L else NCOL(pi_b)
+    r_th <- seq_len(nth2)
+    r_int1 <- nth2 + (seq_len(nvar) - 1L) * (1L + nq1) + 1L
+    r_int2 <- nth2 + nvar * (1L + nq1) + nvar * (nvar + 1L) / 2L +
+      (seq_len(nb) - 1L) * (1L + nq2) + 1L
+    draw_folded <- lav_m07_fold_means(
+      th = draw[r_th, , drop = FALSE],
+      mean_w = draw[r_int1, , drop = FALSE],
+      mean_b = draw[r_int2, , drop = FALSE],
+      th_idx_2 = th_idx_2, bi = bi
+    )
+    draw[r_th, ] <- draw_folded$th
+    draw[r_int1, ] <- draw_folded$mean_w
+    draw[r_int2, ] <- draw_folded$mean_b
+
     h <- lav_m07_hmat(
-      sigma_w = sigma_w, sigma_b = sigma_b, mu_b = mu_b,
+      sigma_w = sigma_w, sigma_b = sigma_b, mu_b = drop(folded$mean_b),
       pi_w = pi_w, pi_b = pi_b,
-      th_raw2 = th_raw2, th_idx_1 = bi$th_idx_1,
+      th_raw2 = drop(folded$th), th_idx_1 = bi$th_idx_1,
       th_idx_2 = th_idx_2, w2b = bi$w2b
     )
     delta_out[[g]] <- h %*% draw

@@ -1142,7 +1142,7 @@ lav_model_ddelta_dx <- function(lavmodel = NULL, glist = NULL,
 # block-specific MLIST and free-element indices, and dispatches the actual
 # computation to the representation-specific worker.
 #
-# Two-level models (continuous, ML): 'mean folding' (fold_means = TRUE,
+# Two-level models (continuous): 'mean folding' (fold_means = TRUE,
 # the default). For the variables that are shared by both levels, only
 # the SUM of the within-level and the between-level mean is identified;
 # all the (observed-data) statistics in the space of the unrestricted
@@ -1157,7 +1157,9 @@ lav_model_ddelta_dx <- function(lavmodel = NULL, glist = NULL,
 # it is regressed on a within-level covariate with a nonzero mean): the
 # unfolded Jacobian would then lose that part of the scores (wrong
 # 'meat' for the robust standard errors and the scaled test statistics).
-# The gradient is not affected (it gives the same value to both rows).
+# The ML gradient is not affected (it gives the same value to both rows).
+# For the least-squares estimators, lav_model_wls_est() must follow the
+# same convention.
 # Use fold_means = FALSE for the 'complete-data' representation, where
 # the within and between parts are distinct (EM, Louis's method).
 lav_model_delta <- function(lavmodel = NULL, glist = NULL,
@@ -1301,8 +1303,7 @@ lav_model_delta_fold_idx <- function(lavmodel = NULL, g = 1L,
                                      cond2uncond = FALSE) {
   empty <- list(w_idx = integer(0L), b_idx = integer(0L))
   if (!lavmodel@multilevel || !lavmodel@meanstructure ||
-      lavmodel@categorical || lavmodel@group.w.free || lavmodel@correlation ||
-      !lavmodel@estimator %in% c("ML", "REML")) {
+      lavmodel@categorical || lavmodel@group.w.free || lavmodel@correlation) {
     return(empty)
   }
 
