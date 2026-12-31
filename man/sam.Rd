@@ -470,7 +470,14 @@ sam(model = NULL, data = NULL, aux = NULL, cmd = "sem", se = "default",
     An \emph{ordered endogenous} variable in the structural part is
     supported too (with or without covariates): it enters the structural
     model on its latent-response scale, while its thresholds are fixed at
-    their sample-based values.
+    their sample-based values. If the thresholds are equal across groups (or
+    if \code{conditional_x = FALSE}), the thresholds (and the scaling factors)
+    are estimated: in step 1 (from the data of the outcome only) if
+    \code{sam_method = "local"}, and in step 2 if
+    \code{sam_method = "global"}. For the theta parameterization, use
+    \code{sam_method = "global"}: if \code{sam_method = "local"}, the
+    parameters of the ordered outcomes are in the metric of the delta
+    parameterization (with a warning).
 
     When \code{conditional_x = TRUE} is combined with a local
     \code{sam.method}, \code{se = "twostep"} is automatically

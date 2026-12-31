@@ -160,6 +160,19 @@ lav_sam_step1_local <- function(step1 = NULL, fit = NULL, y = NULL,
   x_free[!is.finite(x_free)] <- 0
 
   lavmodel_tmp <- lav_model_set_parameters(fit@Model, x = x_free)
+  # the latent covariances of the measurement blocks that are not part of the
+  # joint model: update THETA (or DELTA)
+  if (!is.null(step1$psi_extra)) {
+    psi_mm <- which(names(fit@Model@GLIST) == "psi")
+    for (i in seq_len(nrow(step1$psi_extra))) {
+      this_mm <- psi_mm[step1$psi_extra$group[i]]
+      this_idx <- match(c(step1$psi_extra$lhs[i], step1$psi_extra$rhs[i]),
+                        fit@Model@dimNames[[this_mm]][[1L]])
+      lavmodel_tmp@GLIST[[this_mm]][rbind(this_idx, rev(this_idx))] <-
+        step1$psi_extra$est[i]
+    }
+    lavmodel_tmp@GLIST <- lav_model_x2glist(lavmodel_tmp, x = x_free)
+  }
   mm_lambda <- mm_theta <- mm_beta <- mm_psi <- mm_nu <- mm_delta <- NULL
 
   # create LAMBDA
@@ -1296,13 +1309,19 @@ lav_sam_jacb_lambda1_g <- function(jacb, step1, g) {
 
 # Numeric jacobian of the stacked structural moments w.r.t. a set of
 # free-parameter rows of step1$PT$est (rows_idx). Used for JACc (rows_idx =
-# keep_idx) and the psi channel (rows_idx = the joint factor (co)variance rows).
+# keep_idx) and the psi channel (rows_idx = the joint factor (co)variance rows;
+# the rows after the last row of step1$PT are those of step1$psi_extra).
 lav_sam_jac_est_rows <- function(rows_idx, step1, fit, groups, meanstructure) {
   conditional_x <- fit@Model@conditional.x
   local_options_1 <- lav_sam_local_options_frozen(step1)
+  n_pt <- length(step1$PT$lhs)
+  extra <- rows_idx > n_pt
   ff <- function(x) {
     step1_1 <- step1
-    step1_1$PT$est[rows_idx] <- x
+    step1_1$PT$est[rows_idx[!extra]] <- x[!extra]
+    if (any(extra)) {
+      step1_1$psi_extra$est[rows_idx[extra] - n_pt] <- x[extra]
+    }
     step1_1 <- lav_sam_step1_local(step1 = step1_1, fit = fit,
       sam_method = step1$sam.method, local_options = local_options_1)
     lav_sam_veta_vec(step1_1, groups, meanstructure, conditional_x)
@@ -1310,7 +1329,8 @@ lav_sam_jac_est_rows <- function(rows_idx, step1, fit, groups, meanstructure) {
   verbose_flag <- lav_verbose()
   lav_verbose(FALSE)
   on.exit(lav_verbose(verbose_flag))
-  numDeriv::jacobian(func = ff, x = step1$PT$est[rows_idx])
+  numDeriv::jacobian(func = ff,
+                     x = c(step1$PT$est, step1$psi_extra$est)[rows_idx])
 }
 
 # Categorical JACb for one group g: numeric jacobian of vech(VETA_g) w.r.t. the
@@ -1844,9 +1864,8 @@ lav_sam_step1_local_jac <- function(step1 = NULL, fit = NULL, p_only = FALSE,
         ja_row <- numeric(ncol(jaca))
         ja_row[mm_col_idx] <- mm_jac_full[mm_ptm_free[k], ]
         # joint partable row for this factor (co)variance (canonical pair)
-        jrow <- which(step1$PT$op == "~~" &
-          ((step1$PT$lhs == bpt$lhs[k] & step1$PT$rhs == bpt$rhs[k]) |
-           (step1$PT$lhs == bpt$rhs[k] & step1$PT$rhs == bpt$lhs[k])))[1]
+        jrow <- lav_sam_psi_row(step1$PT, bpt$lhs[k], bpt$rhs[k],
+                                psi_extra = step1$psi_extra)
         psi_infl_list[[length(psi_infl_list) + 1L]] <- ja_row
         psi_jrow_list <- c(psi_jrow_list, jrow)
       }
@@ -1856,7 +1875,9 @@ lav_sam_step1_local_jac <- function(step1 = NULL, fit = NULL, p_only = FALSE,
   # keep only the free 'measurement' parameters
   pt_1 <- step1$PT
   # only ov.names that are actually used in the measurement models
-  ov_names <- unique(unlist(lapply(step1$MM.FIT, lav_object_vnames, "ov")))
+  # (not the ordered outcomes, see lav_sam_step1_outcome())
+  ov_names <- unique(unlist(lapply(step1$MM.FIT[seq_along(step1$mm.list)],
+                                   lav_object_vnames, "ov")))
   lv_ind <- lav_sam_lv_ind(step1, lavpta)
   lv_struc_only <- as.character(unlist(step1$lv_split$struc_only))
   keep_idx <- lav_sam_meas_keep_idx(pt_1, ov_names, lavmodel, lv_ind,
@@ -2098,6 +2119,17 @@ lav_sam_gamma_eta_pml <- function(step1 = NULL, fit = NULL) {
     ok <- ptm$free[ptm_idx] > 0L
     rows_list[[mm]] <- step1$block.mm.idx[[mm]][ptm_idx][ok]
     cols_list[[mm]] <- ptm$free[ptm_idx][ok]
+    # the latent covariances that are not part of the joint model
+    lv_mm <- unique(unlist(fb@pta$vnames$lv))
+    for (i in which(ptm$op == "~~" & ptm$free > 0L & ptm$user == 3L &
+                    ptm$lhs %in% lv_mm & ptm$rhs %in% lv_mm)) {
+      row <- lav_sam_psi_row(pt_1, ptm$lhs[i], ptm$rhs[i],
+                             psi_extra = step1$psi_extra)
+      if (!is.na(row) && row > length(pt_1$lhs)) {
+        rows_list[[mm]] <- c(rows_list[[mm]], row)
+        cols_list[[mm]] <- c(cols_list[[mm]], ptm$free[i])
+      }
+    }
   }
   rows_idx <- sort(unique(unlist(rows_list)))
 
@@ -2558,9 +2590,9 @@ lav_sam_step1_local_jac_mg <- function(step1 = NULL, fit = NULL,
                     bpt$free > 0L & !duplicated(bpt$free))
       for (k in bpsi) {
         psi_fp <- c(psi_fp, mm_free[k]) # unconstrained block-row index
-        jrow <- which(step1$PT$op == "~~" & step1$PT$group == bpt$group[k] &
-          ((step1$PT$lhs == bpt$lhs[k] & step1$PT$rhs == bpt$rhs[k]) |
-           (step1$PT$lhs == bpt$rhs[k] & step1$PT$rhs == bpt$lhs[k])))[1]
+        jrow <- lav_sam_psi_row(step1$PT, bpt$lhs[k], bpt$rhs[k],
+                                group = bpt$group[k],
+                                psi_extra = step1$psi_extra)
         psi_jr <- c(psi_jr, jrow)
       }
     }
@@ -2652,7 +2684,9 @@ lav_sam_step1_local_jac_mg <- function(step1 = NULL, fit = NULL,
 
   # keep only the free 'measurement' parameters
   pt_1 <- step1$PT
-  ov_names <- unique(unlist(lapply(step1$MM.FIT, lav_object_vnames, "ov")))
+  # (not the ordered outcomes, see lav_sam_step1_outcome())
+  ov_names <- unique(unlist(lapply(step1$MM.FIT[seq_along(step1$mm.list)],
+                                   lav_object_vnames, "ov")))
   lv_ind <- lav_sam_lv_ind(step1, lavpta)
   lv_struc_only <- as.character(unlist(step1$lv_split$struc_only))
   keep_idx <- lav_sam_meas_keep_idx(pt_1, ov_names, lavmodel, lv_ind,

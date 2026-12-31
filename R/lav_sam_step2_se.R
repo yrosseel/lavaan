@@ -597,12 +597,21 @@ lav_sam_step2_se <- function(fit = NULL, joint = NULL,
                            "twostep.huber.white") &&
       !tsrobust_condx_flag && length(step2$int.free.idx) > 0L) {
     pos <- match(step2$int.free.idx, step1$step1.free.idx)
-    if (!anyNA(pos)) {
-      n_int <- length(pos)
-      step2_free_idx <- c(step2_free_idx, step1_free_idx[pos])
-      step1_free_idx <- step1_free_idx[-pos]
-      step1_free_idx_orig <- step1_free_idx_orig[-pos]
-      sigma_11 <- sigma_11[-pos, -pos, drop = FALSE]
+    int_free_idx <- step1_free_idx[pos]
+    # the thresholds of the ordered outcomes are not always estimated in step 1
+    if (anyNA(pos) && !is.null(pt_free_joint)) {
+      int_free_idx[is.na(pos)] <-
+        pt_free_joint[match(step2$int.free.idx[is.na(pos)], step1$PT.free)]
+      pos <- pos[!is.na(pos)]
+    }
+    if (!anyNA(int_free_idx)) {
+      n_int <- length(int_free_idx)
+      step2_free_idx <- c(step2_free_idx, int_free_idx)
+      if (length(pos) > 0L) {
+        step1_free_idx <- step1_free_idx[-pos]
+        step1_free_idx_orig <- step1_free_idx_orig[-pos]
+        sigma_11 <- sigma_11[-pos, -pos, drop = FALSE]
+      }
     }
   }
 

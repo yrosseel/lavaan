@@ -1985,7 +1985,8 @@ lav_sam_table <- function(joint = NULL, step1 = NULL, fit_pa = NULL,
                           mm_args = list(), struc_args = list(),
                           sam_method = "local",
                           local_options = list(), global_options = list()) {
-  mm_fit <- step1$MM.FIT
+  # (not the ordered outcomes, see lav_sam_step1_outcome())
+  mm_fit <- step1$MM.FIT[seq_along(step1$mm.list)]
 
   # the test statistic of each block: the standard chi-square, unless a
   # scaled test was requested (test = at the top level, or in mm_args): then

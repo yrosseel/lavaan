@@ -541,6 +541,39 @@ lav_sam_step1 <- function(cmd = "sem", mm_list = NULL, mm_args = list(),
     }
   } # measurement block
 
+  # local SAM: ordered outcomes with thresholds that are equal across groups
+  # (or with a free scaling factor): they are not part of any measurement
+  # block; estimate their thresholds and scaling factors here, and store the
+  # fit after those of the measurement blocks
+  # (global SAM: these parameters are estimated in step 2)
+  if (sam_method %in% c("local", "fsr", "cfsr")) {
+    for (y_name in lav_sam_outcome_names(fit, linked = TRUE)) {
+      out_fit <- lav_sam_step1_outcome(
+        fit = fit, pt_1 = pt_1, y_name = y_name,
+        slot_options = slot_options_mm
+      )
+      mm <- length(mm_fit) + 1L
+      mm_fit[[mm]] <- out_fit$fit
+      block_mm_idx[[mm]] <- out_fit$mm_idx
+      block_ptm_idx[[mm]] <- out_fit$ptm_idx
+      ptm <- out_fit$fit@ParTable
+      pt_idx <- out_fit$mm_idx[out_fit$ptm_idx]
+      pt_1$est[pt_idx] <- ptm$est[out_fit$ptm_idx]
+      par_idx <- pt_free[pt_idx]
+      step1_free_idx <- c(step1_free_idx, sort.int(par_idx))
+      if (!lavoptions$se %in% c("none", "bootstrap")) {
+        pt_1$se[pt_idx] <- ptm$se[out_fit$ptm_idx]
+        ptm_free <- ptm$free
+        if (out_fit$fit@Model@ceq.simple.only) {
+          ptm_free[ptm_free > 0L] <- seq_len(out_fit$fit@Model@nx.unco)
+        }
+        keep_idx <- ptm_free[out_fit$ptm_idx]
+        sigma_11_1[par_idx, par_idx] <-
+          lavTech(out_fit$fit, "vcov")[keep_idx, keep_idx, drop = FALSE]
+      }
+    }
+  }
+
   # only keep 'measurement part' parameters in Sigma.11
   if (!lavoptions$se %in% c("none", "bootstrap")) {
     sigma_11_1 <- sigma_11_1[step1_free_idx, step1_free_idx, drop = FALSE]
@@ -556,8 +589,198 @@ lav_sam_step1 <- function(cmd = "sem", mm_list = NULL, mm_args = list(),
     block.ptm.idx = block_ptm_idx,
     PT.free = pt_free,
     mm.list = mm_list, PT = pt_1,
-    lv_split = lv_split
+    lv_split = lv_split,
+    psi_extra = lav_sam_psi_extra(
+      fit = fit, pt_1 = pt_1, mm_fit = mm_fit[seq_len(n_mmblocks)]
+    )
   )
 
   step1
+}
+
+# categorical data (or a correlation structure): the covariances between the
+# latent variables of a measurement block that are not a parameter of the
+# joint model (for example, the joint model contains f2 ~ f1, but both factors
+# are part of the same block because of a cross-loading); in these settings, the
+# residual variances (or the scaling factors) of the indicators are a function
+# of all the (co)variances of the latent variables; returns NULL if there are
+# none
+lav_sam_psi_extra <- function(fit = NULL, pt_1 = NULL, mm_fit = list()) {
+  if (!(fit@Model@categorical || fit@Model@correlation) ||
+      fit@Data@nlevels > 1L) {
+    return(NULL)
+  }
+  out <- NULL
+  for (mm in seq_along(mm_fit)) {
+    ptm <- mm_fit[[mm]]@ParTable
+    lv <- unique(unlist(mm_fit[[mm]]@pta$vnames$lv))
+    group <- if (is.null(ptm$group)) rep(1L, length(ptm$lhs)) else ptm$group
+    idx <- which(ptm$op == "~~" & ptm$lhs != ptm$rhs & ptm$free > 0L &
+                 ptm$lhs %in% lv & ptm$rhs %in% lv)
+    for (i in idx) {
+      if (is.na(lav_sam_psi_row(pt_1, ptm$lhs[i], ptm$rhs[i], group[i]))) {
+        out <- rbind(out, data.frame(
+          lhs = ptm$lhs[i], rhs = ptm$rhs[i], group = group[i],
+          est = ptm$est[i], stringsAsFactors = FALSE
+        ))
+      }
+    }
+  }
+  out
+}
+
+# the row of a latent (co)variance in the parameter table of the joint model;
+# if there is no such row, the row in psi_extra (see lav_sam_psi_extra()) plus
+# the number of rows of the parameter table (or NA)
+lav_sam_psi_row <- function(pt_1 = NULL, lhs = "", rhs = "", group = 1L,
+                            psi_extra = NULL) {
+  find <- function(x) {
+    x_group <- if (is.null(x$group)) 1L else x$group
+    which(x_group == group &
+          ((x$lhs == lhs & x$rhs == rhs) | (x$lhs == rhs & x$rhs == lhs)))
+  }
+  row <- find(pt_1)
+  row <- row[pt_1$op[row] == "~~"]
+  if (length(row) == 0L && !is.null(psi_extra)) {
+    row <- length(pt_1$lhs) + find(psi_extra)
+  }
+  row[1]
+}
+
+# the ordered outcomes: ordered (endogenous) variables in the structural part
+# that are not an indicator of a latent variable
+# linked = TRUE: multiple groups; only the outcomes with thresholds that are
+# equal across groups, or with a free scaling factor
+lav_sam_outcome_names <- function(fit = NULL, linked = FALSE) {
+  if (!fit@Model@categorical || fit@Data@nlevels > 1L) {
+    return(character(0L))
+  }
+  pt_1 <- fit@ParTable
+  y_names <- unique(pt_1$lhs[pt_1$op == "~"])
+  y_names <- y_names[y_names %in% pt_1$lhs[pt_1$op == "|"] &
+                     !y_names %in% pt_1$rhs[pt_1$op %in% c("=~", "<~")]]
+  if (!linked) {
+    return(y_names)
+  }
+  if (fit@Data@ngroups == 1L) {
+    return(character(0L))
+  }
+  y_names[vapply(y_names, function(y_name) {
+    any(pt_1$free[pt_1$lhs == y_name & pt_1$op == "~*~"] > 0L) ||
+      !identical(lav_sam_outcome_link(pt_1, y_name),
+                 unique(pt_1$group[pt_1$lhs == y_name & pt_1$op == "|"]))
+  }, logical(1L))]
+}
+
+# for each group: the first group with the same thresholds (at least one)
+lav_sam_outcome_link <- function(pt_1 = NULL, y_name = "") {
+  th_idx <- which(pt_1$lhs == y_name & pt_1$op == "|" & pt_1$free > 0L)
+  group <- pt_1$group[th_idx]
+  link <- unique(pt_1$group[pt_1$lhs == y_name & pt_1$op == "|"])
+  names(link) <- link
+  con <- lav_sam_step2_int_con(pt_1 = pt_1, par_idx = th_idx)
+  if (is.null(con)) {
+    lav_msg_stop(gettextf(
+      "the constraints on the thresholds of the observed outcome %s are not
+       supported by sam().", dQuote(y_name, q = FALSE)))
+  }
+  for (i in seq_len(nrow(con))) {
+    pair <- as.character(group[which(con[i, ] != 0)])
+    link[link %in% link[pair]] <- min(link[pair])
+  }
+  unname(link)
+}
+
+# estimate the thresholds and the scaling factors of an ordered outcome (all
+# groups); the mean of the latent response is free, unless it is needed for
+# identification (the first group with these thresholds)
+lav_sam_step1_outcome <- function(fit = NULL, pt_1 = NULL, y_name = "",
+                                  slot_options = NULL) {
+  if (fit@Model@parameterization != "delta" ||
+      !slot_options$estimator %in% c("WLS", "DWLS", "ULS")) {
+    lav_msg_stop(gettextf(
+      "the thresholds (or scaling factors) of the observed outcome %1$s are
+       constrained across groups; in this setting, sam_method = \"local\"
+       is only available for least-squares estimators and the delta
+       parameterization; use sam_method = %2$s instead.",
+      dQuote(y_name, q = FALSE), dQuote("global", q = FALSE)))
+  }
+  pt_1 <- as.data.frame(pt_1, stringsAsFactors = FALSE)
+  groups <- unique(pt_1$group[pt_1$lhs == y_name & pt_1$op == "|"])
+  link <- lav_sam_outcome_link(pt_1, y_name)
+
+  # is there enough information to estimate the mean and the scale?
+  for (g in groups[link != groups]) {
+    n_th <- sum(pt_1$lhs == y_name & pt_1$op == "|" & pt_1$group == g)
+    sc_free <- any(pt_1$free[pt_1$lhs == y_name & pt_1$op == "~*~" &
+                             pt_1$group == g] > 0L)
+    if (sc_free && n_th < 2L) {
+      lav_msg_stop(gettextf(
+        "the scaling factor of the observed outcome %1$s is free in group
+         %2$s, but it can not be estimated from its (single) threshold in
+         step 1; use sam_method = %3$s instead.",
+        dQuote(y_name, q = FALSE), g, dQuote("global", q = FALSE)))
+    }
+  }
+
+  # parameter table
+  own_idx <- which(pt_1$lhs == y_name & (pt_1$op %in% c("|", "~*~", "~1") |
+    (pt_1$op == "~~" & pt_1$rhs == y_name)))
+  own <- setdiff(c(pt_1$plabel[own_idx], pt_1$label[own_idx]), "")
+  con_idx <- which(pt_1$op == "==" & pt_1$lhs %in% own & pt_1$rhs %in% own)
+  mm_idx <- c(own_idx, con_idx)
+  ptm <- pt_1[mm_idx, , drop = FALSE]
+  ptm$est <- ptm$se <- ptm$start <- NULL
+  ptm$lower <- ptm$upper <- NULL
+  int_idx <- which(ptm$op == "~1")
+  int_free <- (link != groups)[match(ptm$group[int_idx], groups)]
+  ptm$free[int_idx] <- ifelse(int_free, max(ptm$free) + seq_along(int_idx), 0L)
+  ptm$ustart[int_idx] <- ifelse(int_free, as.numeric(NA), 0)
+  ptm$label[int_idx] <- ""
+  # the intercepts and the (residual) variances: not a step 1 parameter
+  ptm$user[ptm$op %in% c("~1", "~~")] <- 3L
+  if (fit@Model@conditional.x) {
+    for (g in groups) {
+      for (x in fit@Data@ov.names.x[[match(g, groups)]]) {
+        ptm <- lav_pt_add(ptm, add = list(
+          lhs = y_name, op = "~", rhs = x, user = 3L,
+          free = max(ptm$free) + 1L, exo = 1L, block = g, group = g
+        ))
+      }
+    }
+  }
+  ptm <- lav_pt_complete(ptm)
+
+  # data: the outcome only (and the covariates if conditional.x = TRUE)
+  ngroups <- fit@Data@ngroups
+  slot_data <- lav_data_update_subset(fit@Data,
+    ov_names = rep(list(y_name), ngroups))
+  if (fit@Model@conditional.x) {
+    slot_data@ov.names.x <- fit@Data@ov.names.x
+    slot_data@eXo <- fit@Data@eXo
+    ov_keep_idx <- which(fit@Data@ov$name %in%
+      c(y_name, unlist(fit@Data@ov.names.x)))
+    slot_data@ov <- lapply(fit@Data@ov, "[", ov_keep_idx)
+  } else {
+    slot_data@ov.names.x <- rep(list(character(0L)), ngroups)
+    slot_data@eXo <- vector("list", ngroups)
+  }
+  slot_options$categorical <- TRUE
+  slot_options$.categorical <- TRUE
+  slot_options$bounds <- "none"
+  slot_options$optim.bounds <- list()
+  slot_options$test <- "standard"
+  out <- lavaan(
+    model = ptm, slot_data = slot_data, slot_options = slot_options,
+    debug = FALSE, verbose = FALSE
+  )
+  if (!lavInspect(out, "converged")) {
+    lav_msg_warn(gettextf(
+      "the model for the thresholds of %s did not converge!",
+      dQuote(y_name, q = FALSE)))
+  }
+  list(
+    fit = out, mm_idx = mm_idx,
+    ptm_idx = which(out@ParTable$free > 0L & out@ParTable$user != 3L)
+  )
 }
