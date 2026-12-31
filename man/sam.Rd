@@ -503,6 +503,8 @@ sam(model = NULL, data = NULL, aux = NULL, cmd = "sem", se = "default",
     equal intercepts but free loadings), this is not possible for
     \code{sam_method = "local"}: a warning is given, and
     \code{sam_method = "global"} should be used instead.
+    For categorical data, the means of the latent variables are based on the
+    thresholds (given the measurement parameters of step 1).
 
     For multilevel models, \code{conditional_x = TRUE} is replaced by
     \code{conditional_x = FALSE} (with a warning).

@@ -182,6 +182,9 @@ lav_sam_step1_local <- function(step1 = NULL, fit = NULL, y = NULL,
     mm_delta <- lavmodel_tmp@GLIST[delta_idx]
   }
 
+  # TAU
+  mm_tau <- lavmodel_tmp@GLIST[names(fit@Model@GLIST) == "tau"]
+
   # BETA/PSI
   if (lv_higherorder_flag) {
     beta_idx <- which(names(fit@Model@GLIST) == "beta")
@@ -482,7 +485,25 @@ lav_sam_step1_local <- function(step1 = NULL, fit = NULL, y = NULL,
     # compute EETA
     if (lavoptions$meanstructure) {
       if (lsam_analytic_flag[b]) {
-        eeta[[b]] <- lav_sam_eeta(m = mb, ybar = ybar, mm_nu = mm_nu[[b]])
+        mb_mean <- mb
+        if (!is.null(step1$th_obs)) {
+          # categorical data: use the thresholds
+          th_idx_b <- fit@SampleStats@th.idx[[b]]
+          tmp <- lav_sam_cat_ybar(
+            th = step1$th_obs[[b]], th_idx = th_idx_b, th_w = step1$th_w[[b]],
+            tau = mm_tau[[b]], delta = drop(mm_delta[[b]])
+          )
+          ybar <- tmp$ybar
+          if (!lv_interaction_flag) {
+            mb_mean <- lav_sam_cat_mapping_mean(
+              m = mb, mm_lambda = this_lambda, w = tmp$w,
+              ord_idx = unique(th_idx_b[th_idx_b > 0L]),
+              skip_idx = dummy_lv_idx
+            )
+          }
+        }
+        eeta[[b]] <- lav_sam_eeta(m = mb_mean, ybar = ybar,
+                                  mm_nu = mm_nu[[b]])
       } else {
         # EETA is constrained somehow
         lav_msg_stop(gettext("not ready yet"))
@@ -1272,7 +1293,8 @@ lav_sam_jac_est_rows <- function(rows_idx, step1, fit, groups, meanstructure) {
 # Categorical JACb for one group g: numeric jacobian of vech(VETA_g) w.r.t. the
 # off-diagonal (poly)choric correlations and the free continuous variances of
 # step1$COV[[g]] (keeping theta.mm fixed), with the columns mapped (by label)
-# into group g's joint WLS.obs vector. Thresholds/means stay zero. Under
+# into group g's joint WLS.obs vector. The thresholds (and the negative means)
+# of step1$th_obs[[g]] are only needed if there is a mean structure. Under
 # conditional.x the y-on-x slopes (step1$SLOPES[[g]], raw probit metric) are
 # perturbed as well: the structural moments include RS_eta = M %*% slopes.
 lav_sam_jacb_cat_g <- function(g, step1, fit, joint_labels_g, meanstructure) {
@@ -1289,6 +1311,12 @@ lav_sam_jacb_cat_g <- function(g, step1, fit, joint_labels_g, meanstructure) {
     slopes_g <- step1$SLOPES[[g]]
     x0 <- c(x0, as.vector(slopes_g)) # column-major, like lav_mat_vec()
   }
+  # the thresholds (and the negative means): only for EETA
+  th_flag <- meanstructure && !is.null(step1$th_obs)
+  n_x0 <- length(x0)
+  if (th_flag) {
+    x0 <- c(x0, step1$th_obs[[g]])
+  }
   ffb_cat <- function(xx) {
     step1_1 <- step1
     this_cov <- step1$COV[[g]]
@@ -1301,9 +1329,12 @@ lav_sam_jacb_cat_g <- function(g, step1, fit, joint_labels_g, meanstructure) {
     }
     step1_1$COV[[g]] <- this_cov
     if (conditional_x) {
-      step1_1$SLOPES[[g]] <- matrix(xx[-seq_len(n_covvar)],
+      step1_1$SLOPES[[g]] <- matrix(xx[n_covvar + seq_along(slopes_g)],
                                     nrow = nrow(slopes_g),
                                     ncol = ncol(slopes_g))
+    }
+    if (th_flag) {
+      step1_1$th_obs[[g]] <- xx[-seq_len(n_x0)]
     }
     step1_1 <- lav_sam_step1_local(step1 = step1_1, fit = fit,
       sam_method = step1$sam.method,
@@ -1336,6 +1367,11 @@ lav_sam_jacb_cat_g <- function(g, step1, fit, joint_labels_g, meanstructure) {
     my_labels <- c(my_labels,
       paste0(rep(ov_g, times = length(x_names_g)), "~",
              rep(x_names_g, each = nvar_g)))
+  }
+  if (th_flag) {
+    th_idx_g <- fit@SampleStats@th.idx[[g]]
+    my_labels <- c(my_labels,
+      lav_sam_wls_obs_labels(ov_g, th_idx_g)[seq_along(th_idx_g)])
   }
   col_idx <- match(my_labels, joint_labels_g)
   if (anyNA(col_idx)) {

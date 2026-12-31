@@ -583,6 +583,12 @@ sam <- function(model = NULL,
     out <- lav_sam_get_cov_ybar(fit = fit, local_options = local_options)
     step1$COV  <- out$COV
     step1$YBAR <- out$YBAR
+    # categorical: the latent means are based on the thresholds
+    if (fit@Model@categorical && fit@Data@nlevels == 1L) {
+      th_out <- lav_sam_get_th(fit = fit, mm_fit = step1$MM.FIT)
+      step1$th_obs <- th_out$th_obs
+      step1$th_w <- th_out$th_w
+    }
     if (fit@Model@conditional.x) {
       step1$SLOPES <- out$SLOPES # res.slopes of y on x
     }

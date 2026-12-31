@@ -46,7 +46,7 @@ lav_sam_step2_int_idx <- function(pt_1 = NULL, reg_idx = integer(0L),
   setdiff(int_idx, reg_idx)
 }
 
-# local SAM (single level, continuous data): the intercepts of the joint model
+# local SAM (single level): the intercepts (and the thresholds) of the joint model
 # must agree with the structural model: the intercepts of the endogenous latent
 # variables are free in FIT.PA, but (often) fixed to zero in the joint model,
 # for identification; their effect is absorbed by the other (free) intercepts:
@@ -65,8 +65,7 @@ lav_sam_step2_int_adjust <- function(fit = NULL, fit_pa = NULL, pt_1 = NULL,
                                      pts_idx = integer(0L),
                                      pt_idx = integer(0L)) {
   out <- list(PT = pt_1, int.idx = integer(0L), int.con = NULL, jac = NULL)
-  if (!fit@Model@meanstructure || fit@Model@categorical ||
-      fit@pta$nlevels > 1L ||
+  if (!fit@Model@meanstructure || fit@pta$nlevels > 1L ||
       length(unlist(fit@pta$vnames$lv.composite)) > 0L ||
       length(unlist(fit@pta$vnames$lv.interaction)) > 0L) {
     return(out)
@@ -94,8 +93,8 @@ lav_sam_step2_int_adjust <- function(fit = NULL, fit_pa = NULL, pt_1 = NULL,
   # the free intercepts that may change: indicators, latent variables, and
   # observed outcomes
   eqs_y <- unique(pt_1$lhs[pt_1$op == "~"])
-  par_idx <- which(pt_1$op == "~1" & pt_1$free > 0L & pt_1$exo == 0L &
-    (pt_1$lhs %in% c(lv_names, eqs_y) | seq_along(pt_1$op) %in% int_idx))
+  par_idx <- which(pt_1$op %in% c("~1", "|") & pt_1$free > 0L &
+    pt_1$exo == 0L & (pt_1$lhs %in% c(lv_names, eqs_y) | seq_along(pt_1$op) %in% int_idx))
   if (length(par_idx) == 0L) {
     return(out)
   }
@@ -177,8 +176,7 @@ lav_sam_step2_int_adjust <- function(fit = NULL, fit_pa = NULL, pt_1 = NULL,
 lav_sam_step2_int_user_idx <- function(fit = NULL, pt_1 = NULL,
                                        lv_names = character(0L)) {
   none <- integer(0L)
-  if (!fit@Model@meanstructure || fit@Model@categorical ||
-      fit@pta$nlevels > 1L ||
+  if (!fit@Model@meanstructure || fit@pta$nlevels > 1L ||
       length(unlist(fit@pta$vnames$lv.composite)) > 0L ||
       length(unlist(fit@pta$vnames$lv.interaction)) > 0L) {
     return(none)
@@ -193,8 +191,8 @@ lav_sam_step2_int_user_idx <- function(fit = NULL, pt_1 = NULL,
     pt_1$lhs %in% lv_names & pt_1$lhs %in% eqs_y)
   # all the intercepts that can change
   ind_names <- unique(pt_1$rhs[pt_1$op == "=~"])
-  par_idx <- which(pt_1$op == "~1" & pt_1$free > 0L & pt_1$exo == 0L &
-    pt_1$lhs %in% c(lv_names, eqs_y, ind_names))
+  par_idx <- which(pt_1$op %in% c("~1", "|") & pt_1$free > 0L &
+    pt_1$exo == 0L & pt_1$lhs %in% c(lv_names, eqs_y, ind_names))
   if (length(idx) == 0L || length(par_idx) == 0L) {
     return(none)
   }
@@ -279,8 +277,9 @@ lav_sam_step2_int_con <- function(pt_1 = NULL, par_idx = integer(0L)) {
 # the means of the observed variables are the same as when the intercepts of
 # the latent variables (rows lv_idx) are equal to lv_est; if v contains all the
 # observed and latent variables, and v = m + A v + e, the means are
-# (I - A)^{-1} m, which is linear in the intercepts (m); returns NULL if there
-# is no (unique) solution
+# (I - A)^{-1} m, which is linear in the intercepts (m); for an ordered
+# variable, the thresholds minus the mean of the latent response must be the
+# same; returns NULL if there is no (unique) solution
 lav_sam_step2_int_solve <- function(pt_1 = NULL, est = NULL,
                                     lv_idx = integer(0L),
                                     lv_est = numeric(0L),
@@ -309,9 +308,16 @@ lav_sam_step2_int_solve <- function(pt_1 = NULL, est = NULL,
       return(NULL)
     }
     dimnames(ia_inv) <- dimnames(a)
+    # one row per observed variable, or one row per threshold
+    th <- which(pt_1$op == "|" & pt_1$group == g & pt_1$lhs %in% ov)
+    ov <- c(setdiff(ov, pt_1$lhs[th]), pt_1$lhs[th])
+    th <- c(rep(0L, length(ov) - length(th)), th)
     lhs_g <- matrix(0, length(ov), npar)
-    par_g <- which(pt_1$group[par_idx] == g)
+    par_g <- which(pt_1$group[par_idx] == g & pt_1$op[par_idx] == "~1")
     lhs_g[, par_g] <- ia_inv[ov, pt_1$lhs[par_idx[par_g]], drop = FALSE]
+    th_pos <- match(th, par_idx)
+    th_row <- which(!is.na(th_pos))
+    lhs_g[cbind(th_row, th_pos[th_row])] <- -1
     fix_g <- fix_idx[pt_1$group[fix_idx] == g]
     rhs_g <- numeric(length(ov))
     if (length(fix_g) > 0L) {

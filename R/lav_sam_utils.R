@@ -601,6 +601,113 @@ lav_sam_eeta <- function(m = NULL, ybar = NULL, mm_nu = NULL) {
   m %*% (ybar - mm_nu)
 }
 
+# categorical data (single level): the thresholds (and the negative means of
+# the numeric variables) per group, together with the weights of these
+# statistics in the measurement blocks; needed to compute EETA
+lav_sam_get_th <- function(fit = NULL, mm_fit = NULL) {
+  ngroups <- fit@Data@ngroups
+  th_list <- w_list <- vector("list", ngroups)
+  th_idx <- fit@SampleStats@th.idx
+  for (g in seq_len(ngroups)) {
+    if (fit@Model@conditional.x) {
+      th <- fit@SampleStats@res.th[[g]]
+      ov_names <- fit@pta$vnames$ov.nox[[g]]
+    } else {
+      th <- fit@SampleStats@th[[g]]
+      ov_names <- fit@Data@ov.names[[g]]
+    }
+    th <- as.numeric(th)
+    # the means of the numeric variables: change the sign, as in WLS.obs
+    th[th_idx[[g]] == 0L] <- -1 * th[th_idx[[g]] == 0L]
+    # default: the inverse of the asymptotic variance of a single threshold
+    # (or a mean, up to a constant)
+    w <- rep(1, length(th))
+    ord <- th_idx[[g]] > 0L
+    p <- stats::pnorm(th[ord])
+    w[ord] <- stats::dnorm(th[ord])^2 / pmax(p * (1 - p), 1e-10)
+    # use the weights of the measurement blocks (if any)
+    labels <- lav_sam_wls_obs_labels(ov_names, th_idx[[g]])[seq_along(th)]
+    for (fit_mm in mm_fit) {
+      if (!fit_mm@Model@categorical ||
+          !fit_mm@Options$estimator %in% c("WLS", "DWLS", "ULS")) {
+        next
+      }
+      w_mm <- fit_mm@SampleStats@WLS.VD[[g]]
+      if (is.null(w_mm)) {
+        w_mm <- diag(as.matrix(fit_mm@SampleStats@WLS.V[[g]]))
+      }
+      mm_th_idx <- fit_mm@SampleStats@th.idx[[g]]
+      mm_names <- if (fit_mm@Model@conditional.x) {
+        fit_mm@pta$vnames$ov.nox[[g]]
+      } else {
+        fit_mm@Data@ov.names[[g]]
+      }
+      mm_labels <- lav_sam_wls_obs_labels(mm_names, mm_th_idx)
+      pos <- match(mm_labels[seq_along(mm_th_idx)], labels)
+      w_mm <- w_mm[seq_along(mm_th_idx)]
+      ok <- !is.na(pos) & is.finite(w_mm) & w_mm > 0
+      w[pos[ok]] <- w_mm[ok]
+    }
+    th_list[[g]] <- th
+    w_list[[g]] <- w
+  }
+  list(th_obs = th_list, th_w = w_list)
+}
+
+# categorical data: the means of the latent responses (Mu = Nu + Lambda Alpha)
+# implied by the sample thresholds th, given the thresholds (tau) and the scaling
+# factors (delta) of the model: th = delta * (tau - Mu); if a variable has
+# several thresholds, their weighted average is used; also returns the
+# (total) weight per variable
+lav_sam_cat_ybar <- function(th = NULL, th_idx = NULL, th_w = NULL,
+                             tau = NULL, delta = NULL) {
+  nvar <- length(delta)
+  v_of <- th_idx
+  v_of[th_idx == 0L] <- which(!seq_len(nvar) %in% th_idx)
+  tau_all <- numeric(length(th))
+  tau_all[th_idx > 0L] <- tau
+  mu <- tau_all - th / delta[v_of]
+  w <- vapply(seq_len(nvar), function(j) sum(th_w[v_of == j]), numeric(1L))
+  ybar <- vapply(seq_len(nvar), function(j) {
+    sum(th_w[v_of == j] * mu[v_of == j])
+  }, numeric(1L)) / w
+  list(ybar = ybar, w = w * delta^2)
+}
+
+# categorical data: the mapping matrix for EETA; for the factors with ordered
+# indicators, EETA is the weighted least squares solution for Alpha, given
+# the measurement parameters and the thresholds; if the thresholds are equal
+# across groups, this is the same solution as in the measurement block; the
+# rows of the other latent variables are those of the mapping matrix M
+lav_sam_cat_mapping_mean <- function(m = NULL, mm_lambda = NULL, w = NULL,
+                                     ord_idx = integer(0L),
+                                     skip_idx = integer(0L)) {
+  nz <- mm_lambda != 0
+  nz[, skip_idx] <- FALSE
+  # all the factors that are connected with an ordered indicator
+  lv_idx <- which(colSums(nz[ord_idx, , drop = FALSE]) > 0)
+  repeat {
+    ov_idx <- which(rowSums(nz[, lv_idx, drop = FALSE]) > 0)
+    lv_new <- which(colSums(nz[ov_idx, , drop = FALSE]) > 0)
+    if (length(lv_new) == length(lv_idx)) {
+      break
+    }
+    lv_idx <- lv_new
+  }
+  if (length(lv_idx) == 0L) {
+    return(m)
+  }
+  lambda <- mm_lambda[ov_idx, lv_idx, drop = FALSE]
+  tlw <- t(lambda * w[ov_idx])
+  m_new <- try(solve(tlw %*% lambda, tlw), silent = TRUE)
+  if (inherits(m_new, "try-error")) {
+    return(m)
+  }
+  m[lv_idx, ] <- 0
+  m[lv_idx, ov_idx] <- m_new
+  m
+}
+
 # Per-missing-pattern Bartlett factor scores and their measurement-error
 # covariances, for the lv-interaction (casewise) machinery under
 # missing = "ml"/"ml.x".
