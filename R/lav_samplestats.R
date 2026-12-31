@@ -1296,7 +1296,21 @@ lav_samp_from_data <- function(lavdata = NULL,        # nolint start
             # itself never reads this slot (it uses the fast kernel, or
             # recomputes via lav_object_gamma -- see lav_test_browne)
             if (estimator %in% c("ULS", "DWLS") &&
-                "robust.sem.nt" %in% lavoptions$se) {
+                "robust.sem.nt" %in% lavoptions$se && anyNA(y)) {
+              # pairwise deletion
+              nacov[[g]] <-
+                lav_samp_gamma_nt_pairwise(
+                  m_y = y,
+                  m_cov = cov[[g]],
+                  m_mean = mean[[g]],
+                  x_idx = x_idx[[g]],
+                  fixed_x = fixed_x,
+                  conditional_x = conditional_x,
+                  meanstructure = meanstructure,
+                  slopestructure = conditional_x
+                )
+            } else if (estimator %in% c("ULS", "DWLS") &&
+                       "robust.sem.nt" %in% lavoptions$se) {
               nacov[[g]] <-
                 lav_samp_gamma_nt(
                   m_y = y,
