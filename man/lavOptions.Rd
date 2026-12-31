@@ -1367,6 +1367,10 @@ Optimization options:
       \code{bounds = "wide"}, lower and upper bounds are computed for
       observed and latent variances, and factor loadings; but the range of
       the bounds is enlarged (allowing again for slightly negative variances).
+      There is no upper bound for a latent variance if its metric is
+      determined by another group (\code{std_lv = TRUE} and equal factor
+      loadings), or if the indicators are ordered variables with free scaling
+      factors.
       For multilevel models, the bounds are computed for each level
       separately, using the within and between variances of the unrestricted
       (h1) model (see the \code{upper_factor_between} element of the

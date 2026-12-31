@@ -623,7 +623,9 @@ lav_sam_step1_local <- function(step1 = NULL, fit = NULL, y = NULL,
     # d_std holds the rescaling factors (1 = no rescaling); when lv
     # interactions are present, we will need them to express the factor
     # scores (and related matrices) in the same standardized metric
+    # (std_flag: which variables are rescaled? d_std may be (numerically) one)
     d_std <- rep(1, ncol(veta[[b]]))
+    std_flag <- rep(FALSE, length(d_std))
     if (fit@Options$std.lv) {
       # we should only standardize the LVs, not the observed variables
       # (dummy lvs); but note that the cross-blocks between the dummy lvs
@@ -637,20 +639,35 @@ lav_sam_step1_local <- function(step1 = NULL, fit = NULL, y = NULL,
       if (!lv_higherorder_flag) { # if higher-order, already remapped
         dummy_lv_idx1 <- match(lv_names_b[dummy_lv_idx], lv_names1)
       }
-      if (length(dummy_lv_idx1) == 0L) {
-        d_std <- sqrt(diag(veta[[b]]))
-        veta[[b]] <- stats::cov2cor(veta[[b]])
-      } else {
-        d_std[-dummy_lv_idx1] <- sqrt(diag(veta[[b]]))[-dummy_lv_idx1]
-        veta[[b]] <- t(veta[[b]] / d_std) / d_std
+      # and only the LVs with a variance that is fixed to one: if the factor
+      # loadings are equal across groups, the variances are only fixed in the
+      # first group; in the other groups, they are free, and the scale of the
+      # LVs is determined by the factor loadings
+      std_flag <- !seq_along(d_std) %in% dummy_lv_idx1 &
+        lav_sam_unit_var_flag(pt_1 = step1$PT, lv_names = lv_names1,
+                              block = b)
+      var_lv <- diag(veta[[b]])
+      # conditional.x, continuous data: the measurement blocks are fitted
+      # unconditionally, and the total variance is one (not the residual
+      # variance, given the covariates); for categorical data, the blocks are
+      # fitted with conditional.x = TRUE, and it is the residual variance
+      total_flag <- fit@Model@conditional.x && !fit@Model@categorical
+      if (total_flag) {
+        slopes_b <- step1$SLOPES[[b]]
+        if (is.null(slopes_b)) {
+          slopes_b <- fit@h1$implied$res.slopes[[b]]
+        }
+        if (fit@Model@correlation) {
+          slopes_b <- (1 / drop(mm_delta[[b]])) * slopes_b
+        }
+        slopes_lv <- mb %*% slopes_b
+        var_lv <- var_lv +
+          rowSums((slopes_lv %*% fit@h1$implied$cov.x[[b]]) * slopes_lv)
       }
-    }
-    # which variables were rescaled? (d_std may be (numerically) one)
-    std_flag <- rep(FALSE, length(d_std))
-    if (fit@Options$std.lv) {
-      std_flag[] <- TRUE
-      if (length(dummy_lv_idx1) > 0L) {
-        std_flag[dummy_lv_idx1] <- FALSE
+      d_std[std_flag] <- sqrt(var_lv)[std_flag]
+      veta[[b]] <- t(veta[[b]] / d_std) / d_std
+      if (!total_flag) {
+        diag(veta[[b]])[std_flag] <- 1
       }
     }
     std_flag_all[[b]] <- std_flag
@@ -871,7 +888,7 @@ lav_sam_step1_local <- function(step1 = NULL, fit = NULL, y = NULL,
       }
       # slopes of the latent variables on the exogenous covariates; if
       # std.lv = TRUE, put them (and EETA, the latent intercepts) on the same
-      # standardized metric as the cov2cor() rescaled VETA above, so that the
+      # standardized metric as the rescaled VETA above, so that the
       # full conditional moment vector (intercepts, slopes, residual
       # covariances) is metric-coherent
       res_slopes[[b]] <- (m[[b]] %*% slopes_b) / d_std_all[[b]]
@@ -889,6 +906,12 @@ lav_sam_step1_local <- function(step1 = NULL, fit = NULL, y = NULL,
     attr(veta, "res.slopes") <- res_slopes
     attr(veta, "cov.x") <- cov_x
     attr(veta, "mean.x") <- mean_x
+  } else if (fit@Options$std.lv && !is.null(eeta) && !lv_interaction_flag) {
+    # the same metric as VETA
+    # (already done if the model contains latent interactions)
+    for (b in seq_len(nblocks)) {
+      eeta[[b]] <- eeta[[b]] / d_std_all[[b]]
+    }
   }
   # the rescaling factors of std.lv = TRUE (1 = not rescaled): needed by the
   # (analytic) JACb in the Gamma.eta machinery
@@ -1398,6 +1421,17 @@ lav_sam_jacb_cont_g <- function(mb, meanstructure) {
   jb
 }
 
+# std.lv = TRUE: which latent variables have a variance that is fixed to one
+# in this block? (if there is no variance in the parameter table: TRUE)
+lav_sam_unit_var_flag <- function(pt_1 = NULL, lv_names = character(0L),
+                                  block = 1L) {
+  var_idx <- which(pt_1$op == "~~" & pt_1$lhs == pt_1$rhs &
+    pt_1$block == block)
+  row_idx <- var_idx[match(lv_names, pt_1$lhs[var_idx])]
+  value <- pt_1$ustart[row_idx]
+  is.na(row_idx) | (pt_1$free[row_idx] == 0L & (is.na(value) | value == 1))
+}
+
 # std.lv = TRUE: the latent moments of group g are standardized,
 #   r_ij = v_ij / (d_i d_j),   m*_i = m_i / d_i,   d_i = sqrt(v_ii)
 # (d_i = 1 for the variables that are not rescaled: the observed variables
@@ -1466,19 +1500,63 @@ lav_sam_jacb_std_g <- function(jacb, step1, g, meanstructure) {
 #   d vecr(C_eta) / d vecr(C_y)     = M_g %x% I_(q+1)
 #   d vech(VETA)  / d vech(res.cov) = as in the unconditional case
 # (theta.mm -- and hence M_g -- is held fixed here; its influence goes
-# through the JACc channel). If std.lv = TRUE, the intercept/slope rows are
-# on the same standardized metric as VETA (divide the M_g rows by d_std,
-# matching the res.slopes attribute); the vech(VETA) block keeps the raw
-# M_g %x% M_g map, as in the unconditional case.
-lav_sam_jacb_cont_condx_g <- function(mb, nexo, d_std = NULL) {
-  mb_m <- mb
-  if (!is.null(d_std)) {
-    mb_m <- mb / d_std
-  }
-  jb_mean <- mb_m %x% diag(nexo + 1L)
+# through the JACc channel). If std.lv = TRUE, see
+# lav_sam_jacb_std_condx_g() for the rescaling.
+lav_sam_jacb_cont_condx_g <- function(mb, nexo) {
+  jb_mean <- mb %x% diag(nexo + 1L)
   row_idx <- lav_mat_vech_idx(nrow(mb))
   jb_cov <- lav_mat_dup_post(mb %x% mb)[row_idx, , drop = FALSE]
   lav_mat_bdiag(jb_mean, jb_cov)
+}
+
+# std.lv = TRUE, conditional.x (continuous data): as lav_sam_jacb_std_g(), but
+# for the conditional layout; here, the total variance is one: with RS the
+# (unstandardized) slopes of the latent variables on the covariates
+#   d_i^2 = t_i = v_ii + RS_i cov.x RS_i'
+# (cov.x is fixed), so that
+#   d t_i = d v_ii + 2 RS_i cov.x d RS_i'
+#   d c*_i = d c_i / d_i - (c*_i / 2) (d t_i / t_i)    (intercepts and slopes)
+#   d r_ij = d v_ij / (d_i d_j) - (r_ij / 2) (d t_i / t_i + d t_j / t_j)
+lav_sam_jacb_std_condx_g <- function(jacb, step1, g) {
+  d_std <- step1$D.STD[[g]]
+  std_flag <- step1$STD.FLAG[[g]]
+  if (is.null(d_std) || is.null(std_flag) || !any(std_flag)) {
+    return(jacb)
+  }
+  nfac <- length(d_std)
+  slopes <- attr(step1$VETA, "res.slopes")[[g]] # standardized
+  cov_x <- attr(step1$VETA, "cov.x")[[g]]
+  q <- ncol(slopes)
+  pstar <- nfac * (nfac + 1L) / 2L
+  off <- nfac * (q + 1L)
+  idx <- lav_mat_vech_rev(seq_len(pstar))
+  r_idx <- row(idx)[lower.tri(idx, diag = TRUE)]
+  c_idx <- col(idx)[lower.tri(idx, diag = TRUE)]
+
+  # intercepts and slopes (interleaved per latent variable)
+  lv_idx <- rep(seq_len(nfac), each = q + 1L)
+  jm <- jacb[seq_len(off), , drop = FALSE] / d_std[lv_idx]
+  jc <- jacb[off + seq_len(pstar), , drop = FALSE] /
+    (d_std[r_idx] * d_std[c_idx])
+  # d t_i / t_i
+  jt <- jc[diag(idx), , drop = FALSE]
+  slopes_x <- slopes %*% cov_x
+  for (i in seq_len(nfac)) {
+    slope_rows <- (i - 1L) * (q + 1L) + 1L + seq_len(q)
+    jt[i, ] <- jt[i, ] +
+      2 * drop(slopes_x[i, ] %*% jm[slope_rows, , drop = FALSE])
+  }
+  jt <- as.numeric(std_flag) * jt
+
+  eeta <- step1$EETA[[g]]
+  if (is.null(eeta)) {
+    eeta <- numeric(nfac)
+  }
+  jm <- jm - (lav_mat_vecr(cbind(drop(eeta), slopes)) / 2) *
+    jt[lv_idx, , drop = FALSE]
+  jc <- jc - (lav_mat_vech(step1$VETA[[g]]) / 2) *
+    (jt[r_idx, , drop = FALSE] + jt[c_idx, , drop = FALSE])
+  rbind(jm, jc)
 }
 
 # conditional.x, continuous measurement blocks: the blocks themselves are fit
@@ -1863,9 +1941,9 @@ lav_sam_step1_local_jac <- function(step1 = NULL, fit = NULL, p_only = FALSE,
                                lavmodel@meanstructure)
   } else if (lavmodel@conditional.x) {
     jacb <- lav_sam_jacb_cont_condx_g(step1$M[[g]],
-      nexo = length(fit@Data@ov.names.x[[g]]),
-      d_std = step1$D.STD[[g]])
+      nexo = length(fit@Data@ov.names.x[[g]]))
     jacb <- lav_sam_jacb_lambda1_g(jacb, step1, g)
+    jacb <- lav_sam_jacb_std_condx_g(jacb, step1, g)
   } else { # no latent interactions
     jacb <- lav_sam_jacb_cont_g(step1$M[[g]], lavmodel@meanstructure)
     jacb <- lav_sam_jacb_lambda1_g(jacb, step1, g)
@@ -2836,7 +2914,9 @@ lav_sam_gamma_add <- function(step1 = NULL, fit = NULL, group = 1L,
   # (cov2cor) and expressed the factor scores in the same standardized
   # metric; we must mirror this inside lbar() below (the rescaling factors
   # depend on the step 1 parameters, so they are differentiated through)
-  std_lv_flag <- fit@Options$std.lv
+  # (only the latent variables with a variance that is fixed to one)
+  std_flag <- step1$STD.FLAG[[1]]
+  std_lv_flag <- fit@Options$std.lv && any(std_flag)
 
   # step 1 free parameters, in the order of step1$step1.free.idx (= the
   # row/column order of step1$Sigma.11: per measurement block, NOT in
@@ -2926,7 +3006,7 @@ lav_sam_gamma_add <- function(step1 = NULL, fit = NULL, group = 1L,
       msm_diag <- rowSums((this_m %*% step1$COV[[1]]) * this_m)
       mtm_diag <- rowSums((this_m %*% this_theta) * this_m)
       d_std <- sqrt(msm_diag - this_lambda1 * mtm_diag)
-      d_std[dummy_lv_idx] <- 1
+      d_std[!std_flag] <- 1
       this_m <- this_m / d_std
     }
     if (mi_flag) {
@@ -3008,7 +3088,8 @@ lav_sam_gamma_add <- function(step1 = NULL, fit = NULL, group = 1L,
     # intermediates needed by the analytic jacobian below
     list(vec = out_vec, nu = this_nu, lambda = this_lambda,
          theta = this_theta, m_pre_std = m_pre_std, m = this_m,
-         b = b_aug, e = e_mat, fs = fs, fs2kc = fs2kc, d_std = d_std)
+         b = b_aug, e = e_mat, fs = fs, fs2kc = fs2kc, d_std = d_std,
+         std_flag = std_flag)
   }
 
   # jacobian of Lbar w.r.t. the step 1 parameters: cveta[a, k] = d Lbar[a]/d x_k
@@ -3249,7 +3330,7 @@ lav_sam_gamma_add_jac <- function(base = NULL, x_step1 = NULL, lavmodel = NULL,
     if (std_lv_flag) {
       d_msm <- 2 * rowSums((dM0 %*% S) * M0)
       d_mtm <- 2 * rowSums((dM0 %*% Th0) * M0) + rowSums((M0 %*% dTh) * M0)
-      d_dstd <- (d_msm - lambda1 * d_mtm) / (2 * d_std0)
+      d_dstd <- base$std_flag * (d_msm - lambda1 * d_mtm) / (2 * d_std0)
       dMf <- dM0 / d_std0 - M0 * (d_dstd / d_std0^2)
     } else {
       dMf <- dM0

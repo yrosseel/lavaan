@@ -591,6 +591,11 @@ lav_sam_step2 <- function(step1 = NULL, fit = NULL,
       var_idx <- which(pt_1$lhs %in% lv_names_x &
         pt_1$op == "~~" &
         pt_1$lhs == pt_1$rhs)
+      # std.lv = TRUE: only the variances that are fixed (they are free in
+      # the second and later groups if the factor loadings are equal)
+      if (!lavoptions_pa$fixed.x) {
+        var_idx <- var_idx[pt_1$free[var_idx] == 0L]
+      }
       rm_idx <- which(reg_idx %in% var_idx)
       if (length(rm_idx) > 0L) {
         # they still belong to the structural part (for the output)

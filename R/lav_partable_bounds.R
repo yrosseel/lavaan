@@ -260,6 +260,21 @@ lav_pt_add_bounds <- function(partable = NULL,
       ov_var_ub <- ov_var * optim_bounds$upper_factor_between
     }
 
+    # ordered variables with a free scaling factor (delta parameterization,
+    # usually in the second and later groups): the variance of the latent
+    # response is a free parameter (1/delta^2), and it can be (much) larger or
+    # smaller than one; we have no information about this variance
+    free_scale_names <- partable$lhs[block_flag & partable$op == "~*~" &
+      partable$free > 0L]
+    free_scale_names <- intersect(free_scale_names,
+      partable$lhs[block_flag & partable$op == "|"])
+    if (length(free_scale_names) > 0L &&
+        lavoptions$parameterization == "delta") {
+      free_scale_idx <- which(ov_names %in% free_scale_names)
+      ov_var[free_scale_idx] <- 0
+      ov_var_ub[free_scale_idx] <- Inf
+    }
+
 
     # we 'process' the parameters per 'type', so we can choose
     # to apply (or not) upper/lower bounds for each type separately
@@ -301,6 +316,7 @@ lav_pt_add_bounds <- function(partable = NULL,
         if (is.finite(factor) && factor != 1.0) {
           new_range <- bound_range * factor
           diff <- abs(new_range - bound_range)
+          diff[!is.finite(bound_range)] <- 0
           lower_auto[par_idx] <- lower_auto[par_idx] - diff
         }
       }
@@ -311,6 +327,7 @@ lav_pt_add_bounds <- function(partable = NULL,
         if (is.finite(factor) && factor != 1.0) {
           new_range <- bound_range * factor
           diff <- abs(new_range - bound_range)
+          diff[!is.finite(bound_range)] <- 0
           upper_auto[par_idx] <- upper_auto[par_idx] + diff
         } else if (is.finite(factor) && factor == 1.0) {
           # new in 0.6-20
@@ -319,6 +336,7 @@ lav_pt_add_bounds <- function(partable = NULL,
           # they will always end up on the boundary
           new_range <- bound_range * 1.005
           diff <- abs(new_range - bound_range)
+          diff[!is.finite(bound_range)] <- 0
           upper_auto[par_idx] <- upper_auto[par_idx] + diff
         }
       }
@@ -385,8 +403,9 @@ lav_pt_add_bounds <- function(partable = NULL,
       if (length(endo_idx) > 0L) {
         lv_var_lb2[endo_idx] <- optim_bounds$min_var_lv_endo
         if (optim_bounds$max_r2_lv_endo != 1) {
-          lv_var_lb2[endo_idx] <-
-            (1 - optim_bounds$max_r2_lv_endo) * lv_var_ub[endo_idx]
+          endo_ub_idx <- endo_idx[is.finite(lv_var_ub[endo_idx])]
+          lv_var_lb2[endo_ub_idx] <-
+            (1 - optim_bounds$max_r2_lv_endo) * lv_var_ub[endo_ub_idx]
         }
       }
       exo_idx <- which(!lv_names %in% lv_names_endo)
@@ -407,22 +426,21 @@ lav_pt_add_bounds <- function(partable = NULL,
       # fixed to 1.0; but in some settings (eg multiple groups +
       # group.equal = "loadings") the latent variances in groups 2+ are
       # free parameters. For those free parameters, the [1, 1] bounds are
-      # wrong (they would fix the variance to 1.0). Use data-driven bounds
-      # instead (std.lv has no marker indicator, so no marker-based bounds).
+      # wrong (they would fix the variance to 1.0). There is no upper bound:
+      # the metric of the latent variables is determined by the unit
+      # variances in the first group, and it is not related to the metric of
+      # the observed variables (before 0.7-4, the upper bound was based on
+      # the largest variance of the observed variables)
       if (lavoptions$std.lv) {
         std_free_idx <- which(partable$free[par_idx] > 0L)
         if (length(std_free_idx) > 0L) {
           fidx <- par_idx[std_free_idx]
           lower_auto[fidx] <- optim_bounds$min_var_lv_exo
-          upper_auto[fidx] <- max(ov_var_ub)
-          # endogenous lv: respect min_var_lv_endo / max_r2_lv_endo
+          upper_auto[fidx] <- Inf
+          # endogenous lv: respect min_var_lv_endo
           endo_f <- which(partable$lhs[fidx] %in% lv_names_endo)
           if (length(endo_f) > 0L) {
             lower_auto[fidx[endo_f]] <- optim_bounds$min_var_lv_endo
-            if (optim_bounds$max_r2_lv_endo != 1) {
-              lower_auto[fidx[endo_f]] <-
-                (1 - optim_bounds$max_r2_lv_endo) * upper_auto[fidx[endo_f]]
-            }
           }
         }
       }
@@ -436,6 +454,7 @@ lav_pt_add_bounds <- function(partable = NULL,
         if (is.finite(factor) && factor != 1.0) {
           new_range <- bound_range * factor
           diff <- abs(new_range - bound_range)
+          diff[!is.finite(bound_range)] <- 0
           lower_auto[par_idx] <- lower_auto[par_idx] - diff
         }
       }
@@ -446,6 +465,7 @@ lav_pt_add_bounds <- function(partable = NULL,
         if (is.finite(factor) && factor != 1.0) {
           new_range <- bound_range * factor
           diff <- abs(new_range - bound_range)
+          diff[!is.finite(bound_range)] <- 0
           upper_auto[par_idx] <- upper_auto[par_idx] + diff
         }
       }

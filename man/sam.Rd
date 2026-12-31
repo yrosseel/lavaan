@@ -506,6 +506,12 @@ sam(model = NULL, data = NULL, aux = NULL, cmd = "sem", se = "default",
     For categorical data, the means of the latent variables are based on the
     thresholds (given the measurement parameters of step 1).
 
+    If \code{std_lv = TRUE}, the (total) variance of a latent variable is one
+    if its (residual) variance is fixed to one in the model. If the factor
+    loadings are equal across groups, this is only the case in the first
+    group; in the other groups, the variances of the latent variables are
+    free, and their metric is determined by the factor loadings.
+
     For multilevel models, \code{conditional_x = TRUE} is replaced by
     \code{conditional_x = FALSE} (with a warning).
 
