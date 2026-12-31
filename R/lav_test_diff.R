@@ -311,6 +311,19 @@ lav_test_diff_sb2010 <- function(m1, m0, test = 2,
     m10 <- lav_test_diff_m10(m1, m0, test = TRUE)
     c10 <- m10@test[[test]]$scaling.factor
 
+    # if m10 uses another parameterization than m0, the information matrix of
+    # m10 is based on h1 (see lav_test_diff_m10()); c0 and c10 must be based
+    # on the same type of information, because r0 * c0 - r1 * c10 is very
+    # sensitive to small differences between c0 and c10
+    if (isTRUE(attr(m10@Options, "reparameterized")) &&
+      m0@test[[test]]$test %in% c("yuan.bentler", "yuan.bentler.mplus")) {
+      m0_h1 <- m0
+      m0_h1@Options <- lav_test_diff_h1_options(m0@Options)
+      this_test <- m0@test[[test]]$test
+      c0 <- lav_test_yb(lavobject = m0_h1,
+                        test = this_test)[[this_test]]$scaling.factor
+    }
+
     # check if vcov is positive definite (new in 0.6)
     # if not, we may get negative values
     eigvals <- eigen(lavTech(m10, "information"),
@@ -400,7 +413,23 @@ lav_test_diff_m10 <- function(m1, m0, test = FALSE) {
   options_1$baseline <- FALSE
   options_1$fit.by.level <- FALSE
   options_1$h1 <- TRUE # needed after all (yuan.benter.mplus)
-  options_1$start <- pt_m0_extended # new in 0.6!
+  # matching the parameters by name is only correct if the two models use the
+  # same parameterization; if not, find the parameter values of m1 that
+  # result in the model-implied statistics of m0
+  m10_start <- lav_test_diff_m10_start(
+    m1 = m1, m0 = m0, pt_m0_extended = pt_m0_extended
+  )
+  if (is.null(m10_start)) {
+    options_1$start <- pt_m0_extended # new in 0.6!
+  } else {
+    options_1$start <- m10_start$partable
+    # m10 is not evaluated at its own maximum: the hessian depends on the
+    # parameterization (and may result in a negative scaling factor), but the
+    # observed information based on h1 does not
+    if (m10_start$reparameterized && options_1$estimator != "PML") {
+      options_1 <- lav_test_diff_h1_options(options_1)
+    }
+  }
   m10 <- lavaan(
     model = pt_m1_extended,
     slot_options = options_1,
@@ -409,8 +438,249 @@ lav_test_diff_m10 <- function(m1, m0, test = FALSE) {
     slot_cache = m1@Cache,
     verbose = FALSE
   )
+  # used by lav_test_diff_sb2010()
+  attr(m10@Options, "reparameterized") <-
+    !is.null(m10_start) && m10_start$reparameterized
 
   m10
+}
+
+# use the h1-based observed information (instead of the hessian)
+lav_test_diff_h1_options <- function(lavoptions) {
+  lavoptions$observed.information <- c("h1", "h1")
+  lavoptions$.observed.information.test.default <- FALSE
+  lavoptions
+}
+
+# for each group: the positions of the (sample/model-implied) statistics of m1
+# in the vector of statistics of m0, so that stat_m0[idx] is in the order of m1
+# (the order of the observed variables may be different)
+#
+# returns NULL if the two models do not have the same set of statistics
+lav_test_diff_stat_idx <- function(m1, m0) {
+  stat_names <- function(object) {
+    lapply(lav_inspect_delta_rownames(object, add_block = TRUE), function(x) {
+      # y1 ~~ y2 and y2 ~~ y1 are the same statistic
+      cov_idx <- grep("~~", x, fixed = TRUE)
+      block <- sub("\\..*$", "", x[cov_idx])
+      pair <- strsplit(sub("^b[0-9]+\\.", "", x[cov_idx]), "~~", fixed = TRUE)
+      x[cov_idx] <- paste0(block, ".", vapply(pair, function(y) {
+        paste(sort(y, method = "radix"), collapse = "~~")
+      }, character(1L)))
+      x
+    })
+  }
+  names1 <- stat_names(m1)
+  names0 <- stat_names(m0)
+  if (length(names1) != length(names0)) {
+    return(NULL)
+  }
+
+  out <- vector("list", length(names1))
+  for (g in seq_along(names1)) {
+    if (length(names1[[g]]) != length(names0[[g]]) ||
+      anyDuplicated(names1[[g]]) > 0L ||
+      !setequal(names1[[g]], names0[[g]])) {
+      return(NULL)
+    }
+    out[[g]] <- match(names1[[g]], names0[[g]])
+  }
+
+  out
+}
+
+# the values of the free parameters of m1 (x), taken from the parameter table
+# of m0, using the names of the parameters; NA if there is no such parameter
+#
+# if swap_cov = TRUE, f1 ~~ f2 and f2 ~~ f1 are the same parameter
+lav_test_diff_x_by_name <- function(m1, pt_m0, swap_cov = FALSE) {
+  par_key <- function(pt) {
+    lhs <- pt$lhs
+    rhs <- pt$rhs
+    if (swap_cov) {
+      swap_idx <- which(pt$op == "~~" & lhs > rhs)
+      lhs[swap_idx] <- pt$rhs[swap_idx]
+      rhs[swap_idx] <- pt$lhs[swap_idx]
+    }
+    block <- if (is.null(pt$block)) rep(1L, length(lhs)) else pt$block
+    paste(lhs, pt$op, rhs, block)
+  }
+  pt_m1 <- m1@ParTable
+  free_idx <- which(pt_m1$free > 0L)
+  x <- rep(as.numeric(NA), m1@Model@nx.free)
+  x[pt_m1$free[free_idx]] <-
+    pt_m0$est[match(par_key(pt_m1)[free_idx], par_key(pt_m0))]
+  x
+}
+
+# find the parameter values of m1 that result in the model-implied statistics
+# of m0; because m0 is nested within m1, there should be an exact solution
+#
+# returns NULL if the parameters can simply be matched by name (or if there is
+# no solution); otherwise, a list with
+# - partable: a parameter table with the values in the est column
+# - reparameterized: FALSE if only the order of the variables in (some of) the
+#   covariances is different (f1 ~~ f2 versus f2 ~~ f1)
+lav_test_diff_m10_start <- function(m1, m0, pt_m0_extended, tol = 1e-05) {
+  stat_idx <- lav_test_diff_stat_idx(m1 = m1, m0 = m0)
+  if (is.null(stat_idx)) {
+    lav_msg_warn(gettext("the sample statistics of the two models could not be
+      matched; the scaled difference test may not be correct."))
+    return(NULL)
+  }
+  lavmodel <- m1@Model
+  stat0 <- lav_model_wls_est(m0@Model)
+  target <- unlist(lapply(seq_along(stat0), function(g) {
+    as.numeric(stat0[[g]])[stat_idx[[g]]]
+  }))
+  stat_scale <- lav_test_diff_stat_scale(m1, target)
+
+  # equality constraints of m1 (unless they are absorbed in x)
+  ceq_function <- NULL
+  if (!lavmodel@ceq.simple.only && !is.null(body(lavmodel@ceq.function))) {
+    # no warnings (eg sqrt(-1)) for trial values
+    ceq_function <- function(x) {
+      suppressWarnings(as.numeric(lavmodel@ceq.function(x)))
+    }
+  }
+
+  # residuals: (scaled) statistics + equality constraints
+  get_resid <- function(x) {
+    est <- try(unlist(lav_model_wls_est(lav_model_set_parameters(lavmodel, x))),
+      silent = TRUE
+    )
+    if (inherits(est, "try-error")) {
+      return(Inf)
+    }
+    out <- (est - target) / stat_scale
+    if (!is.null(ceq_function)) {
+      out <- c(out, ceq_function(x))
+    }
+    if (all(is.finite(out))) out else Inf
+  }
+  get_jac <- function(x) {
+    lavmodel_x <- lav_model_set_parameters(lavmodel, x)
+    out <- do.call(rbind, lav_model_delta(lavmodel_x))
+    if (lavmodel@ceq.simple.only) {
+      out <- out %*% lavmodel@ceq.simple.K
+    }
+    out <- out / stat_scale
+    if (!is.null(ceq_function)) {
+      out <- rbind(out, lav_func_jacobian_simple(func = ceq_function, x = x))
+    }
+    out
+  }
+
+  # 1. same names, same parameterization?
+  x_name <- lav_test_diff_x_by_name(m1, pt_m0_extended)
+  if (!anyNA(x_name) && max(abs(get_resid(x_name))) < tol) {
+    return(NULL)
+  }
+
+  # 2. (damped) Gauss-Newton, starting from the matched values, or from the
+  #    estimates of m1
+  x1 <- lav_model_get_parameters(lavmodel, type = "free")
+  x_name <- lav_test_diff_x_by_name(m1, pt_m0_extended, swap_cov = TRUE)
+  reparameterized <- anyNA(x_name) || max(abs(get_resid(x_name))) >= tol
+  x_name[is.na(x_name)] <- x1[is.na(x_name)]
+  x <- NULL
+  for (x_start in list(x_name, x1)) {
+    x <- lav_test_diff_solve(x_start, get_resid, get_jac, tol = tol)
+    if (!is.null(x)) {
+      break
+    }
+  }
+  if (is.null(x)) {
+    lav_msg_warn(gettext("could not find parameter values for the less
+      restricted model that result in the model-implied statistics of the
+      restricted model; perhaps the models are not nested; the scaled
+      difference test may not be correct."))
+    return(NULL)
+  }
+
+  out <- m1@ParTable
+  out$est <- lav_model_get_parameters(lav_model_set_parameters(lavmodel, x),
+    type = "user"
+  )
+  out$start <- out$ustart <- out$se <- NULL
+  list(partable = out, reparameterized = reparameterized)
+}
+
+# the scale of each statistic (based on the variances in 'stat', in the order
+# of the statistics of 'object'), so that the size of a residual does not depend
+# on the units of the observed variables
+lav_test_diff_stat_scale <- function(object, stat) {
+  names_list <- lav_inspect_delta_rownames(object)
+  group <- rep(seq_along(names_list), lengths(names_list))
+  stat_names <- unlist(names_list)
+  out <- rep(1, length(stat))
+  for (g in seq_along(names_list)) {
+    idx <- which(group == g)
+    pair <- strsplit(stat_names[idx], "~~", fixed = TRUE)
+    # variances (multilevel: the sum over the levels)
+    var_flag <- vapply(pair, function(y) {
+      length(y) == 2L && y[1] == y[2]
+    }, logical(1L))
+    ov_var <- tapply(
+      stat[idx][var_flag],
+      vapply(pair[var_flag], "[", character(1L), 1L), sum
+    )
+    get_sd <- function(v) {
+      value <- ov_var[match(v, names(ov_var))]
+      if (is.na(value) || value <= 0) 1 else sqrt(value)
+    }
+    out[idx] <- vapply(pair, function(y) {
+      if (length(y) == 2L) {
+        get_sd(y[1]) * get_sd(y[2])
+      } else {
+        get_sd(sub("~.*$", "", y)) # means and slopes (thresholds: 1)
+      }
+    }, numeric(1L))
+  }
+  out
+}
+
+# solve get_resid(x) = 0 (Levenberg-Marquardt); returns NULL if there is no
+# solution
+lav_test_diff_solve <- function(x, get_resid, get_jac, tol = 1e-05,
+                                max_iter = 200L) {
+  resid <- get_resid(x)
+  if (!all(is.finite(resid))) {
+    return(NULL)
+  }
+  lambda <- 1e-04
+  for (i in seq_len(max_iter)) {
+    if (max(abs(resid)) < 1e-10) {
+      break
+    }
+    jac <- get_jac(x)
+    jtj <- crossprod(jac)
+    grad <- drop(crossprod(jac, resid))
+    d <- diag(jtj)
+    d[d < .Machine$double.eps] <- 1
+    improved_flag <- FALSE
+    while (lambda < 1e+10) {
+      step <- try(solve(jtj + diag(lambda * d, nrow = length(d)), grad,
+        tol = 0
+      ), silent = TRUE)
+      if (!inherits(step, "try-error") && all(is.finite(step))) {
+        resid_new <- get_resid(x - step)
+        if (sum(resid_new^2) < sum(resid^2)) {
+          improved_flag <- TRUE
+          break
+        }
+      }
+      lambda <- lambda * 10
+    }
+    if (!improved_flag) {
+      break
+    }
+    x <- x - step
+    resid <- resid_new
+    lambda <- max(lambda / 10, 1e-12)
+  }
+
+  if (max(abs(resid)) < tol) x else NULL
 }
 
 # compute the `A' matrix: the jacobian of the constraint function a(\delta)
@@ -438,6 +708,17 @@ lav_test_diff_a <- function(m1, m0, method = "delta", reference = "H1") {
     # use a numeric approximation of `A'
     delta1_list <- lav_model_delta(m1@Model)
     delta0_list <- lav_model_delta(m0@Model)
+    # the rows of delta0 must be in the same order as the rows of delta1
+    # (the order of the observed variables may be different in m0 and m1)
+    stat_idx <- lav_test_diff_stat_idx(m1 = m1, m0 = m0)
+    if (is.null(stat_idx)) {
+      lav_msg_warn(gettext("the sample statistics of the two models could not
+        be matched; the scaled difference test may not be correct."))
+    } else {
+      delta0_list <- lapply(seq_along(delta0_list), function(g) {
+        delta0_list[[g]][stat_idx[[g]], , drop = FALSE]
+      })
+    }
     delta1 <- do.call(rbind, delta1_list)
     delta0 <- do.call(rbind, delta0_list)
 

@@ -141,7 +141,15 @@ anova(object, ...)
     chi-squared difference test is reported instead (the \code{"scaled"}
     attribute of the result is then \code{FALSE}). To ensure a positive
     test statistic, we can use the method proposed by
-    Satorra & Bentler (2010). Alternatively, when \code{method="satorra.2000"},
+    Satorra & Bentler (2010). This method evaluates the less restricted model
+    at the estimates of the restricted model. If the two models use a different
+    parameterization (for example, a marker indicator versus
+    \code{std.lv = TRUE}), the corresponding parameter values are computed
+    first; in this case, the scaling factors for \code{"yuan.bentler"} and
+    \code{"yuan.bentler.mplus"} are based on
+    \code{observed.information = "h1"}, and the test statistic may be
+    somewhat different from the one that is obtained if both models use the
+    same parameterization. Alternatively, when \code{method="satorra.2000"},
     the original formulas of Satorra (2000) are used. The latter is used for
     model comparison when \code{...} contains additional (nested) models.
     Even when test statistics are scaled in \code{object} or \code{...},

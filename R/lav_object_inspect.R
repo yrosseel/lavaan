@@ -3412,7 +3412,8 @@ lav_inspect_delta_rownames <- function(
     object,
     lavmodel = NULL,
     lavpartable = NULL,
-    drop_list_single_group = FALSE) {
+    drop_list_single_group = FALSE,
+    add_block = FALSE) { # add the block number (unique names if multilevel)
   if (!is.null(object)) {
     lavmodel    <- object@Model
     lavpartable <- object@ParTable
@@ -3556,6 +3557,10 @@ lav_inspect_delta_rownames <- function(
       names_th, names_mu,
       names_pi,
       names_cov, names_var, names_cor)
+
+    if (add_block && length(tmp_names[[g]]) > 0L) {
+      tmp_names[[g]] <- paste0("b", g, ".", tmp_names[[g]])
+    }
 
   } # blocks
 
