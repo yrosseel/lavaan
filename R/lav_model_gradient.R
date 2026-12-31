@@ -893,8 +893,8 @@ lav_model_grad <- function(lavmodel = NULL,
       # with the objective for multigroup PML and -- through the
       # hessian-based information -- inflated all multigroup PML standard
       # errors by a factor sqrt(N/n_g). Single-group fits are unaffected
-      # (group_w = 1).
-      if (estimator != "PML") {
+      # (group_w = 1). The same holds for MML.
+      if (!estimator %in% c("PML", "MML")) {
         group_dx <- group_w[g] * group_dx
       }
       if (g == 1) {
@@ -1558,7 +1558,7 @@ lav_model_grad_dd <- function(lavmodel, g_list = NULL, group = 1L) {
   m_list <- g_list[mm_in_group]
 
   dd <- list()
-  nvar <- lavmodel@nvar
+  nvar <- lavmodel@nvar[group]
   nfac <- ncol(m_list$lambda) - length(lv_dummy_idx)
 
   # dd$theta

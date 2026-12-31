@@ -467,7 +467,7 @@ lav_model_objective <- function(lavmodel = NULL,
     # nobs <- unlist(GW) * lavsamplestats@ntotal
     #   nobs <- exp(unlist(GW))
     # } else {
-    if (estimator == "PML") {
+    if (estimator %in% c("PML", "MML")) {
       # no weighting needed! (since N_g is part of the logl per group)
       fx <- sum(fx_group)
   } else if (lavdata@nlevels > 1L &&

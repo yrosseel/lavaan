@@ -272,8 +272,8 @@ lav_sam_step0_se <- function(fit = NULL, se = "twostep",
     }
     # notes:
     # - se = "local" IS available for PML: it uses the casewise
-    #   structural-space Gamma.eta (see lav_sam_gamma_eta_pml(); single
-    #   group, complete data, all-ordinal -- guarded there);
+    #   structural-space Gamma.eta (see lav_sam_gamma_eta_pml(); complete
+    #   data, all-ordinal, no covariates -- guarded there);
     # - "twostep.huber.white" is in the fallback list DELIBERATELY, even
     #   though casewise PML scores exist (lav_sc_pml()): for
     #   sam.method = "local" the joint-PML-given-theta1 estimator that the
@@ -346,10 +346,9 @@ lav_sam_se_local_flag <- function(fit = NULL, local_options = list()) {
   if (identical(fit@Options$estimator.orig, "PML")) {
     ov_types <- lavdata@ov$type[match(unlist(lavdata@ov.names),
                                       lavdata@ov$name)]
-    if (lavdata@ngroups > 1L || lavdata@nlevels > 1L ||
+    if (lavdata@nlevels > 1L ||
         fit@Model@conditional.x || missing_flag ||
         length(lavdata@sampling.weights) > 0L ||
-        fit@Model@eq.constraints || fit@Model@ceq.simple.only ||
         !all(ov_types == "ordered")) {
       return(FALSE)
     }

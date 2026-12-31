@@ -546,6 +546,14 @@ lav_sam_step2 <- function(step1 = NULL, fit = NULL,
     if (any(lavoptions_pa$information == "first.order")) {
       lavoptions_pa$information <- rep.int("expected", 2L)
     }
+    # PML always uses the observed information, but this is not the default
+    # for the (ML) structural fit: the scaling factor of the test statistic
+    # may be negative if the structural model does not fit
+    if (identical(fit@Options$estimator.orig, "PML") &&
+        lavoptions_pa$estimator == "ML" &&
+        is.null(struc_args[["information"]])) {
+      lavoptions_pa$information <- rep.int("expected", 2L)
+    }
   } else {
     lavoptions_pa$h1 <- FALSE
     lavoptions_pa$loglik <- FALSE

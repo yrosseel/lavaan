@@ -691,7 +691,13 @@ sam <- function(model = NULL,
         # (the pairwise likelihood loads on the full bivariate tables), so
         # the influence route below does not apply; build the casewise
         # joint-influence Gamma.eta instead (see lav_sam_gamma_eta_pml())
-        gamma_eta <- lav_sam_gamma_eta_pml(step1 = step1, fit = fit)
+        tmp_pml <- lav_sam_gamma_eta_pml(step1 = step1, fit = fit)
+        gamma_eta <- tmp_pml$Gamma.eta
+        if (tmp_pml$caseB) {
+          # equality constraints across groups in the measurement model
+          step1$Gamma.eta.full <- tmp_pml$Gamma.eta.full
+          step1$caseB <- TRUE
+        }
       } else {
         jac <- lav_sam_step1_local_jac(step1 = step1, fit = fit)
 

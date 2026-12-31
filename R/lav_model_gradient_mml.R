@@ -145,9 +145,23 @@ lav_model_grad_mml <- function(lavmodel = NULL,
   dd <- lav_model_grad_dd(lavmodel, g_list = glist, group = group)
 
   ## FIXME!!! do this analytically...
-  x <- lav_model_get_parameters(lavmodel = lavmodel, glist = mlist)
+  # (simple equality constraints (ceq.simple): as for the other Delta's, we
+  #  need one column per unconstrained parameter; the gradient is packed in
+  #  lav_model_grad())
+  x_type <- "free"
+  npar <- lavmodel@nx.free
+  if (lavmodel@ceq.simple.only) {
+    x_type <- "unco"
+    npar <- lavmodel@nx.unco
+    x <- numeric(npar)
+    for (mm in seq_along(glist)) {
+      x[lavmodel@x.unco.idx[[mm]]] <- glist[[mm]][lavmodel@m.free.idx[[mm]]]
+    }
+  } else {
+    x <- lav_model_get_parameters(lavmodel = lavmodel, glist = glist)
+  }
   d_vetadx <- function(x, lavmodel = lavmodel, g = 1L) {
-    glist <- lav_model_x2glist(lavmodel, x = x, type = "free")
+    glist <- lav_model_x2glist(lavmodel, x = x, type = x_type)
     vetax <- lav_model_vetax(lavmodel, glist = glist)[[g]]
     if (cholesky) {
       s <- chol(vetax) ### FIXME or t(chol())????
@@ -162,11 +176,11 @@ lav_model_grad_mml <- function(lavmodel = NULL,
 
   # compute dL/dx for each node
   # dLdx <-  matrix(0, nGH, lavmodel@nx.free)
-  d_fyp <- matrix(0, nobs, lavmodel@nx.free)
+  d_fyp <- matrix(0, nobs, npar)
   sum_log_fy <- matrix(0, nrow = n_gh, ncol = nobs)
   for (q in 1:n_gh) {
     # contribution to dFYp for this q
-    d_fyp_q <- matrix(0, nobs, lavmodel@nx.free)
+    d_fyp_q <- matrix(0, nobs, npar)
 
     # current value(s) for ETA
     eta <- ksi <- gh$x[q, , drop = FALSE]

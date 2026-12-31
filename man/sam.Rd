@@ -80,8 +80,8 @@ sam(model = NULL, data = NULL, aux = NULL, cmd = "sem", se = "default",
     complete-data setting; it uses the cluster-sandwich covariance of the
     saturated (h1) estimates, and also enables the corrected structural
     test statistic. For \code{estimator = "PML"}, \code{se = "local"} is
-    the only available two-step correction (single group, complete data,
-    all-ordinal indicators): it combines the casewise influences of the
+    the only available two-step correction (one or more groups, complete
+    data, all-ordinal indicators, no covariates): it combines the casewise influences of the
     saturated thresholds/polychoric correlations with the casewise
     pairwise-likelihood influences of the measurement-block estimates,
     and also enables the corrected structural test statistic.}

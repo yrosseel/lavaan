@@ -2043,18 +2043,27 @@ lav_sam_step1_local_jac <- function(step1 = NULL, fit = NULL, p_only = FALSE,
 # exactly like the (D)WLS Gamma.eta: robust (local) SEs + the corrected
 # Satorra-Bentler structural test.
 #
-# Scope (guarded): single group, single level, complete data, all-ordinal,
-# no exogenous covariates, no sampling weights, no equality constraints.
+# Multiple groups: a case of group g contributes to the saturated statistics
+# of group g only, but (if there are equality constraints across groups) to
+# the step-1 estimates of all groups. With v_i the influence of case i on the
+# stacked statistics of all groups,
+#   v_i = JACb_g zeta_i / n_g + JACc I_b^-1 g1_i / N
+# the covariance matrix of the stacked statistics is
+#   sum_g sum_(i in g) (v_i - vbar_g)(v_i - vbar_g)'
+# If its cross-group blocks are not zero, step 2 uses the full matrix
+# (Gamma.eta.full, see lav_sam_step2_se_local_caseB()). The block influences
+# are in the 'unco' metric (one column per unconstrained parameter), and
+# I_b^-1 is the (augmented) inverted information, so that the equality
+# constraints of the measurement blocks are taken into account.
+#
+# Scope (guarded): single level, complete data, all-ordinal, no exogenous
+# covariates, no sampling weights.
 lav_sam_gamma_eta_pml <- function(step1 = NULL, fit = NULL) {
   lavdata <- fit@Data
   lavmodel <- fit@Model
-  g <- 1L
+  ngroups <- lavdata@ngroups
 
   # guards
-  if (lavdata@ngroups > 1L) {
-    lav_msg_stop(gettext(
-      "PML Gamma.eta: not available with multiple groups (yet)!"))
-  }
   if (lavdata@nlevels > 1L) {
     lav_msg_stop(gettext(
       "PML Gamma.eta: not available for multilevel models (yet)!"))
@@ -2064,7 +2073,7 @@ lav_sam_gamma_eta_pml <- function(step1 = NULL, fit = NULL) {
       "PML Gamma.eta: not available with exogenous covariates
        (conditional_x = TRUE) (yet)!"))
   }
-  if (anyNA(lavdata@X[[g]])) {
+  if (any(vapply(lavdata@X, anyNA, logical(1L)))) {
     lav_msg_stop(gettext(
       "PML Gamma.eta: not available for missing data (yet)!"))
   }
@@ -2072,41 +2081,41 @@ lav_sam_gamma_eta_pml <- function(step1 = NULL, fit = NULL) {
     lav_msg_stop(gettext(
       "PML Gamma.eta: not available with sampling weights (yet)!"))
   }
-  if (lavmodel@eq.constraints || lavmodel@ceq.simple.only) {
-    lav_msg_stop(gettext(
-      "PML Gamma.eta: not available with equality constraints (yet)!"))
-  }
-  ov_idx <- match(lavdata@ov.names[[g]], lavdata@ov$name)
-  ov_types <- lavdata@ov$type[ov_idx]
+  ov_types <- lavdata@ov$type[match(unlist(lavdata@ov.names),
+                                    lavdata@ov$name)]
   if (!all(ov_types == "ordered")) {
     lav_msg_stop(gettext(
       "PML Gamma.eta: all observed variables must be ordered (yet)!"))
   }
 
-  y <- lavdata@X[[g]]
-  n <- nrow(y)
   meanstructure <- lavmodel@meanstructure
+  nobs_g <- unlist(lavdata@nobs)
 
   # --- 1. zeta_i: casewise influence of the saturated (th, rho) statistics
-  cat_1 <- muthen1984(
-    data_1 = y,
-    ov_names = lavdata@ov.names[[g]],
-    ov_types = ov_types,
-    ov_levels = lavdata@ov$nlev[ov_idx],
-    wls_w = TRUE
-  )
-  b_inv <- lav_m84_b_inv(
-    a11 = cat_1$A11, a21 = cat_1$A21, a22 = cat_1$A22
-  )$b_inv
-  zeta <- n * (cat_1$SC %*% t(b_inv)) # N x nstats, WLS.obs layout
-
   # --- 2. JACb: d(stats)/d s' (theta1 fixed)
-  joint_labels <- lav_sam_wls_obs_labels(
-    ov_names = lavdata@ov.names[[g]],
-    th_idx = fit@SampleStats@th.idx[[g]],
-    ov_names_x = NULL
-  )
-  jacb <- lav_sam_jacb_cat_g(g, step1, fit, joint_labels, meanstructure)
+  zeta <- jacb <- vector("list", ngroups)
+  for (g in seq_len(ngroups)) {
+    ov_idx <- match(lavdata@ov.names[[g]], lavdata@ov$name)
+    cat_1 <- muthen1984(
+      data_1 = lavdata@X[[g]],
+      ov_names = lavdata@ov.names[[g]],
+      ov_types = lavdata@ov$type[ov_idx],
+      ov_levels = lavdata@ov$nlev[ov_idx],
+      wls_w = TRUE
+    )
+    b_inv <- lav_m84_b_inv(
+      a11 = cat_1$A11, a21 = cat_1$A21, a22 = cat_1$A22
+    )$b_inv
+    # N x nstats, WLS.obs layout
+    zeta[[g]] <- nobs_g[g] * (cat_1$SC %*% t(b_inv))
+    joint_labels <- lav_sam_wls_obs_labels(
+      ov_names = lavdata@ov.names[[g]],
+      th_idx = fit@SampleStats@th.idx[[g]],
+      ov_names_x = NULL
+    )
+    jacb[[g]] <- lav_sam_jacb_cat_g(g, step1, fit, joint_labels,
+                                    meanstructure)
+  }
 
   # --- 3. rows: ALL free block parameters, mapped to step1$PT rows
   pt_1 <- step1$PT
@@ -2115,56 +2124,101 @@ lav_sam_gamma_eta_pml <- function(step1 = NULL, fit = NULL) {
   for (mm in seq_len(n_mmblocks)) {
     fb <- step1$MM.FIT[[mm]]
     ptm <- fb@ParTable
+    # simple equality constraints: one column per unconstrained parameter
+    ptm_free <- ptm$free
+    if (fb@Model@ceq.simple.only) {
+      ptm_free[ptm_free > 0L] <- seq_len(fb@Model@nx.unco)
+    }
     ptm_idx <- step1$block.ptm.idx[[mm]]
-    ok <- ptm$free[ptm_idx] > 0L
+    ok <- ptm_free[ptm_idx] > 0L
     rows_list[[mm]] <- step1$block.mm.idx[[mm]][ptm_idx][ok]
-    cols_list[[mm]] <- ptm$free[ptm_idx][ok]
+    cols_list[[mm]] <- ptm_free[ptm_idx][ok]
     # the latent covariances that are not part of the joint model
     lv_mm <- unique(unlist(fb@pta$vnames$lv))
     for (i in which(ptm$op == "~~" & ptm$free > 0L & ptm$user == 3L &
                     ptm$lhs %in% lv_mm & ptm$rhs %in% lv_mm)) {
       row <- lav_sam_psi_row(pt_1, ptm$lhs[i], ptm$rhs[i],
+                             group = if (is.null(ptm$group)) 1L else
+                               ptm$group[i],
                              psi_extra = step1$psi_extra)
       if (!is.na(row) && row > length(pt_1$lhs)) {
         rows_list[[mm]] <- c(rows_list[[mm]], row)
-        cols_list[[mm]] <- c(cols_list[[mm]], ptm$free[i])
+        cols_list[[mm]] <- c(cols_list[[mm]], ptm_free[i])
       }
+    }
+    # simple equality constraints in the joint model: the estimates of the
+    # first row are used for all the rows with the same free number
+    if (lavmodel@ceq.simple.only) {
+      in_pt <- which(rows_list[[mm]] <= length(pt_1$lhs))
+      rows_list[[mm]][in_pt] <-
+        match(pt_1$free[rows_list[[mm]][in_pt]], pt_1$free)
+      dup <- duplicated(rows_list[[mm]])
+      rows_list[[mm]] <- rows_list[[mm]][!dup]
+      cols_list[[mm]] <- cols_list[[mm]][!dup]
     }
   }
   rows_idx <- sort(unique(unlist(rows_list)))
 
-  # JACc: d(stats)/d theta1' (s fixed), columns in rows_idx order
-  jacc <- lav_sam_jac_est_rows(rows_idx, step1, fit, g, meanstructure)
+  # JACc: d(stats)/d theta1' (s fixed), columns in rows_idx order; the rows
+  # are the stacked statistics of all groups
+  jacc <- lav_sam_jac_est_rows(rows_idx, step1, fit, seq_len(ngroups),
+                               meanstructure)
 
   # --- 4. h_i: casewise influence of the block (PML) estimates,
-  #        columns in rows_idx order
-  h <- matrix(0, n, length(rows_idx))
+  #        columns in rows_idx order (divided by N)
+  h <- lapply(nobs_g, function(n) matrix(0, n, length(rows_idx)))
   for (mm in seq_len(n_mmblocks)) {
     fb <- step1$MM.FIT[[mm]]
     # ignore_constraints: the blocks are fitted with bounds =
     # "wide.zerovar", which lavaan represents as (inactive) linear
     # INEQUALITY constraints; lav_sc()'s constraint projection would
     # project the scores onto them and corrupt the casewise influences.
-    # Equality constraints are excluded from this route (guard above).
+    # The EQUALITY constraints are handled by the augmented information.
     scb <- lav_sc(fb, remove_empty_cases = FALSE,
-                  ignore_constraints = TRUE)
+                  ignore_constraints = TRUE, remove_duplicated = FALSE)
     scb[is.na(scb)] <- 0
-    if (nrow(scb) != n) {
-      lav_msg_stop(gettext(
-        "internal error: case alignment failure between a measurement
-         block and the data (PML Gamma.eta)."))
+    ib_inv <- lavTech(lav_sam_block_unbound(fb), "inverted.information")
+    hb <- scb %*% ib_inv / fb@SampleStats@ntotal
+    for (g in seq_len(ngroups)) {
+      case_idx <- fb@Data@case.idx[[g]]
+      if (!identical(as.integer(case_idx),
+                     as.integer(lavdata@case.idx[[g]])) ||
+          max(case_idx) > nrow(hb)) {
+        lav_msg_stop(gettext(
+          "internal error: case alignment failure between a measurement
+           block and the data (PML Gamma.eta)."))
+      }
+      h[[g]][, match(rows_list[[mm]], rows_idx)] <-
+        hb[case_idx, cols_list[[mm]], drop = FALSE]
     }
-    ib <- lavTech(fb, "information") # unit information
-    nb <- fb@SampleStats@ntotal
-    hb <- (n / nb) * scb %*% solve(ib)
-    h[, match(rows_list[[mm]], rows_idx)] <-
-      hb[, cols_list[[mm]], drop = FALSE]
   }
 
   # --- 5. assemble the joint casewise influences + Gamma.eta
-  u <- zeta %*% t(jacb) + h %*% t(jacc)
-  u <- t(t(u) - colMeans(u))
-  list(crossprod(u) / n)
+  veta_offset <- c(0L, cumsum(vapply(jacb, nrow, integer(1L))))
+  gamma_eta_full <- matrix(0, nrow(jacc), nrow(jacc))
+  for (g in seq_len(ngroups)) {
+    r_idx <- (veta_offset[g] + 1L):veta_offset[g + 1L]
+    v <- h[[g]] %*% t(jacc)
+    v[, r_idx] <- v[, r_idx, drop = FALSE] +
+      zeta[[g]] %*% t(jacb[[g]]) / nobs_g[g]
+    v <- t(t(v) - colMeans(v))
+    gamma_eta_full <- gamma_eta_full + crossprod(v)
+  }
+
+  # per group, and detect the cross-group coupling
+  gamma_eta <- vector("list", ngroups)
+  case_b <- FALSE
+  for (g in seq_len(ngroups)) {
+    r_idx <- (veta_offset[g] + 1L):veta_offset[g + 1L]
+    gamma_eta[[g]] <- nobs_g[g] * gamma_eta_full[r_idx, r_idx, drop = FALSE]
+    off_block <- gamma_eta_full[r_idx, -r_idx, drop = FALSE]
+    if (length(off_block) > 0L &&
+        max(abs(off_block)) > 1e-06 * max(abs(gamma_eta_full))) {
+      case_b <- TRUE
+    }
+  }
+
+  list(Gamma.eta = gamma_eta, Gamma.eta.full = gamma_eta_full, caseB = case_b)
 }
 
 # Two-level (single group) Gamma.eta: the NACOV of the structural statistics
