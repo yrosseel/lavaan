@@ -82,7 +82,7 @@ modindices <- function(object,
   }
 
   # information = "default": expected, unless missing = "ml" (or "ml.x"):
-  # observed (the h1 version)
+  # observed (the h1 version), but only if there are missing values
   information <- lav_test_score_information(object, information)
 
   # sanity check

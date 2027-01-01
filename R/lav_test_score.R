@@ -95,7 +95,8 @@ lav_test_score_iinv <- function(information = NULL, r1 = NULL) {
 # values are handled by (full information) maximum likelihood: the expected
 # information is then only valid if the values are missing completely at
 # random, and we use the observed information instead (unless the user asked
-# for another type of information when the model was fitted).
+# for another type of information when the model was fitted). If there are no
+# missing values, we use the expected information, as for listwise deletion.
 #
 # But not the hessian: for these tests, the information is evaluated in the
 # estimates of the restricted model, which is not a minimum of the objective
@@ -116,7 +117,12 @@ lav_test_score_information <- function(object, information = "default") {
   h1 <- FALSE
   if (information == "default") {
     information <- "expected"
-    if (any(object@Options$missing == c("ml", "ml.x"))) {
+    # are there any missing values? (two-level: the between-only variables
+    # have their own patterns; Zp$empty.idx: clusters without any value)
+    missing_flag <- any(vapply(object@Data@Mp, function(mp) {
+      !all(mp$pat) || !all(mp$Zp$pat) || length(mp$Zp$empty.idx) > 0L
+    }, logical(1L)))
+    if (missing_flag && any(object@Options$missing == c("ml", "ml.x"))) {
       info_fit <- object@Options$information
       info_fit <- info_fit[length(info_fit)]
       if (info_fit == "observed") {
