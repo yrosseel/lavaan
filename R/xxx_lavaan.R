@@ -76,13 +76,6 @@ lavaan <- function(
   cluster <- lavmc$cluster
   rm(mc)
 
-  # store current random seed (if any)
-  if (exists(".Random.seed", envir = .GlobalEnv, inherits = FALSE)) {
-    temp_seed <- get(".Random.seed", envir = .GlobalEnv, inherits = FALSE)
-  } else {
-    temp_seed <- NULL
-  }
-
   # ------------- handling of warn/debug/verbose switches ----------
   if (!is.null(dotdotdot$debug)) {
     current_debug <- lav_debug()
@@ -105,6 +98,18 @@ lavaan <- function(
     if (lav_verbose(dotdotdot$verbose))
       on.exit(lav_verbose(current_verbose), TRUE)
     dotdotdot$verbose <- NULL
+  }
+
+  # ------------ random seed -----------------------
+  # evaluate all the arguments first: they may use random numbers, for example
+  # data = d[sample(nrow(d), replace = TRUE), ]; if the seed is stored before
+  # they are evaluated, every call uses the same random numbers
+  mget(setdiff(names(formals(lavaan)), "..."))
+  # store current random seed (if any), it is restored at the end
+  if (exists(".Random.seed", envir = .GlobalEnv, inherits = FALSE)) {
+    temp_seed <- get(".Random.seed", envir = .GlobalEnv, inherits = FALSE)
+  } else {
+    temp_seed <- NULL
   }
 
   # ------------ check data ------------------------
